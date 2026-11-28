@@ -114,7 +114,7 @@ Yt Downloader/
 │   │   ├── MediaModal.tsx              # Modal de reproducción y gestión de estado PiP
 │   │   ├── CustomVideoPlayer.tsx       # Reproductor de video personalizado con controles propios
 │   │   ├── SettingsView.tsx            # Ajustes de tema, carpeta, concurrencia y actualización de yt-dlp
-│   │   └── AboutView.tsx               # Información de la versión, tecnologías y autores
+│   │   └── AboutView.tsx               # Información de la versión y tecnologías
 │   ├── services/
 │   │   ├── platform.ts                 # Capa de integración con Tauri (IPC, diálogos, protocolo local)
 │   │   └── api.ts                      # Cliente HTTP de respaldo para modo servidor web
@@ -182,9 +182,3 @@ Una vez finalizado el proceso, encontrarás los artefactos generados en:
 - **Instalador NSIS (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_0.9.0_x64-setup.exe`
 - **Instalador MSI (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_0.9.0_x64_en-US.msi`
 - **Ejecutable directo:** `src-tauri/target/release/app.exe`
-
----
-
-## 8. Autores y Créditos
-
-Desarrollado por **luischang07 & Fasutto**.
