@@ -6,6 +6,8 @@ export interface VideoQualityOption {
   displayHeight: number;
 }
 
+const STANDARD_TIERS = [4320, 2160, 1440, 1080, 720, 480, 360, 240, 144] as const;
+
 function parseDimensions(format: NonNullable<VideoMetadata['formats']>[number]): {
   width?: number;
   height?: number;
@@ -34,6 +36,30 @@ function parseDimensions(format: NonNullable<VideoMetadata['formats']>[number]):
   return {};
 }
 
+export function parseFormatNoteHeight(formatNote?: string): number | undefined {
+  if (!formatNote) return undefined;
+  const match = formatNote.trim().match(/(?:^|\b)(\d{3,4})p(?:\d+|\b)/i);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function inferUltrawideTier(width: number, height: number): number {
+  const nominal16x9Height = (width * 9) / 16;
+  let bestTier: number | undefined;
+  let bestDiff = Infinity;
+
+  for (const tier of STANDARD_TIERS) {
+    const relDiff = Math.abs(nominal16x9Height - tier) / tier;
+    if (relDiff <= 0.04 && relDiff < bestDiff) {
+      bestDiff = relDiff;
+      bestTier = tier;
+    }
+  }
+
+  return bestTier ?? height;
+}
+
 export function formatQualityLabel(displayHeight: number): string {
   if (displayHeight >= 4320) return `${displayHeight}p 8K`;
   if (displayHeight >= 2160) return `${displayHeight}p 4K`;
@@ -57,7 +83,7 @@ export function extractVideoQualityOptions(
     return [bestOption];
   }
 
-  const seen = new Map<string, VideoQualityOption>();
+  const seen = new Map<string, VideoQualityOption & { fromNote: boolean }>();
 
   for (const format of formats) {
     if (!format.hasVideo || format.ext === 'mhtml') continue;
@@ -65,24 +91,38 @@ export function extractVideoQualityOptions(
     const { width, height } = parseDimensions(format);
     if (!height || height <= 0) continue;
 
-    const displayHeight = width && width < height ? width : height;
-    const value = String(height);
+    const noteHeight = parseFormatNoteHeight(format.formatNote);
+    let displayHeight: number;
+    if (noteHeight !== undefined) {
+      displayHeight = noteHeight;
+    } else if (width && width < height) {
+      displayHeight = width;
+    } else if (width && width / height > 1.85) {
+      displayHeight = inferUltrawideTier(width, height);
+    } else {
+      displayHeight = height;
+    }
 
-    if (!seen.has(value)) {
+    const value = String(height);
+    const existing = seen.get(value);
+    if (!existing || (!existing.fromNote && noteHeight !== undefined)) {
       seen.set(value, {
         value,
         label: formatQualityLabel(displayHeight),
         displayHeight,
+        fromNote: noteHeight !== undefined,
       });
     }
   }
 
-  const sorted = Array.from(seen.values()).sort((a, b) => {
-    if (b.displayHeight !== a.displayHeight) {
-      return b.displayHeight - a.displayHeight;
-    }
-    return Number(b.value) - Number(a.value);
-  });
+  const sorted = Array.from(seen.values())
+    .map(({ value, label, displayHeight }) => ({ value, label, displayHeight }))
+    .sort((a, b) => {
+      if (b.displayHeight !== a.displayHeight) {
+        return b.displayHeight - a.displayHeight;
+      }
+      return Number(b.value) - Number(a.value);
+    });
 
   return [bestOption, ...sorted];
 }

@@ -19,6 +19,7 @@ pub struct VideoFormat {
     pub width: Option<u64>,
     pub height: Option<u64>,
     pub fps: Option<f64>,
+    pub format_note: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -238,6 +239,7 @@ pub fn parse_formats(raw: &serde_json::Value) -> Vec<VideoFormat> {
                         width: f["width"].as_u64(),
                         height: f["height"].as_u64(),
                         fps: f["fps"].as_f64(),
+                        format_note: f["format_note"].as_str().map(|s| s.to_string()),
                     }
                 })
                 .collect()
@@ -742,6 +744,7 @@ mod tests {
                 {
                     "format_id": "313",
                     "resolution": "3840x2160",
+                    "format_note": "2160p",
                     "ext": "webm",
                     "vcodec": "vp9",
                     "acodec": "none",
@@ -761,6 +764,7 @@ mod tests {
         assert_eq!(formats[2].width, Some(3840));
         assert_eq!(formats[2].height, Some(2160));
         assert_eq!(formats[2].fps, Some(60.0));
+        assert_eq!(formats[2].format_note.as_deref(), Some("2160p"));
     }
 
     #[test]

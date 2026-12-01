@@ -48,15 +48,28 @@ function ytDownloaderApiPlugin(): Plugin {
 
         console.log(`[YT-INFO] Analizando URL: ${videoUrl}`);
         const args = ['--dump-single-json', '--no-warnings', '--no-playlist', videoUrl];
-        const proc = spawn(ytDlpPath, args);
+        const proc = spawn(ytDlpPath, args, {
+          env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+        });
 
         let stdout = '';
         let stderr = '';
+        let responded = false;
 
         proc.stdout.on('data', (d) => (stdout += d.toString()));
         proc.stderr.on('data', (d) => (stderr += d.toString()));
 
+        proc.on('error', (err) => {
+          if (responded) return;
+          responded = true;
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: `No se pudo ejecutar yt-dlp: ${err.message}` }));
+        });
+
         proc.on('close', (code) => {
+          if (responded) return;
+          responded = true;
           res.setHeader('Content-Type', 'application/json');
           if (code === 0) {
             try {
@@ -72,9 +85,13 @@ function ytDownloaderApiPlugin(): Plugin {
                   formatId: f.format_id,
                   resolution: f.resolution || (f.height ? `${f.height}p` : 'audio'),
                   ext: f.ext,
-                  hasVideo: f.vcodec !== 'none',
+                  hasVideo: f.vcodec !== 'none' && f.vcodec !== 'images' && f.ext !== 'mhtml',
                   hasAudio: f.acodec !== 'none',
-                  filesizeApprox: f.filesize || f.filesize_approx
+                  filesizeApprox: f.filesize || f.filesize_approx,
+                  width: f.width,
+                  height: f.height,
+                  fps: f.fps,
+                  formatNote: f.format_note
                 }))
               }));
             } catch (err: any) {
@@ -245,14 +262,11 @@ function ytDownloaderApiPlugin(): Plugin {
               codec = 'H264', 
               outputDir,
               speedLimit,
-              autoOrganize,
               embedMetadata
             } = JSON.parse(body);
 
             const targetDir = outputDir && fs.existsSync(outputDir) ? outputDir : defaultDownloads;
-            const outputTemplate = autoOrganize
-              ? path.join(targetDir, '%(uploader)s', '%(title)s.%(ext)s')
-              : path.join(targetDir, '%(title)s.%(ext)s');
+            const outputTemplate = path.join(targetDir, '%(title)s.%(ext)s');
 
             console.log(`[YT-DOWNLOAD] Solicitud: ${url}`);
             console.log(`[YT-DOWNLOAD] Formato: ${format}, Calidad: ${quality}, Códec: ${codec}, Destino: ${targetDir}, Límite: ${speedLimit || 'unlimited'}`);
@@ -267,24 +281,32 @@ function ytDownloaderApiPlugin(): Plugin {
               res.write(`data: ${JSON.stringify(data)}\n\n`);
             };
 
+            const progressTemplate =
+              'download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s';
+
             const args = [
               '--no-warnings',
               '--newline',
               '--progress',
+              '--progress-delta', '0.25',
+              '--progress-template', progressTemplate,
               '--no-playlist',
               '--windows-filenames',
               '--trim-filenames', '150',
-              '--output', outputTemplate,
-              '--ffmpeg-location', ffmpegPath
+              '--output', outputTemplate
             ];
+
+            if (ffmpegPath !== 'ffmpeg') {
+              args.push('--ffmpeg-location', ffmpegPath);
+            }
 
             // Apply speed limit
             if (speedLimit && speedLimit !== 'unlimited') {
               let limitArg = speedLimit.trim();
-              if (/^\d+mb$/i.test(limitArg)) {
-                limitArg = limitArg.toLowerCase().replace('mb', 'M');
-              } else if (/^\d+kb$/i.test(limitArg)) {
-                limitArg = limitArg.toLowerCase().replace('kb', 'K');
+              if (/^\d+(?:\.\d+)?mb$/i.test(limitArg)) {
+                limitArg = limitArg.slice(0, -2).trim() + 'M';
+              } else if (/^\d+(?:\.\d+)?kb$/i.test(limitArg)) {
+                limitArg = limitArg.slice(0, -2).trim() + 'K';
               }
               args.push('--limit-rate', limitArg);
             }
@@ -309,15 +331,15 @@ function ytDownloaderApiPlugin(): Plugin {
                   formatFilter = 'bestvideo+bestaudio/best';
                 }
               } else {
-                const h = parseInt(quality) || 720;
+                const h = parseInt(quality, 10) || 720;
                 if (codec === 'H264') {
-                  formatFilter = `bestvideo[vcodec^=avc1][height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
+                  formatFilter = `bestvideo[vcodec^=avc1][height=${h}]+bestaudio/bestvideo[height=${h}]+bestaudio/bestvideo[vcodec^=avc1][height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
                 } else if (codec === 'VP9') {
-                  formatFilter = `bestvideo[vcodec^=vp9][height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
+                  formatFilter = `bestvideo[vcodec^=vp9][height=${h}]+bestaudio/bestvideo[height=${h}]+bestaudio/bestvideo[vcodec^=vp9][height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
                 } else if (codec === 'AV1') {
-                  formatFilter = `bestvideo[vcodec^=av01][height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
+                  formatFilter = `bestvideo[vcodec^=av01][height=${h}]+bestaudio/bestvideo[height=${h}]+bestaudio/bestvideo[vcodec^=av01][height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
                 } else {
-                  formatFilter = `bestvideo[height<=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
+                  formatFilter = `bestvideo[height=${h}]+bestaudio/bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/best`;
                 }
               }
 
@@ -326,17 +348,59 @@ function ytDownloaderApiPlugin(): Plugin {
 
             args.push(url);
 
-            const proc = spawn(ytDlpPath, args);
+            const proc = spawn(ytDlpPath, args, {
+              env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+            });
             let stderr = '';
             let savedPath = '';
+
+            proc.on('error', (err) => {
+              sendEvent({
+                type: 'error',
+                error: `No se pudo iniciar yt-dlp: ${err.message}`
+              });
+              res.end();
+            });
 
             proc.stdout.on('data', (d) => {
               const text = d.toString();
               const lines = text.split('\n');
 
               for (const line of lines) {
-                // Parse progress: [download]  45.2% of 25.00MiB at 3.12MiB/s ETA 00:04
-                const progressMatch = line.match(/\[download\]\s+([\d.]+)%\s+of\s+~?([\d.]+\w+)\s+at\s+([\d.]+\w+\/s)\s+ETA\s+([\d:]+)/);
+                const cleanLine = line.trim();
+                if (cleanLine.startsWith('DOWNPLAY_PROGRESS|')) {
+                  const parts = cleanLine.slice('DOWNPLAY_PROGRESS|'.length).split('|');
+                  if (parts.length >= 6) {
+                    const parseNum = (v: string) => {
+                      const t = v.trim();
+                      if (!t || /^na$/i.test(t) || /^none$/i.test(t)) return undefined;
+                      const n = Number(t);
+                      return Number.isFinite(n) && n >= 0 ? n : undefined;
+                    };
+                    const downloadedBytes = parseNum(parts[0]);
+                    const totalBytes = parseNum(parts[1]) ?? parseNum(parts[2]);
+                    const rawSpeed = parseNum(parts[3]);
+                    const speedBytes = rawSpeed && rawSpeed > 0 ? rawSpeed : undefined;
+                    const progress =
+                      downloadedBytes !== undefined && totalBytes && totalBytes > 0
+                        ? Math.min(100, Math.max(0, (downloadedBytes / totalBytes) * 100))
+                        : Math.min(100, Math.max(0, parseFloat(parts[5].replace('%', '').trim()) || 0));
+
+                    sendEvent({
+                      type: 'progress',
+                      progress,
+                      speed: '',
+                      eta: '',
+                      downloadedBytes,
+                      totalBytes,
+                      speedBytes
+                    });
+                  }
+                  continue;
+                }
+
+                // Fallback regex: [download]  45.2% of 25.00MiB at 3.12MiB/s ETA 00:04
+                const progressMatch = cleanLine.match(/\[download\]\s+([\d.]+)%\s+of\s+~?([\d.]+\w+)\s+at\s+([\d.]+\w+\/s)\s+ETA\s+([\d:]+)/);
                 if (progressMatch) {
                   const percent = parseFloat(progressMatch[1]);
                   const speed = progressMatch[3];

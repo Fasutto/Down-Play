@@ -24,6 +24,7 @@ export interface VideoMetadata {
     width?: number;
     height?: number;
     fps?: number;
+    formatNote?: string;
   }[];
 }
 

@@ -27,6 +27,19 @@ import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 
 const SETTINGS_STORAGE_KEY = 'yt_studio_settings';
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim();
+  }
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg.trim();
+    }
+  }
+  return fallback;
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   language: 'es',
@@ -234,9 +247,9 @@ export const App: React.FC = () => {
 
       const liveT = translations[settingsRef.current.language || 'es'];
       showToast(liveT.app.analyzeSuccess, 'success');
-    } catch (err: any) {
+    } catch (err: unknown) {
       const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(err.message || liveT.app.analyzeError, 'error');
+      showToast(extractErrorMessage(err, liveT.app.analyzeError), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -271,14 +284,15 @@ export const App: React.FC = () => {
         },
         settingsRef.current
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       runningTaskIdsRef.current.delete(task.id);
       emaTrackerRef.current.remove(task.id);
-      setTasks((prev) =>
-        prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error: err.message } : t))
-      );
       const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(err.message || liveT.app.downloadStartError, 'error');
+      const msg = extractErrorMessage(err, liveT.app.downloadStartError);
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error: msg } : t))
+      );
+      showToast(msg, 'error');
     }
   }, [applyTaskProgress]);
 
@@ -487,9 +501,10 @@ export const App: React.FC = () => {
           onClose={() => setPreviewModalTask(null)}
           onPlayInSystem={(path) => {
             if (path) {
-              PlatformService.playFile(path).catch((err) =>
-                showToast(err?.message || String(err), 'error')
-              );
+              PlatformService.playFile(path).catch((err) => {
+                const liveT = translations[settingsRef.current.language || 'es'];
+                showToast(extractErrorMessage(err, liveT.app.downloadStartError), 'error');
+              });
             }
           }}
           onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}

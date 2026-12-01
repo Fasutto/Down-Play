@@ -72,3 +72,49 @@ test('resolveAvailableQuality resets to best when current selection is not in av
   assert.equal(resolveAvailableQuality('360', options), '360');
   assert.equal(resolveAvailableQuality(null, options), 'best');
 });
+
+test('uses YouTube formatNote tier labels for ultrawide 2:1 videos while preserving real height values', () => {
+  const formats = [
+    { formatId: '401', resolution: '3840x1920', ext: 'mp4', hasVideo: true, hasAudio: false, width: 3840, height: 1920, formatNote: '2160p' },
+    { formatId: '400', resolution: '2560x1280', ext: 'mp4', hasVideo: true, hasAudio: false, width: 2560, height: 1280, formatNote: '1440p60' },
+    { formatId: '137', resolution: '1920x960', ext: 'mp4', hasVideo: true, hasAudio: false, width: 1920, height: 960, formatNote: '1080p' },
+    { formatId: '136', resolution: '1280x640', ext: 'mp4', hasVideo: true, hasAudio: false, width: 1280, height: 640, formatNote: '720p' },
+    { formatId: '135', resolution: '854x428', ext: 'mp4', hasVideo: true, hasAudio: false, width: 854, height: 428, formatNote: '480p' },
+    { formatId: '134', resolution: '640x320', ext: 'mp4', hasVideo: true, hasAudio: false, width: 640, height: 320, formatNote: '360p' },
+    { formatId: '133', resolution: '426x214', ext: 'mp4', hasVideo: true, hasAudio: false, width: 426, height: 214, formatNote: '240p' },
+    { formatId: '160', resolution: '256x128', ext: 'mp4', hasVideo: true, hasAudio: false, width: 256, height: 128, formatNote: '144p' },
+  ];
+
+  const options = extractVideoQualityOptions(formats, 'Best');
+  assert.deepEqual(
+    options.map((o) => ({ value: o.value, label: o.label })),
+    [
+      { value: 'best', label: 'Best' },
+      { value: '1920', label: '2160p 4K' },
+      { value: '1280', label: '1440p 2K' },
+      { value: '960', label: '1080p Full HD' },
+      { value: '640', label: '720p HD' },
+      { value: '428', label: '480p' },
+      { value: '320', label: '360p' },
+      { value: '214', label: '240p' },
+      { value: '128', label: '144p' },
+    ]
+  );
+});
+
+test('infers ultrawide tier from width when formatNote is missing', () => {
+  const formats = [
+    { formatId: 'v4k', resolution: '3840x1920', ext: 'mp4', hasVideo: true, hasAudio: false, width: 3840, height: 1920 },
+    { formatId: 'v1080', resolution: '1920x800', ext: 'mp4', hasVideo: true, hasAudio: false, width: 1920, height: 800 },
+  ];
+
+  const options = extractVideoQualityOptions(formats, 'Best');
+  assert.deepEqual(
+    options.map((o) => ({ value: o.value, label: o.label })),
+    [
+      { value: 'best', label: 'Best' },
+      { value: '1920', label: '2160p 4K' },
+      { value: '800', label: '1080p Full HD' },
+    ]
+  );
+});
