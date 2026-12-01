@@ -2,8 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-:root,
-[data-theme='dark'] {
+:root {
   --font-family: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
   --bg-app: #0f111a;
@@ -17,7 +16,7 @@
   --accent-pink-hover: #e11d48;
 }
 
-[data-theme='light'] {
+.light-theme {
   --bg-app: #f8fafc;
   --bg-sidebar: #f1f5f9;
   --bg-card: rgba(255, 255, 255, 0.9);
@@ -29,38 +28,52 @@
   --accent-pink-hover: #be123c;
 }
 
-[data-theme='light'] .text-white {
+.light-theme .text-white {
   color: #0f172a;
 }
 
-[data-theme='light'] .btn-action-primary,
-[data-theme='light'] .bg-rose-500,
-[data-theme='light'] .bg-rose-500 .text-white {
+.light-theme .btn-action-primary,
+.light-theme .bg-rose-500,
+.light-theme .bg-rose-500 .text-white {
   color: #ffffff !important;
 }
 
-[data-theme='light'] .text-slate-200,
-[data-theme='light'] .text-slate-300 {
+.light-theme .text-slate-200,
+.light-theme .text-slate-300 {
   color: #1e293b;
 }
 
-[data-theme='light'] .text-slate-400,
-[data-theme='light'] .text-slate-500 {
+.light-theme .text-slate-400,
+.light-theme .text-slate-500 {
   color: #475569;
 }
 
-[data-theme='light'] .bg-white\/\[0\.03\],
-[data-theme='light'] .bg-white\/\[0\.04\],
-[data-theme='light'] .bg-white\/\[0\.05\],
-[data-theme='light'] .bg-white\/\[0\.08\] {
+.light-theme .bg-white\/\[0\.03\],
+.light-theme .bg-white\/\[0\.04\],
+.light-theme .bg-white\/\[0\.05\],
+.light-theme .bg-white\/\[0\.08\] {
   background-color: rgba(15, 23, 42, 0.05);
 }
 
-[data-theme='light'] .border-white\/\[0\.05\],
-[data-theme='light'] .border-white\/\[0\.06\],
-[data-theme='light'] .border-white\/\[0\.07\],
-[data-theme='light'] .border-white\/\[0\.08\] {
+.light-theme .border-white\/\[0\.05\],
+.light-theme .border-white\/\[0\.06\],
+.light-theme .border-white\/\[0\.07\],
+.light-theme .border-white\/\[0\.08\] {
   border-color: rgba(15, 23, 42, 0.1);
+}
+
+.light-theme .bg-\[\#0e1322\],
+.light-theme .bg-\[\#131929\] {
+  background-color: rgba(255, 255, 255, 0.85);
+}
+
+.light-theme .bg-black\/30 {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+
+.light-theme select option {
+  background-color: #ffffff;
+  color: #0f172a;
 }
 
 * {
@@ -81,16 +94,67 @@ body {
   color: var(--text-primary);
   overflow: hidden;
   user-select: none;
-  transition: background-color 1.6s ease-in-out, color 1.6s ease-in-out;
+  transition: background-color 0.4s ease, color 0.4s ease;
 }
 
-.ws-panel,
-.ws-panel-subtle,
-aside,
-main,
-input,
-select {
-  transition: background-color 1.6s ease-in-out, color 1.6s ease-in-out, border-color 1.6s ease-in-out;
+*, *::before, *::after {
+  transition: background-color 0.4s ease, color 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+}
+
+/* 3-Mode Theme Switch Pill (Light / Dark / System) */
+.theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 6px;
+  border-radius: 9999px;
+  cursor: pointer;
+  width: fit-content;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  transition: all 0.3s ease;
+}
+
+.theme-switch.dark {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.theme-switch.light {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.theme-switch.system {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.14) 0%, rgba(15, 23, 42, 0.22) 100%);
+}
+
+.light-theme .theme-switch.system {
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.12) 0%, rgba(15, 23, 42, 0.06) 100%);
+}
+
+.switch-handle {
+  width: 28px;
+  height: 28px;
+  background: var(--text-primary);
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  flex-shrink: 0;
+}
+
+.switch-handle svg {
+  color: var(--bg-app) !important;
+}
+
+.theme-text {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 
 code, .font-mono {

@@ -71,19 +71,12 @@ export interface LibraryItem {
   url?: string;
 }
 
-export type ThemeMode = 'dark' | 'light' | 'custom';
+export type ThemeMode = 'light' | 'dark' | 'system';
 export type Language = 'es' | 'en';
-
-export interface CustomThemeColors {
-  bg: string;
-  card: string;
-  accent: string;
-}
 
 export interface AppSettings {
   theme?: ThemeMode;
   language?: Language;
-  customTheme?: CustomThemeColors;
   downloadPath: string;
   serverUrl: string; // Used for Capacitor / mobile remote backend
   autoOpenFolder: boolean;

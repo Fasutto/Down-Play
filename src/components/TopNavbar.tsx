@@ -20,8 +20,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
       data-tauri-drag-region
       className="w-full flex-shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] backdrop-blur-md select-none"
       style={{
-        WebkitAppRegion: 'drag',
-        transition: 'background-color 1.6s ease-in-out, color 1.6s ease-in-out, border-color 1.6s ease-in-out'
+        WebkitAppRegion: 'drag'
       } as React.CSSProperties}
     >
       {/* Top Application Bar */}

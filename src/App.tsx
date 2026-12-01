@@ -11,6 +11,7 @@ import { PlatformService, DownloadProgressEvent } from './services/platform';
 import { DownloadEmaTracker, computeQueueMetrics } from './utils/downloadEma';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
+import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
 import { 
   VideoMetadata, 
   DownloadTask, 
@@ -27,13 +28,8 @@ import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 const SETTINGS_STORAGE_KEY = 'yt_studio_settings';
 
 const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'dark',
+  theme: 'system',
   language: 'es',
-  customTheme: {
-    bg: '#13111c',
-    card: '#1d1a2b',
-    accent: '#c4b5fd'
-  },
   downloadPath: '',
   serverUrl: 'http://localhost:4000',
   autoOpenFolder: true,
@@ -67,12 +63,25 @@ export const App: React.FC = () => {
     try {
       const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (saved) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        return {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          theme: normalizeThemeMode(parsed.theme),
+        };
       }
     } catch (e) {
       console.warn('Error reading settings from localStorage:', e);
     }
     return DEFAULT_SETTINGS;
+  });
+
+  const activeThemeMode = normalizeThemeMode(settings.theme);
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => {
+    const prefersDark =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    return resolveTheme(normalizeThemeMode(settings.theme), prefersDark);
   });
 
   const runningTaskIdsRef = useRef<Set<string>>(new Set());
@@ -107,21 +116,33 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+    const updateResolvedTheme = () => {
+      setResolvedTheme(resolveTheme(activeThemeMode, mediaQuery.matches));
+    };
+
+    updateResolvedTheme();
+
+    const handleChange = () => {
+      if (activeThemeMode === 'system') {
+        updateResolvedTheme();
+      }
+    };
+
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, [activeThemeMode]);
+
+  useEffect(() => {
     settingsRef.current = settings;
-    const theme = settings.theme || 'dark';
-    const root = document.documentElement;
-    root.setAttribute('data-theme', theme);
-    root.lang = settings.language || 'es';
-    if (theme === 'custom' && settings.customTheme) {
-      root.style.setProperty('--bg-app', settings.customTheme.bg);
-      root.style.setProperty('--bg-card', settings.customTheme.card);
-      root.style.setProperty('--accent-pink', settings.customTheme.accent);
+    document.documentElement.lang = settings.language || 'es';
+    if (resolvedTheme === 'light') {
+      document.body.classList.add('light-theme');
     } else {
-      root.style.removeProperty('--bg-app');
-      root.style.removeProperty('--bg-card');
-      root.style.removeProperty('--accent-pink');
+      document.body.classList.remove('light-theme');
     }
-  }, [settings]);
+  }, [settings, resolvedTheme]);
 
   const showToast = (message: string, type: 'error' | 'success' = 'success') => {
     setToast({ message, type });
@@ -344,12 +365,14 @@ export const App: React.FC = () => {
     handleSaveSettings({ ...settingsRef.current, language: lang });
   };
 
+  const handleToggleTheme = () => {
+    const nextTheme = getNextTheme(normalizeThemeMode(settingsRef.current.theme));
+    handleSaveSettings({ ...settingsRef.current, theme: nextTheme });
+  };
+
   return (
     <LanguageProvider language={activeLanguage} onChangeLanguage={handleChangeLanguage}>
-    <div
-      className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans"
-      style={{ transition: 'background-color 1.6s ease-in-out, color 1.6s ease-in-out' }}
-    >
+    <div className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans">
       {/* Toast Notification */}
       {toast && (
         <div className="fixed top-14 right-5 z-50 animate-slide-up">
@@ -389,6 +412,8 @@ export const App: React.FC = () => {
           currentTab={currentTab}
           onSelectTab={setCurrentTab}
           queueCount={pendingCount}
+          theme={activeThemeMode}
+          onToggleTheme={handleToggleTheme}
         />
 
         {/* Dynamic Viewport Container */}
@@ -439,6 +464,9 @@ export const App: React.FC = () => {
             {currentTab === 'settings' && (
               <SettingsView
                 settings={settings}
+                theme={activeThemeMode}
+                resolvedTheme={resolvedTheme}
+                onToggleTheme={handleToggleTheme}
                 onSave={handleSaveSettings}
                 platform={platform}
                 onShowToast={showToast}

@@ -137,9 +137,12 @@ export interface TranslationSchema {
     appearanceTitle: string;
     appearanceLightActive: string;
     appearanceDarkActive: string;
-    appearanceAriaLabel: string;
+    appearanceSystemActive: (resolvedLabel: string) => string;
+    themeTooltip: (label: string) => string;
+    themeSwitchAria: (label: string) => string;
     darkLabel: string;
     lightLabel: string;
+    systemLabel: string;
     languageTitle: string;
     languageSubtitle: string;
     languageSpanish: string;
@@ -319,9 +322,12 @@ export const translations: Record<Language, TranslationSchema> = {
       appearanceTitle: 'Apariencia',
       appearanceLightActive: 'Modo Claro activo',
       appearanceDarkActive: 'Modo Oscuro activo',
-      appearanceAriaLabel: 'Cambiar entre modo oscuro y claro',
+      appearanceSystemActive: (resolvedLabel) => `Modo Sistema activo (${resolvedLabel})`,
+      themeTooltip: (label) => `Tema: ${label}`,
+      themeSwitchAria: (label) => `Cambiar tema (actual: ${label})`,
       darkLabel: 'Oscuro',
       lightLabel: 'Claro',
+      systemLabel: 'Sistema',
       languageTitle: 'Idioma',
       languageSubtitle: 'Elige el idioma de la interfaz',
       languageSpanish: 'Español',
@@ -501,9 +507,12 @@ export const translations: Record<Language, TranslationSchema> = {
       appearanceTitle: 'Appearance',
       appearanceLightActive: 'Light Mode active',
       appearanceDarkActive: 'Dark Mode active',
-      appearanceAriaLabel: 'Toggle between dark and light mode',
+      appearanceSystemActive: (resolvedLabel) => `System Mode active (${resolvedLabel})`,
+      themeTooltip: (label) => `Theme: ${label}`,
+      themeSwitchAria: (label) => `Switch theme (current: ${label})`,
       darkLabel: 'Dark',
       lightLabel: 'Light',
+      systemLabel: 'System',
       languageTitle: 'Language',
       languageSubtitle: 'Choose the interface language',
       languageSpanish: 'Español',

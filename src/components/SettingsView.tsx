@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
-import { Folder, Save, Moon, Sun, Sliders, RefreshCw, Languages } from 'lucide-react';
+import { Folder, Save, Sliders, RefreshCw, Languages } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { AppSettings, Language, PlatformType, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
+import { ResolvedTheme } from '../utils/theme';
 import { useLanguage } from '../i18n/LanguageContext';
+import { ThemeSwitch } from './ThemeSwitch';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  theme: ThemeMode;
+  resolvedTheme: ResolvedTheme;
+  onToggleTheme: () => void;
   onSave: (newSettings: AppSettings) => void;
   platform: PlatformType;
   onShowToast: (message: string, type: 'success' | 'error') => void;
@@ -15,14 +20,13 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
+  theme,
+  resolvedTheme,
+  onToggleTheme,
   onSave,
   onShowToast
 }) => {
   const { language, setLanguage, t } = useLanguage();
-  const [theme, setTheme] = useState<ThemeMode>(settings.theme || 'dark');
-  const [customBg] = useState(settings.customTheme?.bg || '#13111c');
-  const [customCard] = useState(settings.customTheme?.card || '#1d1a2b');
-  const [customAccent] = useState(settings.customTheme?.accent || '#f43f5e');
 
   const initialSpeed = parseSpeedLimit(settings.speedLimit);
   const [downloadPath, setDownloadPath] = useState(settings.downloadPath || '');
@@ -51,22 +55,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (selected) setDownloadPath(selected);
   };
 
-  const applyThemeImmediate = (nextTheme: ThemeMode, bg = customBg, card = customCard, accent = customAccent) => {
-    setTheme(nextTheme);
-    onSave({
-      ...settings,
-      theme: nextTheme,
-      customTheme: { bg, card, accent }
-    });
-  };
-
   const handleSaveAll = () => {
     const normalizedSpeedLimit = serializeSpeedLimit(isSpeedUnlimited, speedAmount, speedUnit);
     onSave({
       ...settings,
       language,
       theme,
-      customTheme: { bg: customBg, card: customCard, accent: customAccent },
       downloadPath,
       maxConcurrentDownloads: concurrent,
       speedLimit: normalizedSpeedLimit,
@@ -75,51 +69,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onShowToast(t.settings.savedToast, 'success');
   };
 
+  const resolvedThemeLabel =
+    resolvedTheme === 'light' ? t.settings.lightLabel : t.settings.darkLabel;
+  const appearanceStatusText =
+    theme === 'system'
+      ? t.settings.appearanceSystemActive(resolvedThemeLabel)
+      : theme === 'light'
+        ? t.settings.appearanceLightActive
+        : t.settings.appearanceDarkActive;
+
   return (
     <div className="max-w-3xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Apariencia y Tema */}
       <div className="ws-panel p-5 flex items-center justify-between gap-4">
         <div>
           <div className="text-sm font-semibold">{t.settings.appearanceTitle}</div>
-          <div className="text-xs text-slate-400">
-            {theme === 'light' ? t.settings.appearanceLightActive : t.settings.appearanceDarkActive}
-          </div>
+          <div className="text-xs text-slate-400">{appearanceStatusText}</div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => applyThemeImmediate(theme === 'light' ? 'dark' : 'light')}
-          aria-label={t.settings.appearanceAriaLabel}
-          className={`relative w-32 h-10 rounded-full p-1 border transition-colors duration-300 cursor-pointer flex items-center ${
-            theme === 'light'
-              ? 'bg-amber-400/20 border-amber-400/40'
-              : 'bg-sky-500/15 border-sky-400/30'
-          }`}
-        >
-          <div
-            className={`absolute top-1 left-1 w-14 h-8 rounded-full shadow-md transition-transform duration-300 ease-out flex items-center justify-center ${
-              theme === 'light'
-                ? 'translate-x-16 bg-amber-400 text-slate-950'
-                : 'translate-x-0 bg-slate-800 text-sky-300 border border-white/10'
-            }`}
-          >
-            {theme === 'light' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </div>
-          <span
-            className={`w-1/2 text-center text-[11px] font-semibold z-10 transition-opacity duration-200 ${
-              theme === 'light' ? 'opacity-60' : 'opacity-0'
-            }`}
-          >
-            {t.settings.darkLabel}
-          </span>
-          <span
-            className={`w-1/2 text-center text-[11px] font-semibold z-10 transition-opacity duration-200 ${
-              theme === 'light' ? 'opacity-0' : 'opacity-60'
-            }`}
-          >
-            {t.settings.lightLabel}
-          </span>
-        </button>
+        <ThemeSwitch theme={theme} onToggle={onToggleTheme} />
       </div>
 
       {/* Idioma */}

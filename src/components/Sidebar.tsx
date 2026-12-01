@@ -1,26 +1,28 @@
 import React from 'react';
 import { SlidersHorizontal, ListFilter, Library, Settings, Info } from 'lucide-react';
-import { ActiveTab } from '../types';
+import { ActiveTab, ThemeMode } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
+import { ThemeSwitch } from './ThemeSwitch';
 
 interface SidebarProps {
   currentTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   queueCount: number;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onSelectTab,
-  queueCount
+  queueCount,
+  theme,
+  onToggleTheme
 }) => {
   const { t } = useLanguage();
 
   return (
-    <aside
-      className="w-52 flex-shrink-0 bg-[var(--bg-sidebar)] backdrop-blur-xl border-r border-[var(--border-subtle)] flex flex-col justify-between p-3 select-none"
-      style={{ transition: 'background-color 1.6s ease-in-out, color 1.6s ease-in-out, border-color 1.6s ease-in-out' }}
-    >
+    <aside className="w-52 flex-shrink-0 bg-[var(--bg-sidebar)] backdrop-blur-xl border-r border-[var(--border-subtle)] flex flex-col justify-between p-3 select-none">
       <div>
         <div className="px-2.5 pt-2 pb-2.5">
           <span className="text-[10px] font-semibold tracking-widest text-slate-500 uppercase">
@@ -109,8 +111,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
       </div>
 
-      {/* Tarjeta de Estado del Sistema */}
-      <div className="ws-panel p-3 border border-white/5 space-y-2 bg-[#0e1322] rounded-xl">
+      <div className="space-y-3">
+        <div className="flex justify-center">
+          <ThemeSwitch theme={theme} onToggle={onToggleTheme} className="w-full justify-start" />
+        </div>
+
+        {/* Tarjeta de Estado del Sistema */}
+        <div className="ws-panel p-3 border border-white/5 space-y-2 bg-[#0e1322] rounded-xl">
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-slate-300 font-medium">{t.sidebar.engineTitle}</span>
           <span className="flex items-center gap-1.5 text-emerald-400 font-semibold text-[10px]">
@@ -133,6 +140,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {t.sidebar.ffmpegReady}
           </span>
         </div>
+      </div>
       </div>
     </aside>
   );
