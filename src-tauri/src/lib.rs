@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +134,20 @@ async fn update_yt_dlp(app: tauri::AppHandle) -> Result<String, String> {
     downloader::update_yt_dlp(&app).await
 }
 
+#[tauri::command]
+fn open_media_file(app: AppHandle, path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    if !media_protocol::is_playable_media_ext(p) {
+        return Err("Tipo de archivo no permitido para reproducción externa.".to_string());
+    }
+    app.opener()
+        .open_path(&path, None::<&str>)
+        .map_err(|e| format!("No se pudo abrir el archivo con el reproductor del sistema: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -147,7 +162,8 @@ pub fn run() {
             start_download,
             get_default_dir,
             scan_library_folder,
-            update_yt_dlp
+            update_yt_dlp,
+            open_media_file
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

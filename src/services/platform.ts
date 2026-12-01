@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { PlatformType, VideoMetadata, DownloadTask } from '../types';
 
 declare global {
@@ -302,7 +302,7 @@ export class PlatformService {
     const platform = this.getPlatform();
 
     if (platform === 'tauri') {
-      await openPath(filePath);
+      await invoke('open_media_file', { path: filePath });
       return;
     }
 

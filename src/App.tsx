@@ -437,7 +437,13 @@ export const App: React.FC = () => {
         <MediaModal
           task={previewModalTask}
           onClose={() => setPreviewModalTask(null)}
-          onPlayInSystem={(path) => path && PlatformService.playFile(path)}
+          onPlayInSystem={(path) => {
+            if (path) {
+              PlatformService.playFile(path).catch((err) =>
+                showToast(err?.message || String(err), 'error')
+              );
+            }
+          }}
           onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
         />
       )}

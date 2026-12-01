@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Play, FolderOpen, Film, Music, ExternalLink } from 'lucide-react';
+import { X, FolderOpen, Film, Music } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
 import { PlatformService } from '../services/platform';
@@ -169,16 +169,6 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           ) : task.thumbnail ? (
             <div className="relative w-full h-full">
               <img src={task.thumbnail} alt={task.title} className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => onPlayInSystem(task.filePath)}
-                  className="btn-action-primary px-5 py-2.5 text-xs gap-2"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Abrir en Reproductor</span>
-                </button>
-              </div>
             </div>
           ) : (
             <div className="text-center p-8 text-slate-500">
@@ -200,24 +190,14 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
           <div className="flex items-center gap-2">
             {task.filePath && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onPlayInSystem(task.filePath)}
-                  className="btn-action-primary px-3.5 py-1.5 text-xs gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Abrir con Reproductor</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenLocation(task.filePath)}
-                  className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1.5 transition-colors"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Abrir Carpeta</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => onOpenLocation(task.filePath)}
+                className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1.5 transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span>Abrir Carpeta</span>
+              </button>
             )}
             <button
               type="button"

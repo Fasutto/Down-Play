@@ -359,11 +359,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           togglePlay();
           break;
         case 'arrowleft':
+          e.preventDefault();
+          seekRelative(-5);
+          break;
         case 'j':
           e.preventDefault();
           seekRelative(-10);
           break;
         case 'arrowright':
+          e.preventDefault();
+          seekRelative(5);
+          break;
         case 'l':
           e.preventDefault();
           seekRelative(10);
@@ -625,7 +631,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => seekRelative(-10)}
               className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/rew"
-              title="Atrasar 10 segundos (Flecha Izquierda / J)"
+              title="Atrasar 10 segundos (J)"
             >
               <RotateCcw className="w-4 h-4 transition-transform group-hover/rew:-rotate-45" />
               <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
@@ -636,7 +642,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => seekRelative(10)}
               className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/fwd"
-              title="Adelantar 10 segundos (Flecha Derecha / L)"
+              title="Adelantar 10 segundos (L)"
             >
               <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
               <RotateCw className="w-4 h-4 transition-transform group-hover/fwd:rotate-45" />

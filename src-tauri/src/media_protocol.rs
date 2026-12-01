@@ -18,7 +18,7 @@ pub fn to_local_media_url(file_path: &Path) -> String {
     }
 }
 
-fn is_allowed_media_ext(path: &Path) -> bool {
+pub fn is_playable_media_ext(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|e| e.to_str())
@@ -38,12 +38,22 @@ fn is_allowed_media_ext(path: &Path) -> bool {
                 | "flac"
                 | "ogg"
                 | "opus"
-                | "jpg"
-                | "jpeg"
-                | "png"
-                | "webp"
         )
     )
+}
+
+fn is_image_ext(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .as_deref(),
+        Some("jpg" | "jpeg" | "png" | "webp")
+    )
+}
+
+fn is_allowed_media_ext(path: &Path) -> bool {
+    is_playable_media_ext(path) || is_image_ext(path)
 }
 
 fn mime_type_for(path: &Path) -> &'static str {
@@ -210,4 +220,22 @@ pub fn handle_request<R: tauri::Runtime>(
         .header(header::ACCEPT_RANGES, "bytes")
         .body(buf)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playable_media_ext_accepts_video_and_audio_only() {
+        assert!(is_playable_media_ext(Path::new("video.mp4")));
+        assert!(is_playable_media_ext(Path::new("clip.MKV")));
+        assert!(is_playable_media_ext(Path::new("track.mp3")));
+        assert!(is_playable_media_ext(Path::new("audio.opus")));
+
+        assert!(!is_playable_media_ext(Path::new("thumb.jpg")));
+        assert!(!is_playable_media_ext(Path::new("app.exe")));
+        assert!(!is_playable_media_ext(Path::new("script.bat")));
+        assert!(!is_playable_media_ext(Path::new("notes.txt")));
+    }
 }
