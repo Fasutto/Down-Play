@@ -1,4 +1,4 @@
-export type PlatformType = 'electron' | 'tauri' | 'capacitor' | 'web';
+export type PlatformType = 'tauri' | 'web';
 export type ActiveTab = 'analyzer' | 'queue' | 'library' | 'settings' | 'about';
 
 export interface PlaylistEntry {
@@ -61,6 +61,7 @@ export interface DownloadTask {
   eta?: string;
   emaSpeedBps?: number;
   remainingBytes?: number;
+  totalBytes?: number;
   etaSeconds?: number | null;
   filePath?: string;
   error?: string;

@@ -15,8 +15,9 @@ export function sanitizeFolderName(name: string): string {
 }
 
 export function joinDownloadPath(baseDir: string, subdir?: string): string {
-  const cleanSubdir = (subdir ?? '').trim();
-  if (!cleanSubdir) return baseDir;
+  const rawSubdir = (subdir ?? '').trim();
+  if (!rawSubdir) return baseDir;
+  const cleanSubdir = sanitizeFolderName(rawSubdir);
   if (!baseDir) return cleanSubdir;
 
   const sep = baseDir.includes('\\') ? '\\' : '/';

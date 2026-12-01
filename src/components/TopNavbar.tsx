@@ -32,7 +32,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             <img
               src="/logo.png"
               alt="Down-Play"
-              className="w-6 h-6 rounded-lg object-contain bg-white p-0.5 shadow-sm"
+              className="w-6 h-6 rounded-lg object-contain shadow-sm"
             />
             <div className="flex items-baseline gap-1.5">
               <span className="text-sm font-bold tracking-tight">Down-Play</span>

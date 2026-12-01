@@ -17,6 +17,15 @@ src-tauri/WixTools/
 bin/*.exe
 bin/*.dll
 bin/*.zip
+bin/yt-dlp
+bin/ffmpeg
+bin/ffprobe
+
+# Certificados y llaves de firma
+*.pem
+*.key
+*.keystore
+*.jks
 
 # Variables de entorno y configuración local
 .env

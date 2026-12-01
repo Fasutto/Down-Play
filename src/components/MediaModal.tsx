@@ -5,6 +5,7 @@ import { CustomVideoPlayer } from './CustomVideoPlayer';
 import { PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getAdjacentTask } from '../utils/playerNavigation';
+import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
 
 interface MediaModalProps {
   task: DownloadTask | null;
@@ -147,7 +148,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-fade-in'
       }
     >
-      <div className="relative w-full sm:w-[70vw] flex items-center justify-center">
+      <div className="relative w-full sm:w-[80vw] flex items-center justify-center">
         {hasNavigation && (
           <button
             type="button"
@@ -219,6 +220,20 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   key={task.filePath}
                   controls
                   autoPlay
+                  onLoadedMetadata={(e) => {
+                    const saved = loadSavedPlayerVolume();
+                    e.currentTarget.volume = saved.volume;
+                    e.currentTarget.muted = saved.muted;
+                  }}
+                  onVolumeChange={(e) => {
+                    const el = e.currentTarget;
+                    const prev = loadSavedPlayerVolume();
+                    savePlayerVolume({
+                      volume: el.muted ? 0 : el.volume,
+                      muted: el.muted || el.volume === 0,
+                      lastVolume: el.volume > 0 ? el.volume : prev.lastVolume,
+                    });
+                  }}
                   onEnded={hasNavigation ? handleNext : undefined}
                   src={PlatformService.getStreamUrl(task.filePath)}
                   className="w-full max-w-md mt-2"

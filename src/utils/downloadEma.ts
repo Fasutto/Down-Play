@@ -11,6 +11,7 @@ export interface EmaProgressInput {
 export interface EmaProgressResult {
   emaSpeedBps: number | undefined;
   remainingBytes: number | undefined;
+  totalBytes: number | undefined;
   etaSeconds: number | null;
   formattedSpeed: string;
   formattedEta: string;
@@ -18,13 +19,20 @@ export interface EmaProgressResult {
 
 interface TaskEmaState {
   emaSpeedBps?: number;
+  smoothedEtaSeconds?: number;
   lastTimestampMs: number;
   lastDownloadedBytes?: number;
+  lastTotalBytes?: number;
+  lastDisplayMs?: number;
+  displayedSpeed?: string;
+  displayedEta?: string;
 }
 
-const EMA_TAU_SECONDS = 3.0;
-const MIN_ALPHA = 0.05;
-const MAX_ALPHA = 0.5;
+export const EMA_TAU_SECONDS = 8.0;
+const ETA_TAU_SECONDS = 5.0;
+const MIN_ALPHA = 0.01;
+const MAX_ALPHA = 0.3;
+const DISPLAY_UPDATE_INTERVAL_MS = 800;
 
 export function parseSpeedStringToBps(speedText?: string): number | undefined {
   if (!speedText) return undefined;
@@ -83,6 +91,8 @@ export class DownloadEmaTracker {
       Number.isFinite(input.totalBytes) &&
       input.totalBytes > 0;
 
+    const effectiveTotal = hasTotal ? input.totalBytes : prev?.lastTotalBytes;
+
     let instSpeed: number | undefined =
       typeof input.speedBytes === 'number' &&
       Number.isFinite(input.speedBytes) &&
@@ -92,9 +102,19 @@ export class DownloadEmaTracker {
 
     const dtSec = prev ? Math.max(0.001, (nowMs - prev.lastTimestampMs) / 1000) : 0;
 
+    // Detect video -> audio second-pass stream switch (downloaded resets significantly)
+    const isStreamReset =
+      Boolean(
+        prev &&
+          hasDownloaded &&
+          prev.lastDownloadedBytes !== undefined &&
+          input.downloadedBytes! < prev.lastDownloadedBytes * 0.5
+      );
+
     if (
       instSpeed === undefined &&
       prev &&
+      !isStreamReset &&
       hasDownloaded &&
       prev.lastDownloadedBytes !== undefined &&
       input.downloadedBytes! > prev.lastDownloadedBytes &&
@@ -112,41 +132,88 @@ export class DownloadEmaTracker {
       if (emaSpeedBps === undefined || !prev) {
         emaSpeedBps = instSpeed;
       } else {
+        // Clamp extreme transient burst spikes (>4x current EMA) so one TCP flush doesn't whip speed
+        const clampedInst = Math.min(instSpeed, emaSpeedBps * 4);
         const rawAlpha = 1 - Math.exp(-dtSec / EMA_TAU_SECONDS);
         const alpha = Math.min(MAX_ALPHA, Math.max(MIN_ALPHA, rawAlpha));
-        emaSpeedBps = alpha * instSpeed + (1 - alpha) * emaSpeedBps;
+        emaSpeedBps = alpha * clampedInst + (1 - alpha) * emaSpeedBps;
       }
     }
 
     const remainingBytes =
-      hasTotal && hasDownloaded
-        ? Math.max(0, input.totalBytes! - input.downloadedBytes!)
+      effectiveTotal !== undefined && hasDownloaded
+        ? Math.max(0, effectiveTotal - input.downloadedBytes!)
         : undefined;
 
-    const etaSeconds =
+    const rawEtaSeconds =
       remainingBytes !== undefined && emaSpeedBps !== undefined && emaSpeedBps > 0
         ? remainingBytes / emaSpeedBps
         : null;
 
-    this.states.set(input.taskId, {
-      emaSpeedBps,
-      lastTimestampMs: nowMs,
-      lastDownloadedBytes: hasDownloaded ? input.downloadedBytes : prev?.lastDownloadedBytes,
-    });
+    let smoothedEtaSeconds: number | undefined = prev?.smoothedEtaSeconds;
+    if (rawEtaSeconds !== null) {
+      if (smoothedEtaSeconds === undefined || isStreamReset || dtSec <= 0) {
+        smoothedEtaSeconds = rawEtaSeconds;
+      } else {
+        const expectedCountdown = Math.max(0, smoothedEtaSeconds - dtSec);
+        const etaAlpha = Math.min(0.35, Math.max(0.02, 1 - Math.exp(-dtSec / ETA_TAU_SECONDS)));
+        const blended = etaAlpha * rawEtaSeconds + (1 - etaAlpha) * expectedCountdown;
+        // Suppress tiny upward 1-2s jitter unless raw ETA genuinely rose significantly
+        if (blended > smoothedEtaSeconds && rawEtaSeconds - smoothedEtaSeconds < 2.5) {
+          smoothedEtaSeconds = expectedCountdown;
+        } else {
+          smoothedEtaSeconds = blended;
+        }
+      }
+    }
 
-    const formattedSpeed =
+    const etaSeconds = smoothedEtaSeconds ?? null;
+
+    const nextFormattedSpeed =
       emaSpeedBps !== undefined
         ? formatSpeedBps(emaSpeedBps)
         : input.speedText || '0.0 MB/s';
 
-    const formattedEta =
+    const nextFormattedEta =
       etaSeconds !== null
         ? formatEtaSeconds(etaSeconds)
         : input.etaText || '';
 
+    const currentBucket = Math.floor(nowMs / DISPLAY_UPDATE_INTERVAL_MS);
+    const prevBucket =
+      prev?.lastDisplayMs !== undefined
+        ? Math.floor(prev.lastDisplayMs / DISPLAY_UPDATE_INTERVAL_MS)
+        : undefined;
+
+    const shouldRefreshDisplay =
+      prevBucket === undefined ||
+      !prev?.displayedSpeed ||
+      (etaSeconds !== null && !prev?.displayedEta) ||
+      isStreamReset ||
+      currentBucket > prevBucket;
+
+    const formattedSpeed = shouldRefreshDisplay
+      ? nextFormattedSpeed
+      : prev.displayedSpeed!;
+    const formattedEta = shouldRefreshDisplay
+      ? nextFormattedEta
+      : prev.displayedEta || nextFormattedEta;
+
+    this.states.set(input.taskId, {
+      emaSpeedBps,
+      smoothedEtaSeconds,
+      lastTimestampMs: nowMs,
+      lastDownloadedBytes: hasDownloaded ? input.downloadedBytes : prev?.lastDownloadedBytes,
+      lastTotalBytes: hasTotal ? input.totalBytes : prev?.lastTotalBytes,
+      lastDisplayMs: shouldRefreshDisplay ? nowMs : prev?.lastDisplayMs,
+      displayedSpeed: formattedSpeed,
+      displayedEta: formattedEta,
+    });
+
     return {
       emaSpeedBps,
       remainingBytes,
+      totalBytes: effectiveTotal,
       etaSeconds,
       formattedSpeed,
       formattedEta,
@@ -161,10 +228,14 @@ export class DownloadEmaTracker {
 export interface QueueTaskSnapshot {
   emaSpeedBps?: number;
   remainingBytes?: number;
+  totalBytes?: number;
   etaSeconds?: number | null;
 }
 
-export function computeQueueMetrics(activeTasks: QueueTaskSnapshot[]): {
+export function computeQueueMetrics(
+  activeTasks: QueueTaskSnapshot[],
+  pendingCount = 0
+): {
   totalSpeedBps: number;
   formattedSpeed: string;
   etaSeconds: number | null;
@@ -180,18 +251,26 @@ export function computeQueueMetrics(activeTasks: QueueTaskSnapshot[]): {
   }
 
   let totalSpeedBps = 0;
-  let totalRemainingBytes = 0;
-  let allHaveRemaining = true;
+  let knownRemainingBytes = 0;
+  let knownRemainingCount = 0;
+  let unknownRemainingCount = 0;
+  let knownTotalBytesSum = 0;
+  let knownTotalBytesCount = 0;
   let maxFallbackEta: number | null = null;
 
   for (const task of activeTasks) {
     if (typeof task.emaSpeedBps === 'number' && task.emaSpeedBps > 0) {
       totalSpeedBps += task.emaSpeedBps;
     }
+    if (typeof task.totalBytes === 'number' && task.totalBytes > 0) {
+      knownTotalBytesSum += task.totalBytes;
+      knownTotalBytesCount += 1;
+    }
     if (typeof task.remainingBytes === 'number' && task.remainingBytes >= 0) {
-      totalRemainingBytes += task.remainingBytes;
+      knownRemainingBytes += task.remainingBytes;
+      knownRemainingCount += 1;
     } else {
-      allHaveRemaining = false;
+      unknownRemainingCount += 1;
     }
     if (typeof task.etaSeconds === 'number' && Number.isFinite(task.etaSeconds)) {
       maxFallbackEta =
@@ -200,8 +279,13 @@ export function computeQueueMetrics(activeTasks: QueueTaskSnapshot[]): {
   }
 
   let etaSeconds: number | null = null;
-  if (allHaveRemaining && totalSpeedBps > 0) {
-    etaSeconds = totalRemainingBytes / totalSpeedBps;
+  if (knownRemainingCount > 0 && totalSpeedBps > 0) {
+    const avgTaskBytes =
+      knownTotalBytesCount > 0
+        ? knownTotalBytesSum / knownTotalBytesCount
+        : knownRemainingBytes / knownRemainingCount;
+    const estimatedExtraBytes = (unknownRemainingCount + Math.max(0, pendingCount)) * avgTaskBytes;
+    etaSeconds = (knownRemainingBytes + estimatedExtraBytes) / totalSpeedBps;
   } else if (maxFallbackEta !== null) {
     etaSeconds = maxFallbackEta;
   }

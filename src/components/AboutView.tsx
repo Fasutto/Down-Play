@@ -55,8 +55,8 @@ export const AboutView: React.FC = () => {
   return (
     <div className="max-w-2xl mx-auto py-8 px-4 space-y-6">
       <div className="ws-panel p-8 text-center space-y-4">
-        <div className="w-20 h-20 mx-auto rounded-2xl bg-white p-2 shadow-md flex items-center justify-center">
-          <img src="/logo.png" alt="Down-Play" className="w-full h-full object-contain" />
+        <div className="w-20 h-20 mx-auto rounded-2xl flex items-center justify-center">
+          <img src="/logo.png" alt="Down-Play" className="w-full h-full object-contain drop-shadow-md" />
         </div>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Down-Play</h1>

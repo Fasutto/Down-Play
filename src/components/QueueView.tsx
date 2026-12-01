@@ -48,7 +48,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
     return true;
   });
 
-  const queueMetrics = computeQueueMetrics(activeTasks);
+  const queueMetrics = computeQueueMetrics(activeTasks, countPending);
   const currentSpeed =
     queueMetrics.formattedSpeed ||
     activeTasks.find((task) => task.speed)?.speed ||

@@ -1,33 +1,9 @@
-import { Capacitor } from '@capacitor/core';
-import { Share } from '@capacitor/share';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { PlatformType, VideoMetadata, DownloadTask } from '../types';
-
-declare global {
-  interface Window {
-    electronAPI?: {
-      isElectron: boolean;
-      minimizeWindow: () => void;
-      maximizeWindow: () => void;
-      closeWindow: () => void;
-      getVideoInfo: (url: string) => Promise<VideoMetadata>;
-      startDownload: (options: any) => Promise<{ success: boolean }>;
-      selectDownloadDir: () => Promise<string | null>;
-      getDefaultDownloadDir: () => Promise<string>;
-      openFileLocation: (filePath: string) => Promise<void>;
-      openFile: (filePath: string) => Promise<void>;
-      openExternal: (url: string) => Promise<void>;
-      scanLibraryFolder: (dirPath: string) => Promise<any[]>;
-      onDownloadProgress: (cb: (data: any) => void) => () => void;
-      onDownloadComplete: (cb: (data: any) => void) => () => void;
-      onDownloadError: (cb: (data: any) => void) => () => void;
-    };
-  }
-}
 
 export interface DownloadProgressEvent {
   taskId: string;
@@ -39,18 +15,26 @@ export interface DownloadProgressEvent {
   speedBytes?: number;
 }
 
+function resolveSafeServerBase(serverUrl?: string): string {
+  if (!serverUrl || serverUrl === 'http://localhost:4000') return '';
+  try {
+    const parsed = new URL(serverUrl);
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    const isHttps = parsed.protocol === 'https:';
+    if (isLocalHttp || isHttps) {
+      return parsed.origin;
+    }
+  } catch {
+    // fallback to relative local API
+  }
+  return '';
+}
+
 export class PlatformService {
   public static getPlatform(): PlatformType {
-    if (isTauri()) {
-      return 'tauri';
-    }
-    if (window.electronAPI?.isElectron) {
-      return 'electron';
-    }
-    if (Capacitor.isNativePlatform()) {
-      return 'capacitor';
-    }
-    return 'web';
+    return isTauri() ? 'tauri' : 'web';
   }
 
   public static subscribeDownloadEvents(handlers: {
@@ -75,59 +59,39 @@ export class PlatformService {
       };
     }
 
-    if (window.electronAPI) {
-      const unsubProgress = window.electronAPI.onDownloadProgress(handlers.onProgress);
-      const unsubComplete = window.electronAPI.onDownloadComplete(handlers.onComplete);
-      const unsubError = window.electronAPI.onDownloadError(handlers.onError);
-      return () => {
-        unsubProgress();
-        unsubComplete();
-        unsubError();
-      };
-    }
-
     return () => {};
   }
 
   public static async openExternalUrl(url: string): Promise<void> {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+    } catch {
+      return;
+    }
     if (isTauri()) {
-      await openUrl(url);
+      await openUrl(parsed.toString());
       return;
     }
-    if (window.electronAPI?.openExternal) {
-      await window.electronAPI.openExternal(url);
-      return;
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
   }
 
   public static minimizeWindow(): void {
     if (isTauri()) {
       getCurrentWindow().minimize().catch(() => {});
-      return;
-    }
-    if (window.electronAPI?.minimizeWindow) {
-      window.electronAPI.minimizeWindow();
     }
   }
 
   public static maximizeWindow(): void {
     if (isTauri()) {
       getCurrentWindow().toggleMaximize().catch(() => {});
-      return;
-    }
-    if (window.electronAPI?.maximizeWindow) {
-      window.electronAPI.maximizeWindow();
     }
   }
 
   public static closeWindow(): void {
     if (isTauri()) {
       getCurrentWindow().close().catch(() => {});
-      return;
-    }
-    if (window.electronAPI?.closeWindow) {
-      window.electronAPI.closeWindow();
     }
   }
 
@@ -136,21 +100,15 @@ export class PlatformService {
     serverUrl?: string,
     options?: { noPlaylist?: boolean }
   ): Promise<VideoMetadata> {
-    const platform = this.getPlatform();
     const noPlaylist = options?.noPlaylist ?? false;
 
-    if (platform === 'tauri') {
+    if (this.getPlatform() === 'tauri') {
       return await invoke<VideoMetadata>('get_video_info', { url, noPlaylist });
     }
 
-    if (platform === 'electron' && window.electronAPI) {
-      return await window.electronAPI.getVideoInfo(url);
-    }
-
     const query = `url=${encodeURIComponent(url)}${noPlaylist ? '&noPlaylist=true' : ''}`;
-    const endpoint = (serverUrl && serverUrl !== 'http://localhost:4000')
-      ? `${serverUrl}/api/info?${query}`
-      : `/api/info?${query}`;
+    const base = resolveSafeServerBase(serverUrl);
+    const endpoint = base ? `${base}/api/info?${query}` : `/api/info?${query}`;
 
     const response = await fetch(endpoint);
     if (!response.ok) {
@@ -172,9 +130,7 @@ export class PlatformService {
       embedMetadata?: boolean;
     }
   ): Promise<void> {
-    const platform = this.getPlatform();
-
-    if (platform === 'tauri') {
+    if (this.getPlatform() === 'tauri') {
       await invoke('start_download', {
         options: {
           taskId: task.id,
@@ -190,23 +146,8 @@ export class PlatformService {
       return;
     }
 
-    if (platform === 'electron' && window.electronAPI) {
-      await window.electronAPI.startDownload({
-        taskId: task.id,
-        url: task.url,
-        outputDir,
-        format: task.format,
-        quality: task.quality,
-        codec: task.codec || 'H264',
-        speedLimit: settings?.speedLimit,
-        embedMetadata: settings?.embedMetadata
-      });
-      return;
-    }
-
-    const endpoint = (serverUrl && serverUrl !== 'http://localhost:4000')
-      ? `${serverUrl}/api/download`
-      : `/api/download`;
+    const base = resolveSafeServerBase(serverUrl);
+    const endpoint = base ? `${base}/api/download` : `/api/download`;
 
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -234,7 +175,6 @@ export class PlatformService {
       return;
     }
 
-    // Read live SSE stream
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -275,28 +215,8 @@ export class PlatformService {
   }
 
   public static async shareOrOpenFile(filePath: string): Promise<void> {
-    const platform = this.getPlatform();
-
-    if (platform === 'tauri') {
+    if (this.getPlatform() === 'tauri') {
       await revealItemInDir(filePath);
-      return;
-    }
-
-    if (platform === 'electron' && window.electronAPI) {
-      await window.electronAPI.openFileLocation(filePath);
-      return;
-    }
-
-    if (platform === 'capacitor') {
-      try {
-        await Share.share({
-          title: 'Archivo descargado',
-          url: filePath,
-          dialogTitle: 'Compartir video/audio'
-        });
-      } catch (e) {
-        console.warn('Share error:', e);
-      }
       return;
     }
 
@@ -312,15 +232,8 @@ export class PlatformService {
   }
 
   public static async playFile(filePath: string): Promise<void> {
-    const platform = this.getPlatform();
-
-    if (platform === 'tauri') {
+    if (this.getPlatform() === 'tauri') {
       await invoke('open_media_file', { path: filePath });
-      return;
-    }
-
-    if (platform === 'electron' && window.electronAPI?.openFile) {
-      await window.electronAPI.openFile(filePath);
       return;
     }
 
@@ -335,9 +248,6 @@ export class PlatformService {
         title: dialogTitle
       });
       return typeof selected === 'string' ? selected : null;
-    }
-    if (window.electronAPI) {
-      return await window.electronAPI.selectDownloadDir();
     }
     try {
       const res = await fetch('/api/pick-folder', {
@@ -363,9 +273,6 @@ export class PlatformService {
         return 'Descargas';
       }
     }
-    if (window.electronAPI) {
-      return await window.electronAPI.getDefaultDownloadDir();
-    }
     try {
       const res = await fetch('/api/default-dir');
       if (res.ok) {
@@ -379,19 +286,11 @@ export class PlatformService {
   }
 
   public static async getLocalLibrary(dirPath: string): Promise<any[]> {
-    const platform = this.getPlatform();
-    if (platform === 'tauri') {
+    if (this.getPlatform() === 'tauri') {
       try {
         return await invoke<any[]>('scan_library_folder', { dirPath });
       } catch (e) {
         console.warn('Error reading tauri library:', e);
-      }
-    }
-    if (platform === 'electron' && window.electronAPI?.scanLibraryFolder) {
-      try {
-        return await window.electronAPI.scanLibraryFolder(dirPath);
-      } catch (e) {
-        console.warn('Error reading electron library:', e);
       }
     }
 
@@ -409,18 +308,11 @@ export class PlatformService {
 
   public static getStreamUrl(filePath: string): string {
     if (!filePath) return '';
-    const platform = this.getPlatform();
-    if (platform === 'tauri') {
+    if (this.getPlatform() === 'tauri') {
       const encoded = encodeURIComponent(filePath);
       return navigator.userAgent.includes('Windows')
         ? `http://local-media.localhost/file/${encoded}`
         : `local-media://file/${encoded}`;
-    }
-    if (platform === 'electron') {
-      // Usar protocolo local-media:// registrado en Electron.
-      // Al ser un esquema "standard", Chromium interpreta lo que sigue a "//" como host,
-      // por eso la ruta completa (incluida la unidad "C:") va codificada en un único segmento.
-      return `local-media://file/${encodeURIComponent(filePath)}`;
     }
     return `/api/stream?path=${encodeURIComponent(filePath)}`;
   }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DownloadEmaTracker,
+  EMA_TAU_SECONDS,
   computeQueueMetrics,
   formatEtaSeconds,
   formatSpeedBps,
@@ -44,10 +45,10 @@ test('computes time-weighted EMA that smooths spikes and dips', () => {
     nowMs: 2000,
   });
 
-  const expectedAlpha = 1 - Math.exp(-1 / 3);
+  const expectedAlpha = 1 - Math.exp(-1 / EMA_TAU_SECONDS);
   const expectedEma = expectedAlpha * 2_000_000 + (1 - expectedAlpha) * 10_000_000;
   assert.ok(Math.abs((s2.emaSpeedBps ?? 0) - expectedEma) < 1);
-  assert.ok((s2.emaSpeedBps ?? 0) > 6_000_000);
+  assert.ok((s2.emaSpeedBps ?? 0) > 8_500_000);
   assert.equal(s2.remainingBytes, 88_000_000);
 });
 
@@ -95,6 +96,31 @@ test('derives instantaneous speed from downloadedBytes delta when speedBytes is 
   assert.equal(s2.etaSeconds, 3.5);
 });
 
+test('throttles rapid sub-800ms display flicker and suppresses small upward ETA jitter', () => {
+  const tracker = new DownloadEmaTracker();
+  const s1 = tracker.update({
+    taskId: 't1',
+    downloadedBytes: 10_000_000,
+    totalBytes: 110_000_000,
+    speedBytes: 10_000_000,
+    nowMs: 1600,
+  });
+  assert.equal(s1.formattedSpeed, '10.0 MB/s');
+  assert.equal(s1.formattedEta, '00:10');
+
+  // 250ms later within the same 800ms bucket, speed dips slightly -> display holds steady
+  const s2 = tracker.update({
+    taskId: 't1',
+    downloadedBytes: 12_000_000,
+    totalBytes: 110_000_000,
+    speedBytes: 7_000_000,
+    nowMs: 1850,
+  });
+  assert.equal(s2.formattedSpeed, '10.0 MB/s');
+  assert.equal(s2.formattedEta, '00:10');
+  assert.ok((s2.etaSeconds ?? 99) <= (s1.etaSeconds ?? 0));
+});
+
 test('parses yt-dlp speed strings and formats speed/ETA cleanly', () => {
   assert.equal(parseSpeedStringToBps('5.2MiB/s'), 5.2 * 1024 * 1024);
   assert.equal(parseSpeedStringToBps('500KiB/s'), 500 * 1024);
@@ -110,10 +136,10 @@ test('parses yt-dlp speed strings and formats speed/ETA cleanly', () => {
   assert.equal(formatEtaSeconds(3665), '1:01:05');
 });
 
-test('computes aggregate queue speed and remaining time across concurrent tasks', () => {
+test('computes aggregate queue speed and remaining time without flip-flop on partial tasks', () => {
   const metrics = computeQueueMetrics([
-    { emaSpeedBps: 4_000_000, remainingBytes: 20_000_000, etaSeconds: 5 },
-    { emaSpeedBps: 6_000_000, remainingBytes: 60_000_000, etaSeconds: 10 },
+    { emaSpeedBps: 4_000_000, remainingBytes: 20_000_000, totalBytes: 40_000_000, etaSeconds: 5 },
+    { emaSpeedBps: 6_000_000, remainingBytes: 60_000_000, totalBytes: 60_000_000, etaSeconds: 10 },
   ]);
 
   // Total remaining = 80 MB, total speed = 10 MB/s => 8s
@@ -121,6 +147,18 @@ test('computes aggregate queue speed and remaining time across concurrent tasks'
   assert.equal(metrics.formattedSpeed, '10.0 MB/s');
   assert.equal(metrics.etaSeconds, 8);
   assert.equal(metrics.formattedEta, '00:08');
+
+  // If a 3rd active task just started (remainingBytes undefined) + 1 pending task (avg total = 50 MB):
+  // knownRemaining = 80 MB + (1 unknown + 1 pending) * 50 MB = 180 MB @ 10 MB/s => 18s (no drop to single-task fallback!)
+  const withStartingAndPending = computeQueueMetrics(
+    [
+      { emaSpeedBps: 4_000_000, remainingBytes: 20_000_000, totalBytes: 40_000_000, etaSeconds: 5 },
+      { emaSpeedBps: 6_000_000, remainingBytes: 60_000_000, totalBytes: 60_000_000, etaSeconds: 10 },
+      { emaSpeedBps: undefined, remainingBytes: undefined, totalBytes: undefined, etaSeconds: null },
+    ],
+    1
+  );
+  assert.equal(withStartingAndPending.etaSeconds, 18);
 
   const idle = computeQueueMetrics([]);
   assert.equal(idle.formattedSpeed, '0.0 MB/s');

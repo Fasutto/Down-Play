@@ -37,16 +37,19 @@ async fn start_download(
     app: AppHandle,
     options: DownloadOptions,
 ) -> Result<serde_json::Value, String> {
+    downloader::validate_http_url(&options.url)?;
     downloader::start_download(app, options);
     Ok(serde_json::json!({ "success": true }))
 }
 
 #[tauri::command]
 fn get_default_dir(app: AppHandle) -> Result<String, String> {
-    app.path()
+    let dir = app
+        .path()
         .download_dir()
-        .map(|p| p.to_string_lossy().to_string())
-        .map_err(|e| format!("No se pudo obtener la carpeta de descargas: {e}"))
+        .map_err(|e| format!("No se pudo obtener la carpeta de descargas: {e}"))?;
+    let _ = media_protocol::register_existing_root(&dir);
+    Ok(dir.to_string_lossy().to_string())
 }
 
 fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_subdirs: bool) {
@@ -55,12 +58,20 @@ fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_
     };
 
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() && recurse_subdirs {
-            collect_media_from_dir(&path, items, false);
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
             continue;
         }
-        if !path.is_file() {
+        let path = entry.path();
+        if file_type.is_dir() && recurse_subdirs {
+            if media_protocol::is_safe_user_dir(&path) {
+                collect_media_from_dir(&path, items, false);
+            }
+            continue;
+        }
+        if !file_type.is_file() {
             continue;
         }
         let ext_lower = path
@@ -102,7 +113,7 @@ fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_
         let mut thumb_url = String::new();
         for img_ext in ["jpg", "jpeg", "png", "webp"] {
             let candidate = dir.join(format!("{clean_title}.{img_ext}"));
-            if candidate.exists() {
+            if candidate.is_file() {
                 thumb_url = media_protocol::to_local_media_url(&candidate);
                 break;
             }
@@ -130,9 +141,12 @@ fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_
 
 #[tauri::command]
 fn scan_library_folder(dir_path: String) -> Vec<LibraryScanItem> {
-    if dir_path.is_empty() {
+    if dir_path.trim().is_empty() {
         return Vec::new();
     }
+    let Ok(_canonical_root) = media_protocol::register_existing_root(Path::new(&dir_path)) else {
+        return Vec::new();
+    };
     let dir = Path::new(&dir_path);
     let mut items = Vec::new();
     collect_media_from_dir(dir, &mut items, true);
@@ -148,11 +162,14 @@ async fn update_yt_dlp(app: tauri::AppHandle) -> Result<String, String> {
 #[tauri::command]
 fn open_media_file(app: AppHandle, path: String) -> Result<(), String> {
     let p = Path::new(&path);
-    if !p.is_file() {
-        return Err("El archivo no existe.".to_string());
-    }
     if !media_protocol::is_playable_media_ext(p) {
         return Err("Tipo de archivo no permitido para reproducción externa.".to_string());
+    }
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(p) else {
+        return Err("El archivo está fuera de las carpetas multimedia autorizadas o no existe.".to_string());
+    };
+    if !canonical.is_file() {
+        return Err("El archivo no existe.".to_string());
     }
     app.opener()
         .open_path(&path, None::<&str>)
@@ -162,10 +179,7 @@ fn open_media_file(app: AppHandle, path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("local-media", media_protocol::handle_request)
         .invoke_handler(tauri::generate_handler![
@@ -177,6 +191,9 @@ pub fn run() {
             open_media_file
         ])
         .setup(|app| {
+            if let Ok(dl_dir) = app.path().download_dir() {
+                let _ = media_protocol::register_existing_root(&dl_dir);
+            }
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

@@ -18,6 +18,7 @@ import {
   SkipForward
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
 
 interface CustomVideoPlayerProps {
   src: string;
@@ -32,6 +33,9 @@ interface CustomVideoPlayerProps {
 }
 
 
+
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+const FRAME_STEP_SECONDS = 1 / 30;
 
 export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
@@ -49,15 +53,16 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastVolumeRef = useRef<number>(1);
+  const initialVolumeState = useRef(loadSavedPlayerVolume());
+  const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
 
   // Estados de reproducción
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
   const [bufferedEnd, setBufferedEnd] = useState<number>(0);
-  const [volume, setVolume] = useState<number>(1);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [volume, setVolume] = useState<number>(initialVolumeState.current.volume);
+  const [isMuted, setIsMuted] = useState<boolean>(initialVolumeState.current.muted);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
@@ -69,6 +74,10 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     setBufferedEnd(0);
     setIsBuffering(false);
     setIsPlaying(false);
+    if (videoRef.current) {
+      videoRef.current.volume = volume;
+      videoRef.current.muted = isMuted;
+    }
   }, [src]);
 
   // Estados de interfaz y visualización
@@ -183,6 +192,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (clamped > 0) {
       lastVolumeRef.current = clamped;
     }
+    savePlayerVolume({
+      volume: clamped,
+      muted: clamped === 0,
+      lastVolume: lastVolumeRef.current,
+    });
     triggerFeedback('volume', `${Math.round(clamped * 100)}%`);
     resetHideTimer();
   };
@@ -197,6 +211,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       video.volume = restored;
       setVolume(restored);
       setIsMuted(false);
+      savePlayerVolume({
+        volume: restored,
+        muted: false,
+        lastVolume: restored,
+      });
       triggerFeedback('volume', `${Math.round(restored * 100)}%`);
     } else {
       lastVolumeRef.current = volume;
@@ -204,6 +223,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       video.volume = 0;
       setVolume(0);
       setIsMuted(true);
+      savePlayerVolume({
+        volume: 0,
+        muted: true,
+        lastVolume: lastVolumeRef.current,
+      });
       triggerFeedback('volume', t.player.muted);
     }
     resetHideTimer();
@@ -247,14 +271,39 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   };
 
   // Cambio de velocidad
-  const changeSpeed = (rate: number) => {
+  const changeSpeed = useCallback((rate: number) => {
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = rate;
     setPlaybackRate(rate);
     setShowSpeedMenu(false);
     resetHideTimer();
-  };
+  }, [resetHideTimer]);
+
+  const seekToPercent = useCallback((percent: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const total = video.duration || duration;
+    if (!total || isNaN(total)) return;
+    const newTime = Math.max(0, Math.min(percent * total, total));
+    video.currentTime = newTime;
+    setCurrentTime(newTime);
+    resetHideTimer();
+  }, [duration, resetHideTimer]);
+
+  const stepFrame = useCallback((direction: -1 | 1) => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (!video.paused) {
+      video.pause();
+      setIsPlaying(false);
+    }
+    const total = video.duration || Infinity;
+    const newTime = Math.max(0, Math.min(video.currentTime + direction * FRAME_STEP_SECONDS, total));
+    video.currentTime = newTime;
+    setCurrentTime(newTime);
+    resetHideTimer();
+  }, [resetHideTimer]);
 
   // Eventos del video element
   const handleTimeUpdate = () => {
@@ -277,9 +326,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = playbackRate;
+    video.volume = volume;
+    video.muted = isMuted;
     setDuration(video.duration || 0);
-    setVolume(video.volume);
-    setIsMuted(video.muted);
     if (autoPlay && video.paused) {
       video.play().catch(() => {});
     }
@@ -342,22 +391,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     togglePlay();
   };
 
-  const handleVideoDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const width = rect.width;
-
-    if (x < width * 0.35) {
-      // Izquierda -> Atrasar 10s
-      seekRelative(-10);
-    } else if (x > width * 0.65) {
-      // Derecha -> Adelantar 10s
-      seekRelative(10);
-    } else {
-      toggleFullscreen();
-    }
+  const handleVideoDoubleClick = () => {
+    toggleFullscreen();
   };
 
   // Atajos de teclado
@@ -366,6 +401,36 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       // Ignorar si el usuario está escribiendo en un input
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (!e.shiftKey && /^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        seekToPercent(Number(e.key) / 10);
+        return;
+      }
+
+      if (e.code === 'Comma' || e.key === ',' || e.key === '<') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const prevRate = [...SPEED_OPTIONS].reverse().find((r) => r < playbackRate) ?? SPEED_OPTIONS[0];
+          changeSpeed(prevRate);
+        } else {
+          stepFrame(-1);
+        }
+        return;
+      }
+
+      if (e.code === 'Period' || e.key === '.' || e.key === '>') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const nextRate = SPEED_OPTIONS.find((r) => r > playbackRate) ?? SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
+          changeSpeed(nextRate);
+        } else {
+          stepFrame(1);
+        }
         return;
       }
 
@@ -417,7 +482,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekRelative, volume, isMuted, isPipSupported]);
+  }, [togglePlay, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported]);
 
   // Sincronizar Picture-in-Picture events del elemento video
   useEffect(() => {
@@ -751,7 +816,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               {/* Menú de Opciones de Velocidad */}
               {showSpeedMenu && (
                 <div className="absolute bottom-10 right-0 py-1.5 px-1 bg-[#101726]/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-xl z-50 flex flex-col gap-0.5 min-w-[90px]">
-                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                  {SPEED_OPTIONS.map((rate) => (
                     <button
                       key={rate}
                       type="button"

@@ -122,6 +122,7 @@ export const App: React.FC = () => {
               eta: ema.formattedEta,
               emaSpeedBps: ema.emaSpeedBps,
               remainingBytes: ema.remainingBytes,
+              totalBytes: ema.totalBytes,
               etaSeconds: ema.etaSeconds,
               status: 'downloading',
             }

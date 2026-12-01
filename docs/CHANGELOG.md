@@ -1,0 +1,70 @@
+# Changelog
+
+All notable changes to **Down-Play** since the initial `v0.9.0` release are documented here.
+
+---
+
+## `[Unreleased]` — `chang_dev` Branch
+
+### Added
+- **Set-Based Player Navigation** ([`src/utils/playerNavigation.ts`](../src/utils/playerNavigation.ts), [`src/components/MediaModal.tsx`](../src/components/MediaModal.tsx), [`src/components/CustomVideoPlayer.tsx`](../src/components/CustomVideoPlayer.tsx)):
+  - Wrap-around `getWrappedIndex` and `getAdjacentTask` helpers (`last -> first`, `first -> last`).
+  - Automatic advance to the next item when a local video or audio track ends (`onEnded`).
+  - Floating `<ChevronLeft>` / `<ChevronRight>` navigation buttons on the sides of `MediaModal`, plus `currentIndex / total` badge in the modal header.
+  - Previous (`SkipBack`) and Next (`SkipForward`) buttons on the `CustomVideoPlayer` control bar.
+  - Global `Shift+P` (Previous) and `Shift+N` (Next) keyboard shortcuts while the player modal is open (with `Shift+P` guarded against triggering Picture-in-Picture).
+  - Additional player keyboard shortcuts in [`src/components/CustomVideoPlayer.tsx`](../src/components/CustomVideoPlayer.tsx): `0`–`9` for percentage bar seek (`0%`–`90%`), `,` / `.` for frame-by-frame stepping, and `Shift+,` / `Shift+.` to decrease/increase playback speed.
+  - Active list/grid set wiring from [`LibraryView.tsx`](../src/components/LibraryView.tsx) and completed items from [`QueueView.tsx`](../src/components/QueueView.tsx) through [`App.tsx`](../src/App.tsx).
+  - Unit tests in [`tests/playerNavigation.test.ts`](../tests/playerNavigation.test.ts).
+  - Persistent player volume & mute state across videos and sessions via [`src/utils/playerVolume.ts`](../src/utils/playerVolume.ts) (`downplay_player_volume` in `localStorage`).
+- **Playlist Analysis & Subfolder Downloads** (`a2ad723`):
+  - Support for analyzing YouTube/media playlists and queuing all items in batch.
+  - Saves playlist downloads inside a sanitized subfolder named after the playlist under the configured download directory.
+
+### Changed
+- **Security Hardening Across All Runtimes**:
+  - Validated `http://` / `https://` URLs, inserted `--` before positional URLs in `yt-dlp`, and validated `--limit-rate` numerically across [`downloader.rs`](../src-tauri/src/downloader.rs), [`server.rs`](../src-tauri/src/bin/server.rs), and [`vite.config.ts`](../vite.config.ts).
+  - Confined filesystem paths (`local-media://`, `open_media_file`, `scan_library_folder`, `start_download`, `/api/stream`, `/api/library`, `/api/open-location`, `/api/download`) to canonicalized safe user media roots and enforced strict media/image extension allowlists.
+  - Bound [`server.rs`](../src-tauri/src/bin/server.rs) to `127.0.0.1` by default with optional `DOWNPLAY_API_TOKEN` auth, replaced wildcard CORS with explicit local/Tauri origins, enforced `Host`/`Origin` + `Content-Type: application/json` on Vite POST endpoints, and streamed non-Range responses in bounded chunks.
+  - Synchronized `yt-dlp -U` updates with an async `RwLock` into writable `app_local_data_dir()/bin/`, gated debug binary paths behind `#[cfg(debug_assertions)]`, enabled a strict WebView2 CSP in [`tauri.conf.json`](../src-tauri/tauri.conf.json), and removed unused Tauri plugins and dead Electron/Capacitor shims.
+- **Updated App Icons & Logo Presentation**:
+  - Refreshed application icons across desktop/mobile bundles (`public/`, `src-tauri/icons/`) and removed white background padding in [`TopNavbar.tsx`](../src/components/TopNavbar.tsx) and [`AboutView.tsx`](../src/components/AboutView.tsx).
+- **Responsive Player Modal Sizing**:
+  - Replaced the fixed `max-w-4xl` modal width in [`MediaModal.tsx`](../src/components/MediaModal.tsx) with `sm:w-[80vw]` (10% margin on each side) and `max-h-[calc(92vh-7rem)]` on the video viewport so the player scales with the application window without clipping controls or footer.
+- **Double-Click Behavior in Video Player**:
+  - Simplified `handleVideoDoubleClick` in [`CustomVideoPlayer.tsx`](../src/components/CustomVideoPlayer.tsx) to toggle fullscreen anywhere on the video surface, removing side-area 10-second seek on double-click.
+
+### Fixed
+- **4K Playlist & `Best` Quality Selection with `Standard (H264)` Compatibility**:
+  - Switched codec preference to `yt-dlp` `-S "res,fps,vcodec:<codec>"` so highest resolution (e.g., 4K VP9/AV1) always takes priority over H.264's 1080p ceiling while still preferring H.264 at `<=1080p`.
+- **Download Speed & Remaining Time Stabilization**:
+  - Widened EMA smoothing (`8s` window) with burst spike clamping, `800ms` synchronized display buckets, `0.5s` backend progress delta, and non-flip-flopping batch ETA estimation in [`downloadEma.ts`](../src/utils/downloadEma.ts).
+- **Fullscreen Preservation Across Track Changes** (`8922fb9`):
+  - Removed `key={task.filePath}` from `<CustomVideoPlayer>` in [`MediaModal.tsx`](../src/components/MediaModal.tsx) so switching to the next/previous video keeps the fullscreen container mounted instead of exiting fullscreen.
+  - Reset playback progress, buffering, and error states on `src` changes while preserving playback speed and autoplay.
+
+---
+
+## `main` Branch — Post-`v0.9.0` Improvements
+
+### Added
+- **3-Mode Theme Switcher** (`d3a99fb`):
+  - Added `system` / `light` / `dark` theme cycling with OS `prefers-color-scheme` resolution.
+- **Internationalization (EN / ES)** (`6405170`):
+  - Added full English and Spanish translations via [`src/i18n/translations.ts`](../src/i18n/translations.ts) and language selectors.
+- **Custom Speed Limit & Unlimited Concurrency** (`66c4d63`):
+  - Added custom bandwidth speed limit parsing/formatting and unlimited concurrent downloads option; removed channel subfolder grouping.
+- **EMA Speed & ETA Estimation** (`4b22f61`):
+  - Added time-weighted Exponential Moving Average (EMA) speed smoothing and aggregate queue ETA calculation.
+
+### Fixed
+- **Web Dev Mode Streaming & Folder Actions** (`197cead`, `8ac83e7`):
+  - Improved local video HTTP Range streaming smoothness in web mode.
+  - Enabled `/api/open-location` and `/api/pick-folder` endpoints in web dev mode and properly quoted `explorer.exe /select,<path>` on Windows using `windowsVerbatimArguments`.
+- **Video Quality Extraction & Error Reporting** (`addd074`, `03809ed`):
+  - Extracted real available resolutions from `yt-dlp` metadata, matched YouTube quality labels for portrait and ultrawide (`2:1`) videos, surfaced real analyzer errors, and filtered clipboard auto-paste to supported URLs.
+- **Library, Player & Backend Polish** (`f009647`, `a2d2d06`, `ea45fe5`, `7295e89`):
+  - Resolved `ffmpeg` PATH lookup and cleaned Rust compiler warnings.
+  - Rendered video thumbnails in Library list view.
+  - Updated keyboard arrow seek step to 5 seconds, fixed system player fallback, and removed redundant external player button.
+  - Removed personal developer metadata from UI and docs.

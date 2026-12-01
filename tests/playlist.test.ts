@@ -24,6 +24,8 @@ test('joinDownloadPath joins with OS-matching separator without duplicates', () 
     '/home/user/Downloads/My Playlist'
   );
   assert.equal(joinDownloadPath('C:\\Users\\luisc\\Downloads', ''), 'C:\\Users\\luisc\\Downloads');
+  assert.equal(joinDownloadPath('C:\\Users\\luisc\\Downloads', '..'), 'C:\\Users\\luisc\\Downloads\\Playlist');
+  assert.equal(joinDownloadPath('/home/user/Downloads', '../etc'), '/home/user/Downloads/..etc');
 });
 
 test('hasVideoAndPlaylistParams detects watch URLs that also include a list parameter', () => {

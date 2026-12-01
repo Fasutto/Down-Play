@@ -1,10 +1,118 @@
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
 use tauri::http::{Request, Response, StatusCode, header};
 
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024; // 2 MB per range chunk
+const MAX_NON_RANGE_BYTES: u64 = 32 * 1024 * 1024; // 32 MB cap for non-Range responses
+
+const ALLOWED_ORIGINS: &[&str] = &[
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+];
+
+static ALLOWED_MEDIA_ROOTS: OnceLock<RwLock<Vec<PathBuf>>> = OnceLock::new();
+
+fn allowed_roots() -> &'static RwLock<Vec<PathBuf>> {
+    ALLOWED_MEDIA_ROOTS.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+/// Rejects traversal components, non-disk UNC shares, hidden dot-directories, and OS system folders.
+pub fn is_safe_user_dir(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if raw.trim().is_empty() {
+        return false;
+    }
+
+    // Reject network UNC paths (allow Rust's `\\?\C:\...` verbatim local disk prefix)
+    if (raw.starts_with("\\\\") && !raw.starts_with("\\\\?\\")) || raw.starts_with("//") {
+        return false;
+    }
+    if raw.starts_with("\\\\?\\UNC\\") || raw.starts_with("\\\\?\\unc\\") {
+        return false;
+    }
+
+    let blocked_top_dirs = [
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "system volume information",
+        "$recycle.bin",
+        "etc",
+        "proc",
+        "sys",
+        "dev",
+        "boot",
+        "sbin",
+    ];
+
+    let mut normal_index = 0usize;
+    for comp in path.components() {
+        match comp {
+            Component::ParentDir => return false,
+            Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                let lower = s.to_lowercase();
+                if s.starts_with('.') {
+                    return false;
+                }
+                if lower == "appdata" {
+                    return false;
+                }
+                if normal_index == 0 && blocked_top_dirs.contains(&lower.as_str()) {
+                    return false;
+                }
+                normal_index += 1;
+            }
+            _ => {}
+        }
+    }
+
+    normal_index > 0
+}
+
+pub fn register_existing_root(dir: &Path) -> Result<PathBuf, String> {
+    if !is_safe_user_dir(dir) {
+        return Err("Directorio no permitido por política de seguridad.".to_string());
+    }
+    let canonical = std::fs::canonicalize(dir)
+        .map_err(|_| "El directorio seleccionado no existe o no es accesible.".to_string())?;
+    if !canonical.is_dir() || !is_safe_user_dir(&canonical) {
+        return Err("Directorio no permitido por política de seguridad.".to_string());
+    }
+
+    if let Ok(mut roots) = allowed_roots().write() {
+        if !roots.iter().any(|r| canonical.starts_with(r)) {
+            roots.push(canonical.clone());
+        }
+    }
+    Ok(canonical)
+}
+
+pub fn ensure_and_register_root(dir: &Path) -> Result<PathBuf, String> {
+    if !is_safe_user_dir(dir) {
+        return Err("Directorio de destino no permitido por política de seguridad.".to_string());
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("No se pudo crear la carpeta de destino: {e}"))?;
+    register_existing_root(dir)
+}
+
+pub fn canonicalize_within_allowed_roots(file_path: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(file_path).ok()?;
+    let roots = allowed_roots().read().ok()?;
+    if roots.iter().any(|root| canonical.starts_with(root)) {
+        Some(canonical)
+    } else {
+        None
+    }
+}
 
 pub fn to_local_media_url(file_path: &Path) -> String {
     let encoded = utf8_percent_encode(&file_path.to_string_lossy(), NON_ALPHANUMERIC).to_string();
@@ -52,11 +160,11 @@ fn is_image_ext(path: &Path) -> bool {
     )
 }
 
-fn is_allowed_media_ext(path: &Path) -> bool {
+pub fn is_allowed_media_ext(path: &Path) -> bool {
     is_playable_media_ext(path) || is_image_ext(path)
 }
 
-fn mime_type_for(path: &Path) -> &'static str {
+pub fn mime_type_for(path: &Path) -> &'static str {
     match path
         .extension()
         .and_then(|e| e.to_str())
@@ -94,7 +202,10 @@ fn parse_range(range_header: &str, total: u64) -> Option<(u64, u64)> {
 
     if start_str.is_empty() {
         let suffix: u64 = end_str.parse().ok()?;
-        let start = total.saturating_sub(suffix);
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix.min(MAX_CHUNK_SIZE));
         return Some((start, total.saturating_sub(1)));
     }
 
@@ -115,50 +226,80 @@ fn parse_range(range_header: &str, total: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-fn cors_builder(status: StatusCode) -> tauri::http::response::Builder {
+fn resolve_allowed_origin(request: &Request<Vec<u8>>) -> Result<&'static str, ()> {
+    let Some(raw_origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return Ok("http://tauri.localhost");
+    };
+
+    ALLOWED_ORIGINS
+        .iter()
+        .copied()
+        .find(|allowed| *allowed == raw_origin)
+        .ok_or(())
+}
+
+fn cors_builder(status: StatusCode, allowed_origin: &'static str) -> tauri::http::response::Builder {
     Response::builder()
         .status(status)
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allowed_origin)
         .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
-        .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "*")
+        .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type")
+        .header(header::VARY, "Origin")
 }
 
 pub fn handle_request<R: tauri::Runtime>(
     _ctx: tauri::UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
+    let Ok(allowed_origin) = resolve_allowed_origin(&request) else {
+        return Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(b"Forbidden origin".to_vec())
+            .unwrap_or_default();
+    };
+
     if request.method() == tauri::http::Method::OPTIONS {
-        return cors_builder(StatusCode::NO_CONTENT)
+        return cors_builder(StatusCode::NO_CONTENT, allowed_origin)
             .body(Vec::new())
             .unwrap_or_default();
     }
 
-    let Some(file_path) = extract_file_path(request.uri()) else {
-        return cors_builder(StatusCode::BAD_REQUEST)
+    let Some(raw_file_path) = extract_file_path(request.uri()) else {
+        return cors_builder(StatusCode::BAD_REQUEST, allowed_origin)
             .body(b"Invalid path".to_vec())
             .unwrap_or_default();
     };
 
-    if !is_allowed_media_ext(&file_path) {
-        return cors_builder(StatusCode::FORBIDDEN)
+    if !is_allowed_media_ext(&raw_file_path) {
+        return cors_builder(StatusCode::FORBIDDEN, allowed_origin)
             .body(b"Forbidden file type".to_vec())
             .unwrap_or_default();
     }
 
+    let Some(file_path) = canonicalize_within_allowed_roots(&raw_file_path) else {
+        return cors_builder(StatusCode::FORBIDDEN, allowed_origin)
+            .body(b"Path outside allowed media directories".to_vec())
+            .unwrap_or_default();
+    };
+
     let Ok(mut file) = File::open(&file_path) else {
-        return cors_builder(StatusCode::NOT_FOUND)
+        return cors_builder(StatusCode::NOT_FOUND, allowed_origin)
             .body(b"Not found".to_vec())
             .unwrap_or_default();
     };
 
     let Ok(meta) = file.metadata() else {
-        return cors_builder(StatusCode::NOT_FOUND)
+        return cors_builder(StatusCode::NOT_FOUND, allowed_origin)
             .body(b"Not found".to_vec())
             .unwrap_or_default();
     };
 
     if !meta.is_file() {
-        return cors_builder(StatusCode::NOT_FOUND)
+        return cors_builder(StatusCode::NOT_FOUND, allowed_origin)
             .body(b"Not a file".to_vec())
             .unwrap_or_default();
     }
@@ -167,7 +308,7 @@ pub fn handle_request<R: tauri::Runtime>(
     let content_type = mime_type_for(&file_path);
 
     if request.method() == tauri::http::Method::HEAD {
-        return cors_builder(StatusCode::OK)
+        return cors_builder(StatusCode::OK, allowed_origin)
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CONTENT_LENGTH, total.to_string())
             .header(header::ACCEPT_RANGES, "bytes")
@@ -181,7 +322,7 @@ pub fn handle_request<R: tauri::Runtime>(
         .and_then(|v| v.to_str().ok())
     {
         let Some((start, end)) = parse_range(range_val, total) else {
-            return cors_builder(StatusCode::RANGE_NOT_SATISFIABLE)
+            return cors_builder(StatusCode::RANGE_NOT_SATISFIABLE, allowed_origin)
                 .header(header::CONTENT_RANGE, format!("bytes */{total}"))
                 .body(Vec::new())
                 .unwrap_or_default();
@@ -190,12 +331,12 @@ pub fn handle_request<R: tauri::Runtime>(
         let len = (end - start + 1) as usize;
         let mut buf = vec![0u8; len];
         if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut buf).is_err() {
-            return cors_builder(StatusCode::INTERNAL_SERVER_ERROR)
+            return cors_builder(StatusCode::INTERNAL_SERVER_ERROR, allowed_origin)
                 .body(Vec::new())
                 .unwrap_or_default();
         }
 
-        return cors_builder(StatusCode::PARTIAL_CONTENT)
+        return cors_builder(StatusCode::PARTIAL_CONTENT, allowed_origin)
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CONTENT_LENGTH, len.to_string())
             .header(
@@ -207,14 +348,32 @@ pub fn handle_request<R: tauri::Runtime>(
             .unwrap_or_default();
     }
 
+    if total > MAX_NON_RANGE_BYTES {
+        let end = MAX_CHUNK_SIZE.min(total).saturating_sub(1);
+        let len = (end + 1) as usize;
+        let mut buf = vec![0u8; len];
+        if file.read_exact(&mut buf).is_err() {
+            return cors_builder(StatusCode::INTERNAL_SERVER_ERROR, allowed_origin)
+                .body(Vec::new())
+                .unwrap_or_default();
+        }
+        return cors_builder(StatusCode::PARTIAL_CONTENT, allowed_origin)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, len.to_string())
+            .header(header::CONTENT_RANGE, format!("bytes 0-{end}/{total}"))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .body(buf)
+            .unwrap_or_default();
+    }
+
     let mut buf = Vec::with_capacity(total as usize);
     if file.read_to_end(&mut buf).is_err() {
-        return cors_builder(StatusCode::INTERNAL_SERVER_ERROR)
+        return cors_builder(StatusCode::INTERNAL_SERVER_ERROR, allowed_origin)
             .body(Vec::new())
             .unwrap_or_default();
     }
 
-    cors_builder(StatusCode::OK)
+    cors_builder(StatusCode::OK, allowed_origin)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, total.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
@@ -237,5 +396,16 @@ mod tests {
         assert!(!is_playable_media_ext(Path::new("app.exe")));
         assert!(!is_playable_media_ext(Path::new("script.bat")));
         assert!(!is_playable_media_ext(Path::new("notes.txt")));
+    }
+
+    #[test]
+    fn safe_user_dir_rejects_traversal_unc_system_and_hidden_dirs() {
+        assert!(!is_safe_user_dir(Path::new("\\\\evil-server\\share\\videos")));
+        assert!(!is_safe_user_dir(Path::new("C:\\Users\\user\\..\\Windows")));
+        assert!(!is_safe_user_dir(Path::new("C:\\Windows\\System32")));
+        assert!(!is_safe_user_dir(Path::new("C:\\Users\\user\\.ssh")));
+        assert!(!is_safe_user_dir(Path::new("C:\\Users\\user\\AppData\\Local")));
+        assert!(is_safe_user_dir(Path::new("C:\\Users\\user\\Downloads")));
+        assert!(is_safe_user_dir(Path::new("D:\\Media\\Playlists")));
     }
 }

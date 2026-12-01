@@ -1,12 +1,17 @@
 use app_lib::downloader::{
-    PROGRESS_TEMPLATE, build_format_filter, normalize_speed_limit, parse_metadata,
-    parse_progress_line,
+    PROGRESS_TEMPLATE, build_format_filter, build_format_sort, find_in_system_path, parse_metadata,
+    parse_progress_line, validate_http_url, validate_speed_limit,
+};
+use app_lib::media_protocol::{
+    canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
+    mime_type_for, register_existing_root,
 };
 use axum::{
     Router,
     body::Body,
-    extract::Query,
-    http::{HeaderMap, StatusCode, header},
+    extract::{Query, Request},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
     response::{
         IntoResponse, Json, Response,
         sse::{Event, KeepAlive, Sse},
@@ -22,13 +27,24 @@ use std::{
     process::Stdio,
     time::UNIX_EPOCH,
 };
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
+const STREAM_BUF_SIZE: usize = 64 * 1024;
+
+const ALLOWED_LOCAL_ORIGINS: &[&str] = &[
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4000",
+    "http://127.0.0.1:4000",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,21 +75,50 @@ struct DownloadRequest {
     embed_metadata: Option<bool>,
 }
 
-fn resolve_bin(name: &str) -> PathBuf {
+fn default_downloads_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("DOWNPLAY_MEDIA_DIR") {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        return PathBuf::from(home).join("Downloads");
+    }
+    PathBuf::from(".")
+}
+
+fn resolve_bin(name: &str) -> Option<PathBuf> {
     let exe = if cfg!(target_os = "windows") {
         format!("{name}.exe")
     } else {
         name.to_string()
     };
-    for candidate in [
-        PathBuf::from("bin").join(&exe),
-        PathBuf::from("..").join("bin").join(&exe),
-    ] {
-        if candidate.exists() {
-            return candidate;
+
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(parent) = cur_exe.parent() {
+            for candidate in [parent.join("bin").join(&exe), parent.join(&exe)] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
         }
     }
-    PathBuf::from(name)
+
+    #[cfg(debug_assertions)]
+    {
+        for candidate in [
+            PathBuf::from("bin").join(&exe),
+            PathBuf::from("..").join("bin").join(&exe),
+        ] {
+            if let Ok(abs) = std::fs::canonicalize(&candidate) {
+                if abs.is_file() {
+                    return Some(abs);
+                }
+            }
+        }
+    }
+
+    find_in_system_path(&exe)
 }
 
 fn new_cmd(program: &Path) -> Command {
@@ -82,12 +127,36 @@ fn new_cmd(program: &Path) -> Command {
     cmd
 }
 
+async fn security_guard(req: Request, next: Next) -> Response {
+    if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !ALLOWED_LOCAL_ORIGINS.contains(&origin) {
+            return (StatusCode::FORBIDDEN, "Forbidden origin").into_response();
+        }
+    }
+
+    if let Ok(expected_token) = std::env::var("DOWNPLAY_API_TOKEN") {
+        if !expected_token.trim().is_empty() && req.method() != Method::OPTIONS {
+            let provided = req
+                .headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .unwrap_or_default();
+            if provided != expected_token.trim() {
+                return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+            }
+        }
+    }
+
+    next.run(req).await
+}
+
 async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
 }
 
 async fn info(Query(q): Query<InfoQuery>) -> Response {
-    let Some(url) = q.url.filter(|u| !u.trim().is_empty()) else {
+    let Some(raw_url) = q.url.filter(|u| !u.trim().is_empty()) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "URL is required" })),
@@ -95,14 +164,32 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
             .into_response();
     };
 
-    let yt_dlp = resolve_bin("yt-dlp");
+    let clean_url = match validate_http_url(&raw_url) {
+        Ok(u) => u,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response();
+        }
+    };
+
+    let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "No se encontró el binario yt-dlp" })),
+        )
+            .into_response();
+    };
+
     let playlist_flag = if q.no_playlist.unwrap_or(false) {
         "--no-playlist"
     } else {
         "--flat-playlist"
     };
     let output = match new_cmd(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", playlist_flag, &url])
+        .args(["--dump-single-json", "--no-warnings", playlist_flag, "--", &clean_url])
         .output()
         .await
     {
@@ -140,13 +227,36 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(32);
 
     tokio::spawn(async move {
-        let yt_dlp = resolve_bin("yt-dlp");
+        let clean_url = match validate_http_url(&req.url) {
+            Ok(u) => u,
+            Err(err) => {
+                let payload = serde_json::json!({ "type": "error", "error": err });
+                let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+                return;
+            }
+        };
+
+        let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+            let _ = tx
+                .send(Ok(Event::default().data(
+                    r#"{"type":"error","error":"No se encontró el binario yt-dlp"}"#,
+                )))
+                .await;
+            return;
+        };
         let ffmpeg = resolve_bin("ffmpeg");
-        let target_dir = req
+
+        let raw_target_dir = req
             .output_dir
             .filter(|d| !d.trim().is_empty())
-            .unwrap_or_else(|| ".".to_string());
-        let _ = std::fs::create_dir_all(&target_dir);
+            .unwrap_or_else(|| default_downloads_dir().to_string_lossy().to_string());
+
+        if let Err(err) = ensure_and_register_root(Path::new(&raw_target_dir)) {
+            let payload = serde_json::json!({ "type": "error", "error": err });
+            let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+            return;
+        }
+        let target_dir = raw_target_dir;
 
         let template = Path::new(&target_dir).join("%(title)s.%(ext)s");
 
@@ -154,27 +264,28 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             "--newline".to_string(),
             "--progress".to_string(),
             "--progress-delta".to_string(),
-            "0.25".to_string(),
+            "0.5".to_string(),
             "--progress-template".to_string(),
             PROGRESS_TEMPLATE.to_string(),
             "--no-playlist".to_string(),
             "--windows-filenames".to_string(),
             "--restrict-filenames".to_string(),
+            "--trim-filenames".to_string(),
+            "150".to_string(),
             "--output".to_string(),
             template.to_string_lossy().to_string(),
         ];
 
-        if ffmpeg.exists() {
+        if let Some(ffmpeg_path) = ffmpeg {
             args.push("--ffmpeg-location".to_string());
-            args.push(ffmpeg.to_string_lossy().to_string());
+            args.push(ffmpeg_path.to_string_lossy().to_string());
         }
 
-        if let Some(limit) = req.speed_limit.as_deref() {
-            if !limit.is_empty() && limit != "unlimited" {
-                args.push("--limit-rate".to_string());
-                args.push(normalize_speed_limit(limit));
-            }
+        if let Some(valid_limit) = req.speed_limit.as_deref().and_then(validate_speed_limit) {
+            args.push("--limit-rate".to_string());
+            args.push(valid_limit);
         }
+
         if req.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".to_string());
             args.push("--embed-thumbnail".to_string());
@@ -198,8 +309,12 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                 "--merge-output-format".into(),
                 "mp4".into(),
             ]);
+            if let Some(sort_order) = build_format_sort(codec) {
+                args.extend(["-S".into(), sort_order.into()]);
+            }
         }
-        args.push(req.url);
+        args.push("--".to_string());
+        args.push(clean_url);
 
         let Ok(mut child) = new_cmd(&yt_dlp)
             .args(&args)
@@ -268,19 +383,25 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
 }
 
 async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
-    let Some(dir_path) = q.dir.filter(|d| !d.is_empty()) else {
+    let dir_path = q
+        .dir
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| default_downloads_dir().to_string_lossy().to_string());
+
+    let Ok(canonical_dir) = register_existing_root(Path::new(&dir_path)) else {
         return Json(Vec::<serde_json::Value>::new());
     };
-    let Ok(entries) = std::fs::read_dir(&dir_path) else {
+    let Ok(entries) = std::fs::read_dir(&canonical_dir) else {
         return Json(Vec::<serde_json::Value>::new());
     };
 
     let mut items = Vec::new();
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() || !ft.is_file() {
             continue;
         }
+        let path = entry.path();
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -316,44 +437,28 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
     let Some(path_str) = q.path else {
         return (StatusCode::BAD_REQUEST, "Missing path").into_response();
     };
-    let path = Path::new(&path_str);
-    let is_media = matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .as_deref(),
-        Some(
-            "mp4"
-                | "m4v"
-                | "webm"
-                | "mkv"
-                | "mov"
-                | "avi"
-                | "mp3"
-                | "m4a"
-                | "aac"
-                | "wav"
-                | "flac"
-                | "ogg"
-                | "opus"
-                | "jpg"
-                | "jpeg"
-                | "png"
-                | "webp"
-        )
-    );
-    if !is_media {
+    let raw_path = Path::new(&path_str);
+    if !is_allowed_media_ext(raw_path) {
         return (StatusCode::FORBIDDEN, "Forbidden file type").into_response();
     }
-    let Ok(mut file) = File::open(path) else {
-        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    let Some(path) = canonicalize_within_allowed_roots(raw_path) else {
+        return (StatusCode::FORBIDDEN, "Path outside allowed media directories").into_response();
     };
-    let Ok(meta) = file.metadata() else {
-        return (StatusCode::NOT_FOUND, "Not found").into_response();
-    };
-    let total = meta.len();
+
+    let content_type = mime_type_for(&path);
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        let Ok(mut file) = File::open(&path) else {
+            return (StatusCode::NOT_FOUND, "Not found").into_response();
+        };
+        let Ok(meta) = file.metadata() else {
+            return (StatusCode::NOT_FOUND, "Not found").into_response();
+        };
+        if !meta.is_file() {
+            return (StatusCode::NOT_FOUND, "Not a file").into_response();
+        }
+        let total = meta.len();
+
         if let Some((s_str, e_str)) = range_val
             .strip_prefix("bytes=")
             .and_then(|s| s.split_once('-'))
@@ -372,6 +477,7 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
                     {
                         return Response::builder()
                             .status(StatusCode::PARTIAL_CONTENT)
+                            .header(header::CONTENT_TYPE, content_type)
                             .header(header::CONTENT_LENGTH, len.to_string())
                             .header(
                                 header::CONTENT_RANGE,
@@ -384,24 +490,69 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
                 }
             }
         }
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .body(Body::empty())
+            .unwrap_or_default();
     }
 
-    let mut buf = Vec::with_capacity(total as usize);
-    if file.read_to_end(&mut buf).is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Read error").into_response();
+    let Ok(mut async_file) = tokio::fs::File::open(&path).await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let Ok(meta) = async_file.metadata().await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    if !meta.is_file() {
+        return (StatusCode::NOT_FOUND, "Not a file").into_response();
     }
+    let total = meta.len();
+
+    let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; STREAM_BUF_SIZE];
+        loop {
+            match async_file.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    break;
+                }
+            }
+        }
+    });
+
     Response::builder()
         .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, total.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
-        .body(Body::from(buf))
+        .body(Body::from_stream(ReceiverStream::new(rx)))
         .unwrap_or_default()
 }
 
 #[tokio::main]
 async fn main() {
+    let dl_dir = default_downloads_dir();
+    let _ = register_existing_root(&dl_dir);
+
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("PORT").unwrap_or_else(|_| "4000".to_string());
-    let addr = format!("0.0.0.0:{port}");
+    let addr = format!("{host}:{port}");
+
+    let allowed_origins: Vec<HeaderValue> = ALLOWED_LOCAL_ORIGINS
+        .iter()
+        .filter_map(|o| o.parse::<HeaderValue>().ok())
+        .collect();
+
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(allowed_origins))
+        .allow_methods([Method::GET, Method::POST, Method::HEAD, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::RANGE, header::AUTHORIZATION]);
 
     let app = Router::new()
         .route("/api/health", get(health))
@@ -409,11 +560,12 @@ async fn main() {
         .route("/api/download", post(download))
         .route("/api/library", get(library))
         .route("/api/stream", get(stream))
-        .layer(CorsLayer::permissive());
+        .layer(middleware::from_fn(security_guard))
+        .layer(cors);
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("bind port");
-    println!("YouTube Downloader Rust Server corriendo en http://{addr}");
+    println!("Down-Play Rust Server listening on http://{addr}");
     axum::serve(listener, app).await.expect("serve");
 }
