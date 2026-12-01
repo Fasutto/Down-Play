@@ -291,6 +291,17 @@ export class PlatformService {
       } catch (e) {
         console.warn('Share error:', e);
       }
+      return;
+    }
+
+    const res = await fetch('/api/open-location', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'No se pudo abrir la ubicación' }));
+      throw new Error(err.error || 'No se pudo abrir la ubicación');
     }
   }
 
@@ -322,6 +333,19 @@ export class PlatformService {
     if (window.electronAPI) {
       return await window.electronAPI.selectDownloadDir();
     }
+    try {
+      const res = await fetch('/api/pick-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: dialogTitle })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return data.path || null;
+      }
+    } catch {
+      // ignore on pure static web
+    }
     return null;
   }
 
@@ -335,6 +359,15 @@ export class PlatformService {
     }
     if (window.electronAPI) {
       return await window.electronAPI.getDefaultDownloadDir();
+    }
+    try {
+      const res = await fetch('/api/default-dir');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.path) return data.path;
+      }
+    } catch {
+      // ignore on pure static web
     }
     return 'Descargas';
   }

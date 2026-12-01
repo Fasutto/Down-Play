@@ -103,7 +103,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       className={
         isMinimizedToPip
           ? 'hidden'
-          : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in'
+          : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-fade-in'
       }
     >
       <div

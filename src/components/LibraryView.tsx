@@ -44,7 +44,7 @@ const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = 
     return (
       <video
         src={`${PlatformService.getStreamUrl(item.filePath)}#t=0.5`}
-        preload="auto"
+        preload="metadata"
         muted
         playsInline
         className={`${mediaClass} pointer-events-none`}

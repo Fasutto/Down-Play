@@ -355,8 +355,11 @@ export const App: React.FC = () => {
   };
 
   const handleOpenLocation = (filePath?: string) => {
-    const path = filePath || settings.downloadPath;
-    PlatformService.shareOrOpenFile(path);
+    const targetPath = filePath || settings.downloadPath;
+    PlatformService.shareOrOpenFile(targetPath).catch((err) => {
+      const liveT = translations[settingsRef.current.language || 'es'];
+      showToast(extractErrorMessage(err, liveT.common.openFolder), 'error');
+    });
   };
 
   const handlePlayMedia = (task: DownloadTask) => {

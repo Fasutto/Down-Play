@@ -105,6 +105,128 @@ function ytDownloaderApiPlugin(): Plugin {
         });
       });
 
+      // Middleware for /api/default-dir
+      server.middlewares.use('/api/default-dir', (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ path: defaultDownloads }));
+      });
+
+      // Middleware for /api/open-location
+      server.middlewares.use('/api/open-location', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          try {
+            const parsed = body ? JSON.parse(body) : {};
+            let targetPath = typeof parsed.path === 'string' ? parsed.path.trim() : '';
+            if (!targetPath || ((targetPath === 'Descargas' || targetPath === 'Downloads') && !fs.existsSync(targetPath))) {
+              targetPath = defaultDownloads;
+            }
+
+            if (!fs.existsSync(targetPath)) {
+              res.statusCode = 404;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Ruta no encontrada' }));
+              return;
+            }
+
+            const isFile = fs.statSync(targetPath).isFile();
+            const normalized = path.normalize(targetPath);
+            let child;
+            if (process.platform === 'win32') {
+              const args = isFile ? [`/select,${normalized}`] : [normalized];
+              child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' });
+            } else if (process.platform === 'darwin') {
+              const args = isFile ? ['-R', normalized] : [normalized];
+              child = spawn('open', args, { detached: true, stdio: 'ignore' });
+            } else {
+              const dir = isFile ? path.dirname(normalized) : normalized;
+              child = spawn('xdg-open', [dir], { detached: true, stdio: 'ignore' });
+            }
+            child.unref();
+
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ success: true }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: err?.message || 'Error abriendo ubicación' }));
+          }
+        });
+      });
+
+      // Middleware for /api/pick-folder
+      server.middlewares.use('/api/pick-folder', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          let title = 'Seleccionar carpeta de descargas';
+          try {
+            const parsed = body ? JSON.parse(body) : {};
+            if (typeof parsed.title === 'string' && parsed.title.trim()) {
+              title = parsed.title.trim();
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+
+          let responded = false;
+          const finish = (selectedPath: string | null) => {
+            if (responded) return;
+            responded = true;
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ path: selectedPath }));
+          };
+
+          if (process.platform === 'win32') {
+            const safeTitle = title.replace(/'/g, "''");
+            const script = [
+              'Add-Type -AssemblyName System.Windows.Forms',
+              '$form = New-Object System.Windows.Forms.Form',
+              '$form.TopMost = $true',
+              '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
+              `$dlg.Description = '${safeTitle}'`,
+              '$dlg.ShowNewFolderButton = $true',
+              'if ($dlg.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }',
+              '$form.Dispose()',
+            ].join('; ');
+            const proc = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', script]);
+            let stdout = '';
+            proc.stdout.on('data', (d) => (stdout += d.toString()));
+            proc.on('error', () => finish(null));
+            proc.on('close', () => finish(stdout.trim() || null));
+          } else if (process.platform === 'darwin') {
+            const safeTitle = title.replace(/"/g, '\\"');
+            const proc = spawn('osascript', ['-e', `POSIX path of (choose folder with prompt "${safeTitle}")`]);
+            let stdout = '';
+            proc.stdout.on('data', (d) => (stdout += d.toString()));
+            proc.on('error', () => finish(null));
+            proc.on('close', (code) => finish(code === 0 ? stdout.trim() || null : null));
+          } else {
+            const proc = spawn('zenity', ['--file-selection', '--directory', `--title=${title}`]);
+            let stdout = '';
+            proc.stdout.on('data', (d) => (stdout += d.toString()));
+            proc.on('error', () => finish(null));
+            proc.on('close', (code) => finish(code === 0 ? stdout.trim() || null : null));
+          }
+        });
+      });
+
       // Middleware for /api/stream (Local video/audio range streaming)
       server.middlewares.use('/api/stream', (req, res) => {
         try {
@@ -136,41 +258,111 @@ function ytDownloaderApiPlugin(): Plugin {
 
           const mimeMap: Record<string, string> = {
             '.mp4': 'video/mp4',
+            '.m4v': 'video/mp4',
             '.webm': 'video/webm',
-            '.mkv': 'video/mp4',
+            '.mkv': 'video/x-matroska',
             '.avi': 'video/x-msvideo',
             '.mov': 'video/quicktime',
             '.mp3': 'audio/mpeg',
             '.m4a': 'audio/mp4',
+            '.aac': 'audio/aac',
             '.wav': 'audio/wav',
             '.flac': 'audio/flac',
-            '.ogg': 'audio/ogg'
+            '.ogg': 'audio/ogg',
+            '.opus': 'audio/ogg',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.png': 'image/png',
+            '.webp': 'image/webp'
           };
-          const contentType = mimeMap[ext] || 'video/mp4';
+          const contentType = mimeMap[ext] || 'application/octet-stream';
+
+          if (req.method === 'HEAD') {
+            res.writeHead(200, {
+              'Content-Length': fileSize,
+              'Content-Type': contentType,
+              'Accept-Ranges': 'bytes',
+              'Cache-Control': 'public, max-age=3600',
+              'Access-Control-Allow-Origin': '*'
+            });
+            res.end();
+            return;
+          }
+
+          const MAX_CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB cap per range request
+          const attachCleanup = (stream: fs.ReadStream) => {
+            const destroy = () => {
+              if (!stream.destroyed) stream.destroy();
+            };
+            req.on('close', destroy);
+            res.on('close', destroy);
+            stream.on('error', () => {
+              if (!res.headersSent) {
+                res.statusCode = 500;
+                res.end('Stream error');
+              } else if (!res.writableEnded) {
+                res.end();
+              }
+            });
+          };
 
           if (range) {
-            const parts = range.replace(/bytes=/, '').split('-');
-            const start = parseInt(parts[0], 10);
-            const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-            const chunkSize = (end - start) + 1;
+            const spec = range.replace(/^bytes=/i, '');
+            const [startStr, endStr] = spec.split('-');
+            let start: number;
+            let end: number;
+
+            if (startStr === '') {
+              const suffix = parseInt(endStr, 10);
+              if (!Number.isFinite(suffix) || suffix <= 0) {
+                res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+                res.end();
+                return;
+              }
+              start = Math.max(0, fileSize - suffix);
+              end = fileSize - 1;
+            } else {
+              start = parseInt(startStr, 10);
+              const requestedEnd = endStr ? parseInt(endStr, 10) : start + MAX_CHUNK_SIZE - 1;
+              if (!Number.isFinite(start) || !Number.isFinite(requestedEnd)) {
+                res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+                res.end();
+                return;
+              }
+              end = Math.min(requestedEnd, fileSize - 1, start + MAX_CHUNK_SIZE - 1);
+            }
+
+            if (start < 0 || start >= fileSize || start > end) {
+              res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+              res.end();
+              return;
+            }
+
+            const chunkSize = end - start + 1;
             const fileStream = fs.createReadStream(filePath, { start, end });
+            attachCleanup(fileStream);
 
             res.writeHead(206, {
               'Content-Range': `bytes ${start}-${end}/${fileSize}`,
               'Accept-Ranges': 'bytes',
               'Content-Length': chunkSize,
               'Content-Type': contentType,
+              'Cache-Control': 'public, max-age=3600',
               'Access-Control-Allow-Origin': '*'
             });
             fileStream.pipe(res);
           } else {
+            const fileStream = fs.createReadStream(filePath);
+            attachCleanup(fileStream);
+
             res.writeHead(200, {
               'Content-Length': fileSize,
               'Content-Type': contentType,
               'Accept-Ranges': 'bytes',
+              'Cache-Control': 'public, max-age=3600',
               'Access-Control-Allow-Origin': '*'
             });
-            fs.createReadStream(filePath).pipe(res);
+            fileStream.pipe(res);
           }
         } catch (err: any) {
           res.statusCode = 500;
