@@ -7,7 +7,8 @@ import { LibraryView } from './components/LibraryView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
-import { PlatformService } from './services/platform';
+import { PlatformService, DownloadProgressEvent } from './services/platform';
+import { DownloadEmaTracker, computeQueueMetrics } from './utils/downloadEma';
 import { 
   VideoMetadata, 
   DownloadTask, 
@@ -73,6 +74,34 @@ export const App: React.FC = () => {
 
   const runningTaskIdsRef = useRef<Set<string>>(new Set());
   const settingsRef = useRef<AppSettings>(settings);
+  const emaTrackerRef = useRef<DownloadEmaTracker>(new DownloadEmaTracker());
+
+  const applyTaskProgress = useCallback((payload: DownloadProgressEvent) => {
+    const ema = emaTrackerRef.current.update({
+      taskId: payload.taskId,
+      downloadedBytes: payload.downloadedBytes,
+      totalBytes: payload.totalBytes,
+      speedBytes: payload.speedBytes,
+      speedText: payload.speed,
+      etaText: payload.eta,
+    });
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === payload.taskId
+          ? {
+              ...t,
+              progress: payload.progress,
+              speed: ema.formattedSpeed,
+              eta: ema.formattedEta,
+              emaSpeedBps: ema.emaSpeedBps,
+              remainingBytes: ema.remainingBytes,
+              etaSeconds: ema.etaSeconds,
+              status: 'downloading',
+            }
+          : t
+      )
+    );
+  }, []);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -124,13 +153,12 @@ export const App: React.FC = () => {
 
     // Desktop (Electron / Tauri) background listeners
     return PlatformService.subscribeDownloadEvents({
-      onProgress: ({ taskId, progress, speed, eta }) => {
-        setTasks((prev) =>
-          prev.map((t) => (t.id === taskId ? { ...t, progress, speed, eta, status: 'downloading' } : t))
-        );
+      onProgress: (payload) => {
+        applyTaskProgress(payload);
       },
       onComplete: ({ taskId, filePath }) => {
         runningTaskIdsRef.current.delete(taskId);
+        emaTrackerRef.current.remove(taskId);
         const savedName = filePath
           ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
           : undefined;
@@ -145,13 +173,14 @@ export const App: React.FC = () => {
       },
       onError: ({ taskId, error }) => {
         runningTaskIdsRef.current.delete(taskId);
+        emaTrackerRef.current.remove(taskId);
         setTasks((prev) =>
           prev.map((t) => (t.id === taskId ? { ...t, status: 'error', error } : t))
         );
         showToast(`Error en la descarga: ${error}`, 'error');
       }
     });
-  }, []);
+  }, [applyTaskProgress]);
 
   const handleSearch = async (url: string) => {
     setIsLoading(true);
@@ -190,13 +219,12 @@ export const App: React.FC = () => {
         task,
         settingsRef.current.downloadPath,
         settingsRef.current.serverUrl,
-        (progress, speed, eta) => {
-          setTasks((prev) =>
-            prev.map((t) => (t.id === task.id ? { ...t, progress, speed, eta, status: 'downloading' } : t))
-          );
+        (data) => {
+          applyTaskProgress({ taskId: task.id, ...data });
         },
         (filePath) => {
           runningTaskIdsRef.current.delete(task.id);
+          emaTrackerRef.current.remove(task.id);
           setTasks((prev) =>
             prev.map((t) => (t.id === task.id ? { ...t, progress: 100, status: 'completed', filePath } : t))
           );
@@ -204,6 +232,7 @@ export const App: React.FC = () => {
         },
         (error) => {
           runningTaskIdsRef.current.delete(task.id);
+          emaTrackerRef.current.remove(task.id);
           setTasks((prev) =>
             prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error } : t))
           );
@@ -213,12 +242,13 @@ export const App: React.FC = () => {
       );
     } catch (err: any) {
       runningTaskIdsRef.current.delete(task.id);
+      emaTrackerRef.current.remove(task.id);
       setTasks((prev) =>
         prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error: err.message } : t))
       );
       showToast(err.message || 'Error al iniciar la descarga', 'error');
     }
-  }, []);
+  }, [applyTaskProgress]);
 
   // Queue Scheduler: Strictly enforces maxConcurrentDownloads limitation
   useEffect(() => {
@@ -287,7 +317,11 @@ export const App: React.FC = () => {
   };
 
   const activeDownloading = tasks.filter((t) => t.status === 'downloading');
-  const globalSpeed = activeDownloading.find((t) => t.speed)?.speed || (activeDownloading.length > 0 ? 'Descargando...' : '0.0 MB/s');
+  const queueMetrics = computeQueueMetrics(activeDownloading);
+  const globalSpeed =
+    queueMetrics.formattedSpeed ||
+    activeDownloading.find((t) => t.speed)?.speed ||
+    (activeDownloading.length > 0 ? 'Descargando...' : '0.0 MB/s');
   const pendingCount = tasks.filter((t) => t.status === 'downloading' || t.status === 'pending').length;
   const completedTasks = tasks.filter((t) => t.status === 'completed');
 

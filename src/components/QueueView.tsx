@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { DownloadTask } from '../types';
+import { computeQueueMetrics } from '../utils/downloadEma';
 import {
   Zap,
   Clock,
@@ -45,8 +46,15 @@ export const QueueView: React.FC<QueueViewProps> = ({
     return true;
   });
 
-  const currentSpeed = activeTasks.find((t) => t.speed)?.speed || (countActive > 0 ? 'Descargando...' : '0.0 MB/s');
-  const currentEta = activeTasks.find((t) => t.eta)?.eta || (countActive > 0 ? 'Calculando...' : '--:--');
+  const queueMetrics = computeQueueMetrics(activeTasks);
+  const currentSpeed =
+    queueMetrics.formattedSpeed ||
+    activeTasks.find((t) => t.speed)?.speed ||
+    (countActive > 0 ? 'Descargando...' : '0.0 MB/s');
+  const currentEta =
+    queueMetrics.formattedEta ||
+    activeTasks.find((t) => t.eta)?.eta ||
+    (countActive > 0 ? 'Calculando...' : '--:--');
 
   const filters: { id: typeof filter; label: string; count: number }[] = [
     { id: 'all', label: 'Todas', count: tasks.length },

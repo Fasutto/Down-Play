@@ -46,6 +46,9 @@ export interface DownloadTask {
   downloadedSize?: string;
   speed?: string;
   eta?: string;
+  emaSpeedBps?: number;
+  remainingBytes?: number;
+  etaSeconds?: number | null;
   filePath?: string;
   error?: string;
   channel?: string;

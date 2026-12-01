@@ -29,6 +29,16 @@ declare global {
   }
 }
 
+export interface DownloadProgressEvent {
+  taskId: string;
+  progress: number;
+  speed: string;
+  eta: string;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  speedBytes?: number;
+}
+
 export class PlatformService {
   public static getPlatform(): PlatformType {
     if (isTauri()) {
@@ -44,13 +54,13 @@ export class PlatformService {
   }
 
   public static subscribeDownloadEvents(handlers: {
-    onProgress: (data: { taskId: string; progress: number; speed: string; eta: string }) => void;
+    onProgress: (data: DownloadProgressEvent) => void;
     onComplete: (data: { taskId: string; filePath: string }) => void;
     onError: (data: { taskId: string; error: string }) => void;
   }): () => void {
     if (isTauri()) {
       const unlistenPromises = [
-        listen<{ taskId: string; progress: number; speed: string; eta: string }>('download-progress', (e) =>
+        listen<DownloadProgressEvent>('download-progress', (e) =>
           handlers.onProgress(e.payload)
         ),
         listen<{ taskId: string; filePath: string }>('download-complete', (e) =>
@@ -148,7 +158,7 @@ export class PlatformService {
     task: DownloadTask,
     outputDir: string,
     serverUrl?: string,
-    onProgress?: (progress: number, speed: string, eta: string) => void,
+    onProgress?: (data: Omit<DownloadProgressEvent, 'taskId'>) => void,
     onComplete?: (filePath: string) => void,
     onError?: (error: string) => void,
     settings?: {
@@ -241,7 +251,14 @@ export class PlatformService {
           try {
             const data = JSON.parse(line.slice(6));
             if (data.type === 'progress' && onProgress) {
-              onProgress(data.progress, data.speed || '', data.eta || '');
+              onProgress({
+                progress: data.progress,
+                speed: data.speed || '',
+                eta: data.eta || '',
+                downloadedBytes: data.downloadedBytes,
+                totalBytes: data.totalBytes,
+                speedBytes: data.speedBytes,
+              });
             } else if (data.type === 'complete' && onComplete) {
               onComplete(data.filePath || outputDir);
             } else if (data.type === 'error' && onError) {

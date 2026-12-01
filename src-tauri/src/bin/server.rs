@@ -1,4 +1,6 @@
-use app_lib::downloader::{VideoFormat, build_format_filter, parse_formats};
+use app_lib::downloader::{
+    PROGRESS_TEMPLATE, VideoFormat, build_format_filter, parse_formats, parse_progress_line,
+};
 use axum::{
     Router,
     body::Body,
@@ -10,7 +12,6 @@ use axum::{
     },
     routing::{get, post},
 };
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
     convert::Infallible,
@@ -18,7 +19,6 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Stdio,
-    sync::OnceLock,
     time::UNIX_EPOCH,
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -150,16 +150,6 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
     .into_response()
 }
 
-fn progress_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"\[download\]\s+([\d.]+)%\s+of\s+~?[\d.]+\w+\s+at\s+([\d.]+\w+/s)\s+ETA\s+([\d:]+)",
-        )
-        .expect("valid regex")
-    })
-}
-
 async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(32);
 
@@ -182,14 +172,21 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         let mut args = vec![
             "--newline".to_string(),
             "--progress".to_string(),
+            "--progress-delta".to_string(),
+            "0.25".to_string(),
+            "--progress-template".to_string(),
+            PROGRESS_TEMPLATE.to_string(),
             "--no-playlist".to_string(),
             "--windows-filenames".to_string(),
             "--restrict-filenames".to_string(),
             "--output".to_string(),
             template.to_string_lossy().to_string(),
-            "--ffmpeg-location".to_string(),
-            ffmpeg.to_string_lossy().to_string(),
         ];
+
+        if ffmpeg.exists() {
+            args.push("--ffmpeg-location".to_string());
+            args.push(ffmpeg.to_string_lossy().to_string());
+        }
 
         if let Some(limit) = req.speed_limit.as_deref() {
             if !limit.is_empty() && limit != "unlimited" {
@@ -241,20 +238,20 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         let mut last_path = String::new();
         if let Some(so) = child.stdout.take() {
             let mut lines = BufReader::new(so).lines();
-            let re = progress_re();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(caps) = re.captures(&line) {
-                    if let Ok(progress) = caps[1].parse::<f64>() {
-                        let payload = serde_json::json!({
-                            "type": "progress",
-                            "progress": progress,
-                            "speed": &caps[2],
-                            "eta": &caps[3],
-                        });
-                        let _ = tx
-                            .send(Ok(Event::default().data(payload.to_string())))
-                            .await;
-                    }
+                if let Some(parsed) = parse_progress_line(&line) {
+                    let payload = serde_json::json!({
+                        "type": "progress",
+                        "progress": parsed.progress,
+                        "speed": parsed.speed,
+                        "eta": parsed.eta,
+                        "downloadedBytes": parsed.downloaded_bytes,
+                        "totalBytes": parsed.total_bytes,
+                        "speedBytes": parsed.speed_bytes,
+                    });
+                    let _ = tx
+                        .send(Ok(Event::default().data(payload.to_string())))
+                        .await;
                 }
                 if let Some(dest) = line
                     .strip_prefix("[download] Destination: ")

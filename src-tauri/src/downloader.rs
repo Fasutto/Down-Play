@@ -55,6 +55,9 @@ pub struct DownloadProgressPayload {
     pub progress: f64,
     pub speed: String,
     pub eta: String,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bytes: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -281,6 +284,59 @@ fn normalize_speed_limit(limit: &str) -> String {
     }
 }
 
+pub const PROGRESS_TEMPLATE: &str =
+    "download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s";
+
+#[derive(Debug, PartialEq)]
+pub struct ParsedProgress {
+    pub progress: f64,
+    pub speed: String,
+    pub eta: String,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bytes: Option<f64>,
+}
+
+fn parse_opt_u64(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("na") || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+fn parse_opt_f64(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("na") || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let val = trimmed.parse::<f64>().ok()?;
+    if val.is_finite() && val > 0.0 { Some(val) } else { None }
+}
+
+fn format_speed_bps(bps: f64) -> String {
+    if bps >= 1_000_000_000.0 {
+        format!("{:.2} GB/s", bps / 1_000_000_000.0)
+    } else if bps >= 1_000_000.0 {
+        format!("{:.1} MB/s", bps / 1_000_000.0)
+    } else if bps >= 1_000.0 {
+        format!("{:.0} KB/s", bps / 1_000.0)
+    } else {
+        format!("{bps:.0} B/s")
+    }
+}
+
+fn format_eta_secs(secs: u64) -> String {
+    let hrs = secs / 3600;
+    let mins = (secs % 3600) / 60;
+    let rem = secs % 60;
+    if hrs > 0 {
+        format!("{hrs}:{mins:02}:{rem:02}")
+    } else {
+        format!("{mins:02}:{rem:02}")
+    }
+}
+
 fn progress_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -289,6 +345,56 @@ fn progress_regex() -> &'static Regex {
         )
         .expect("valid progress regex")
     })
+}
+
+pub fn parse_progress_line(line: &str) -> Option<ParsedProgress> {
+    if let Some(rest) = line.strip_prefix("DOWNPLAY_PROGRESS|") {
+        let parts: Vec<&str> = rest.split('|').collect();
+        if parts.len() >= 6 {
+            let downloaded_bytes = parse_opt_u64(parts[0]);
+            let total_bytes = parse_opt_u64(parts[1]).or_else(|| parse_opt_u64(parts[2]));
+            let speed_bytes = parse_opt_f64(parts[3]);
+            let eta_secs = parse_opt_u64(parts[4]);
+
+            let progress = match (downloaded_bytes, total_bytes) {
+                (Some(d), Some(t)) if t > 0 => ((d as f64 / t as f64) * 100.0).clamp(0.0, 100.0),
+                _ => parts[5]
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .parse::<f64>()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 100.0),
+            };
+
+            let speed = speed_bytes.map(format_speed_bps).unwrap_or_default();
+            let eta = eta_secs.map(format_eta_secs).unwrap_or_default();
+
+            return Some(ParsedProgress {
+                progress,
+                speed,
+                eta,
+                downloaded_bytes,
+                total_bytes,
+                speed_bytes,
+            });
+        }
+    }
+
+    if let Some(caps) = progress_regex().captures(line) {
+        if let Ok(progress) = caps[1].parse::<f64>() {
+            return Some(ParsedProgress {
+                progress: progress.clamp(0.0, 100.0),
+                speed: caps[2].to_string(),
+                eta: caps[3].to_string(),
+                downloaded_bytes: None,
+                total_bytes: None,
+                speed_bytes: None,
+            });
+        }
+    }
+
+    None
 }
 
 fn parse_destination_path(line: &str) -> Option<String> {
@@ -448,6 +554,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "--no-warnings".into(),
             "--newline".into(),
             "--progress".into(),
+            "--progress-delta".into(),
+            "0.25".into(),
+            "--progress-template".into(),
+            PROGRESS_TEMPLATE.into(),
             "--no-playlist".into(),
             "--concurrent-fragments".into(),
             "4".into(),
@@ -540,20 +650,20 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
             let mut last_file_path = String::new();
             if let Some(so) = stdout {
-                let re = progress_regex();
                 for line in StdBufReader::new(so).lines().map_while(Result::ok) {
-                    if let Some(caps) = re.captures(&line) {
-                        if let Ok(progress) = caps[1].parse::<f64>() {
-                            let _ = app_clone.emit(
-                                "download-progress",
-                                DownloadProgressPayload {
-                                    task_id: task_id.clone(),
-                                    progress,
-                                    speed: caps[2].to_string(),
-                                    eta: caps[3].to_string(),
-                                },
-                            );
-                        }
+                    if let Some(parsed) = parse_progress_line(&line) {
+                        let _ = app_clone.emit(
+                            "download-progress",
+                            DownloadProgressPayload {
+                                task_id: task_id.clone(),
+                                progress: parsed.progress,
+                                speed: parsed.speed,
+                                eta: parsed.eta,
+                                downloaded_bytes: parsed.downloaded_bytes,
+                                total_bytes: parsed.total_bytes,
+                                speed_bytes: parsed.speed_bytes,
+                            },
+                        );
                     }
                     if let Some(dest) = parse_destination_path(&line) {
                         last_file_path = dest;
@@ -676,5 +786,37 @@ mod tests {
             build_format_filter("best", "AV1"),
             "bestvideo[vcodec^=av01]+bestaudio/bestvideo+bestaudio/best"
         );
+    }
+
+    #[test]
+    fn parse_progress_line_parses_template_with_exact_and_estimated_totals() {
+        let exact = parse_progress_line("DOWNPLAY_PROGRESS|5000000|25000000|NA|5000000.0|4| 20.0%")
+            .expect("exact progress");
+        assert!((exact.progress - 20.0).abs() < 0.01);
+        assert_eq!(exact.downloaded_bytes, Some(5_000_000));
+        assert_eq!(exact.total_bytes, Some(25_000_000));
+        assert_eq!(exact.speed_bytes, Some(5_000_000.0));
+        assert_eq!(exact.speed, "5.0 MB/s");
+        assert_eq!(exact.eta, "00:04");
+
+        let estimated = parse_progress_line("DOWNPLAY_PROGRESS|1000|NA|4000|NA|NA| 25.0%")
+            .expect("estimated progress");
+        assert!((estimated.progress - 25.0).abs() < 0.01);
+        assert_eq!(estimated.total_bytes, Some(4_000));
+        assert_eq!(estimated.speed_bytes, None);
+    }
+
+    #[test]
+    fn parse_progress_line_falls_back_to_default_regex_and_ignores_other_lines() {
+        let fallback = parse_progress_line(
+            "[download]  42.5% of ~10.00MiB at  2.50MiB/s ETA 00:03",
+        )
+        .expect("fallback regex");
+        assert!((fallback.progress - 42.5).abs() < 0.01);
+        assert_eq!(fallback.speed, "2.50MiB/s");
+        assert_eq!(fallback.eta, "00:03");
+        assert_eq!(fallback.downloaded_bytes, None);
+
+        assert!(parse_progress_line("[Merger] Merging formats into video.mp4").is_none());
     }
 }
