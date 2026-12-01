@@ -49,6 +49,7 @@ struct DownloadRequest {
     url: String,
     format: Option<String>,
     quality: Option<String>,
+    #[allow(dead_code)]
     codec: Option<String>,
     output_dir: Option<String>,
     speed_limit: Option<String>,

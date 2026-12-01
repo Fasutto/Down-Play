@@ -444,9 +444,12 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "150".into(),
             "--output".into(),
             unique_template,
-            "--ffmpeg-location".into(),
-            ffmpeg.to_string_lossy().to_string(),
         ];
+
+        if ffmpeg.exists() {
+            args.push("--ffmpeg-location".into());
+            args.push(ffmpeg.to_string_lossy().to_string());
+        }
 
         if let Some(limit) = options.speed_limit.as_deref() {
             if !limit.is_empty() && limit != "unlimited" {
