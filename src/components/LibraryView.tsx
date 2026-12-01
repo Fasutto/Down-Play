@@ -29,6 +29,40 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
 }
 
+const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = ({ item, mode }) => {
+  const mediaClass =
+    mode === 'grid'
+      ? 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-300'
+      : 'w-full h-full object-cover';
+
+  if (item.thumbnail) {
+    return <img src={item.thumbnail} alt={item.title} className={mediaClass} />;
+  }
+
+  if (item.format === 'video' && item.filePath) {
+    return (
+      <video
+        src={`${PlatformService.getStreamUrl(item.filePath)}#t=0.5`}
+        preload="auto"
+        muted
+        playsInline
+        className={`${mediaClass} pointer-events-none`}
+      />
+    );
+  }
+
+  const iconClass = mode === 'grid' ? 'w-10 h-10 opacity-70' : 'w-4 h-4';
+  return (
+    <div className="w-full h-full flex items-center justify-center">
+      {item.format === 'audio' ? (
+        <Music className={`${iconClass} text-sky-400`} />
+      ) : (
+        <Film className={`${iconClass} text-rose-400`} />
+      )}
+    </div>
+  );
+};
+
 export const LibraryView: React.FC<LibraryViewProps> = ({
   completedTasks,
   downloadPath,
@@ -66,11 +100,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   const items: DownloadTask[] = useMemo(() => {
+    const sessionThumbMap = new Map<string, string>();
+    for (const t of completedTasks) {
+      if (t.filePath && t.thumbnail) {
+        sessionThumbMap.set(t.filePath, t.thumbnail);
+      }
+    }
+
     const fromDisk: DownloadTask[] = localFiles.map((f) => ({
       id: f.id,
       url: '',
       title: f.title,
-      thumbnail: f.thumbnail || '',
+      thumbnail: f.thumbnail || sessionThumbMap.get(f.filePath) || '',
       format: f.format === 'audio' ? 'audio' : 'video',
       quality: 'best',
       status: 'completed',
@@ -201,29 +242,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 onClick={() => onPlayMedia(item)}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
               >
-                {item.thumbnail ? (
-                  <img
-                    src={item.thumbnail}
-                    alt={item.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
-                ) : item.format === 'video' && item.filePath ? (
-                  <video
-                    src={`${PlatformService.getStreamUrl(item.filePath)}#t=0.5`}
-                    preload="auto"
-                    muted
-                    playsInline
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 pointer-events-none"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    {item.format === 'audio' ? (
-                      <Music className="w-10 h-10 text-sky-400/70" />
-                    ) : (
-                      <Film className="w-10 h-10 text-rose-400/70" />
-                    )}
-                  </div>
-                )}
+                <MediaThumbnail item={item} mode="grid" />
                 <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <div className="w-11 h-11 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
                     <Play className="w-5 h-5 ml-0.5" />
@@ -267,14 +286,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {filtered.map((item) => (
             <div key={item.id} className="ws-panel p-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-9 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0">
-                  {item.thumbnail ? (
-                    <img src={item.thumbnail} alt={item.title} className="w-full h-full object-cover" />
-                  ) : item.format === 'audio' ? (
-                    <Music className="w-4 h-4 text-sky-400" />
-                  ) : (
-                    <Film className="w-4 h-4 text-rose-400" />
-                  )}
+                <div
+                  onClick={() => onPlayMedia(item)}
+                  className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
+                >
+                  <MediaThumbnail item={item} mode="list" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">{item.title}</div>
