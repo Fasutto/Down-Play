@@ -4,7 +4,7 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
-## `[Unreleased]` — `chang_dev` Branch
+## `[1.0.0]` — `chang_dev` Branch
 
 ### Added
 - **Set-Based Player Navigation** ([`src/utils/playerNavigation.ts`](../src/utils/playerNavigation.ts), [`src/components/MediaModal.tsx`](../src/components/MediaModal.tsx), [`src/components/CustomVideoPlayer.tsx`](../src/components/CustomVideoPlayer.tsx)):

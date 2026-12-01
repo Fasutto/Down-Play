@@ -378,7 +378,7 @@ export const translations: Record<Language, TranslationSchema> = {
       savedToast: 'Ajustes guardados correctamente',
     },
     about: {
-      version: 'Versión 0.9.0',
+      version: 'Versión 1.0.0',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -575,7 +575,7 @@ export const translations: Record<Language, TranslationSchema> = {
       savedToast: 'Settings saved successfully',
     },
     about: {
-      version: 'Version 0.9.0',
+      version: 'Version 1.0.0',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',
