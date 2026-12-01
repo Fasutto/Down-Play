@@ -141,8 +141,12 @@ function ytDownloaderApiPlugin(): Plugin {
             const normalized = path.normalize(targetPath);
             let child;
             if (process.platform === 'win32') {
-              const args = isFile ? [`/select,${normalized}`] : [normalized];
-              child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' });
+              const args = isFile ? [`/select,"${normalized}"`] : [`"${normalized}"`];
+              child = spawn('explorer.exe', args, {
+                detached: true,
+                stdio: 'ignore',
+                windowsVerbatimArguments: true
+              });
             } else if (process.platform === 'darwin') {
               const args = isFile ? ['-R', normalized] : [normalized];
               child = spawn('open', args, { detached: true, stdio: 'ignore' });
