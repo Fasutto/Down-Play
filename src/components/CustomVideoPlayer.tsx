@@ -64,6 +64,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   useEffect(() => {
     setHasError(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setBufferedEnd(0);
+    setIsBuffering(false);
+    setIsPlaying(false);
   }, [src]);
 
   // Estados de interfaz y visualización
@@ -271,9 +276,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
+    video.playbackRate = playbackRate;
     setDuration(video.duration || 0);
     setVolume(video.volume);
     setIsMuted(video.muted);
+    if (autoPlay && video.paused) {
+      video.play().catch(() => {});
+    }
   };
 
   // Barra de progreso (Scrubber)
