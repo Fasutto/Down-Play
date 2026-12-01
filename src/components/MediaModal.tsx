@@ -3,6 +3,7 @@ import { X, FolderOpen, Film, Music } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
 import { PlatformService } from '../services/platform';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface MediaModalProps {
   task: DownloadTask | null;
@@ -17,6 +18,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   onPlayInSystem,
   onOpenLocation
 }) => {
+  const { t } = useLanguage();
   const [isMinimizedToPip, setIsMinimizedToPip] = useState(false);
 
   const stopAllMedia = () => {
@@ -121,7 +123,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            title="Cerrar (Esc)"
+            title={t.mediaModal.closeTitle}
             className="w-7 h-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
@@ -147,7 +149,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 </div>
                 <div className="text-center max-w-md px-4">
                   <p className="text-sm font-semibold text-white truncate">{task.title}</p>
-                  <p className="text-xs text-slate-400 mt-1">Reproducción de audio local</p>
+                  <p className="text-xs text-slate-400 mt-1">{t.mediaModal.localAudioPlayback}</p>
                 </div>
                 <audio
                   key={task.filePath}
@@ -173,7 +175,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           ) : (
             <div className="text-center p-8 text-slate-500">
               <Film className="w-12 h-12 mx-auto mb-2 opacity-50" />
-              <p className="text-xs">No hay previsualización disponible</p>
+              <p className="text-xs">{t.mediaModal.noPreview}</p>
             </div>
           )}
         </div>
@@ -196,7 +198,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                <span>Abrir Carpeta</span>
+                <span>{t.mediaModal.openFolder}</span>
               </button>
             )}
             <button
@@ -204,7 +206,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
               onClick={onClose}
               className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium transition-colors"
             >
-              Cerrar
+              {t.mediaModal.close}
             </button>
           </div>
         </div>

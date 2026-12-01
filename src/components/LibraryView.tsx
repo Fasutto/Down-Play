@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { PlatformService } from '../services/platform';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface LibraryViewProps {
   completedTasks: DownloadTask[];
@@ -71,6 +72,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onGoToAnalyzer,
   onUpdatePath
 }) => {
+  const { t } = useLanguage();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'audio'>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -93,7 +95,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [downloadPath, completedTasks.length]);
 
   const handlePickFolder = async () => {
-    const picked = await PlatformService.pickDownloadFolder();
+    const picked = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
     if (picked && onUpdatePath) {
       onUpdatePath(picked);
     }
@@ -145,23 +147,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar en tu biblioteca..."
+            placeholder={t.library.searchPlaceholder}
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
-            {(['all', 'video', 'audio'] as const).map((t) => (
+            {(['all', 'video', 'audio'] as const).map((filterType) => (
               <button
-                key={t}
+                key={filterType}
                 type="button"
-                onClick={() => setTypeFilter(t)}
+                onClick={() => setTypeFilter(filterType)}
                 className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                  typeFilter === t ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+                  typeFilter === filterType ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {t === 'all' ? 'Todos' : t === 'video' ? 'Videos' : 'Audio'}
+                {filterType === 'all'
+                  ? t.library.filterAll
+                  : filterType === 'video'
+                    ? t.library.filterVideos
+                    : t.library.filterAudio}
               </button>
             ))}
           </div>
@@ -170,7 +176,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('grid')}
-              title="Vista de cuadrícula"
+              title={t.library.gridViewTitle}
               className={`p-1.5 rounded-lg transition-colors ${
                 viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
               }`}
@@ -180,7 +186,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              title="Vista de lista"
+              title={t.library.listViewTitle}
               className={`p-1.5 rounded-lg transition-colors ${
                 viewMode === 'list' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
               }`}
@@ -192,7 +198,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <button
             type="button"
             onClick={scanFolder}
-            title="Actualizar"
+            title={t.library.refreshTitle}
             className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 transition-colors"
           >
             <RotateCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
@@ -205,7 +211,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
             >
               <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-              <span>Carpeta</span>
+              <span>{t.library.folderButton}</span>
             </button>
           )}
         </div>
@@ -218,10 +224,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <Film className="w-5 h-5 text-slate-400" />
           </div>
           <p className="text-sm font-medium text-slate-300">
-            {search ? 'No se encontraron archivos con ese nombre' : 'Tu biblioteca está vacía'}
+            {search ? t.library.emptySearch : t.library.emptyLibrary}
           </p>
           <p className="text-xs text-slate-400">
-            Carpeta actual: <span className="font-mono text-slate-300">{downloadPath || 'Descargas'}</span>
+            {t.library.currentFolder}{' '}
+            <span className="font-mono text-slate-300">{downloadPath || t.library.downloadsFallback}</span>
           </p>
           {onGoToAnalyzer && !search && (
             <button
@@ -230,7 +237,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               className="btn-action-primary px-4 py-2 text-xs gap-1.5 mx-auto"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Descargar algo</span>
+              <span>{t.library.downloadSomething}</span>
             </button>
           )}
         </div>
@@ -254,7 +261,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div>
                   <h3 className="text-xs font-semibold line-clamp-2 leading-snug">{item.title}</h3>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {item.format === 'audio' ? 'Audio' : 'Video'}
+                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
                     {item.totalSize ? ` • ${item.totalSize}` : ''}
                   </p>
                 </div>
@@ -266,12 +273,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    <span>Reproducir</span>
+                    <span>{t.common.play}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenLocation(item.filePath)}
-                    title="Abrir carpeta"
+                    title={t.common.openFolder}
                     className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
@@ -295,7 +302,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">{item.title}</div>
                   <div className="text-[11px] text-slate-400">
-                    {item.format === 'audio' ? 'Audio' : 'Video'}
+                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
                     {item.totalSize ? ` • ${item.totalSize}` : ''}
                   </div>
                 </div>
@@ -308,12 +315,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                 >
                   <Play className="w-3.5 h-3.5" />
-                  <span>Reproducir</span>
+                  <span>{t.common.play}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenLocation(item.filePath)}
-                  title="Abrir carpeta"
+                  title={t.common.openFolder}
                   className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />

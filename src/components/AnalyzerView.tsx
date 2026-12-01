@@ -19,6 +19,18 @@ import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../type
 import { PlatformService } from '../services/platform';
 import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
+import { useLanguage } from '../i18n/LanguageContext';
+
+function formatDuration(seconds: number): string {
+  if (!seconds || isNaN(seconds)) return '0:00';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 interface AnalyzerViewProps {
   metadata: VideoMetadata | null;
@@ -46,23 +58,6 @@ interface AnalyzerViewProps {
   onCustomTitleChange: (t: string) => void;
 }
 
-const CODEC_OPTIONS: { value: VideoCodec; label: string }[] = [
-  { value: 'H264', label: 'Estándar (Compatible con todo)' },
-  { value: 'VP9', label: 'Alta calidad' },
-  { value: 'AV1', label: 'Máxima compresión' }
-];
-
-function formatDuration(seconds: number): string {
-  if (!seconds || isNaN(seconds)) return '0:00';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   metadata,
   currentUrl,
@@ -80,15 +75,22 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   customTitle,
   onCustomTitleChange
 }) => {
+  const { t } = useLanguage();
   const [inputUrl, setInputUrl] = useState(currentUrl || '');
   const [copiedRecently, setCopiedRecently] = useState(false);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const lastAutoPastedRef = useRef<string>('');
 
+  const codecOptions: { value: VideoCodec; label: string }[] = [
+    { value: 'H264', label: t.analyzer.codecH264 },
+    { value: 'VP9', label: t.analyzer.codecVp9 },
+    { value: 'AV1', label: t.analyzer.codecAv1 }
+  ];
+
   const qualityOptions = useMemo(
-    () => extractVideoQualityOptions(metadata?.formats, 'Máxima'),
-    [metadata?.formats]
+    () => extractVideoQualityOptions(metadata?.formats, t.analyzer.qualityBest),
+    [metadata?.formats, t.analyzer.qualityBest]
   );
 
   useEffect(() => {
@@ -138,11 +140,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     e.preventDefault();
     const trimmed = inputUrl.trim();
     if (!trimmed) {
-      setValidationError('Pega un enlace para comenzar.');
+      setValidationError(t.analyzer.validationEmpty);
       return;
     }
     if (!/^https?:\/\//i.test(trimmed)) {
-      setValidationError('El enlace debe empezar por http:// o https://');
+      setValidationError(t.analyzer.validationProtocol);
       return;
     }
     setValidationError(null);
@@ -168,7 +170,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   };
 
   const handlePickFolder = async () => {
-    const selected = await PlatformService.pickDownloadFolder();
+    const selected = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
     if (selected) onUpdatePath(selected);
   };
 
@@ -213,7 +215,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   onSearch(pasted);
                 }
               }}
-              placeholder="Pega aquí el enlace del video o música..."
+              placeholder={t.analyzer.inputPlaceholder}
               className="w-full pl-10 pr-20 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-sm placeholder:text-slate-500 transition-colors"
             />
             <div className="absolute right-2 flex items-center gap-1">
@@ -224,7 +226,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     setInputUrl('');
                     setValidationError(null);
                   }}
-                  title="Limpiar"
+                  title={t.analyzer.clearTitle}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -233,7 +235,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               <button
                 type="button"
                 onClick={handlePaste}
-                title="Pegar enlace"
+                title={t.analyzer.pasteTitle}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-colors"
               >
                 {copiedRecently ? (
@@ -253,12 +255,12 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             {isLoading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Buscando...</span>
+                <span>{t.analyzer.searching}</span>
               </>
             ) : (
               <>
                 <Search className="w-4 h-4" />
-                <span>Buscar</span>
+                <span>{t.analyzer.search}</span>
               </>
             )}
           </button>
@@ -278,9 +280,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center">
             <Download className="w-6 h-6 text-rose-400" />
           </div>
-          <h2 className="text-base font-semibold">Listo para descargar</h2>
+          <h2 className="text-base font-semibold">{t.analyzer.emptyTitle}</h2>
           <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
-            Pega el enlace de YouTube, TikTok, Instagram, Facebook o cualquier sitio compatible y presiona Buscar.
+            {t.analyzer.emptyDescription}
           </p>
         </div>
       )}
@@ -289,7 +291,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       {isLoading && (
         <div className="ws-panel p-12 text-center space-y-3">
           <Loader2 className="w-8 h-8 animate-spin text-rose-400 mx-auto" />
-          <p className="text-sm text-slate-300 font-medium">Obteniendo información del video...</p>
+          <p className="text-sm text-slate-300 font-medium">{t.analyzer.loadingInfo}</p>
         </div>
       )}
 
@@ -334,7 +336,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-medium text-slate-400">
-                  Nombre del archivo
+                  {t.analyzer.fileNameLabel}
                 </label>
                 {customTitle !== metadata.title && (
                   <button
@@ -343,7 +345,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     className="text-[11px] text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>Restaurar original</span>
+                    <span>{t.analyzer.restoreOriginal}</span>
                   </button>
                 )}
               </div>
@@ -369,7 +371,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-slate-200 truncate">{metadata.uploader}</div>
                     {metadata.uploadDate && (
-                      <div className="text-[11px] text-slate-400">Subido el {metadata.uploadDate}</div>
+                      <div className="text-[11px] text-slate-400">{t.analyzer.uploadedOn(metadata.uploadDate)}</div>
                     )}
                   </div>
                 </div>
@@ -382,7 +384,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <div className="space-y-4">
               {/* Tipo: Video o Audio */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-slate-300">¿Qué deseas descargar?</label>
+                <label className="text-xs font-semibold text-slate-300">{t.analyzer.whatToDownload}</label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
@@ -394,7 +396,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     }`}
                   >
                     <Video className="w-4 h-4 text-rose-400" />
-                    <span>Video (MP4)</span>
+                    <span>{t.analyzer.videoMp4}</span>
                   </button>
                   <button
                     type="button"
@@ -406,7 +408,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     }`}
                   >
                     <Music className="w-4 h-4 text-sky-400" />
-                    <span>Solo Audio (MP3)</span>
+                    <span>{t.analyzer.audioMp3}</span>
                   </button>
                 </div>
               </div>
@@ -414,7 +416,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               {/* Calidad (solo para video) */}
               {activeFormat === 'video' && (
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold text-slate-300">Calidad del video</label>
+                  <label className="text-xs font-semibold text-slate-300">{t.analyzer.videoQuality}</label>
                   <div className="flex flex-wrap gap-2">
                     {qualityOptions.map((q) => (
                       <button
@@ -437,13 +439,13 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               {/* Compatibilidad (solo para video) */}
               {activeFormat === 'video' && (
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold text-slate-300">Compatibilidad</label>
+                  <label className="text-xs font-semibold text-slate-300">{t.analyzer.compatibility}</label>
                   <select
                     value={codec}
                     onChange={(e) => onCodecChange(e.target.value as VideoCodec)}
                     className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
                   >
-                    {CODEC_OPTIONS.map((c) => (
+                    {codecOptions.map((c) => (
                       <option key={c.value} value={c.value} className="bg-[#12141c] text-white">
                         {c.label}
                       </option>
@@ -454,10 +456,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
               {/* Carpeta de destino */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-300">Guardar en</label>
+                <label className="text-xs font-semibold text-slate-300">{t.analyzer.saveTo}</label>
                 <div className="flex items-center gap-2">
                   <div className="flex-1 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs text-slate-300 truncate font-mono">
-                    {downloadPath || 'Carpeta de Descargas'}
+                    {downloadPath || t.analyzer.downloadsFolderFallback}
                   </div>
                   <button
                     type="button"
@@ -465,7 +467,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     className="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
                   >
                     <Folder className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Cambiar</span>
+                    <span>{t.analyzer.change}</span>
                   </button>
                 </div>
               </div>
@@ -477,7 +479,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               className="btn-action-primary w-full py-3 text-sm gap-2"
             >
               <Download className="w-4 h-4" />
-              <span>Descargar ahora</span>
+              <span>{t.analyzer.downloadNow}</span>
             </button>
           </div>
         </div>

@@ -9,46 +9,49 @@ import {
   Palette
 } from 'lucide-react';
 import { PlatformService } from '../services/platform';
-
-const TECHNOLOGIES = [
-  {
-    name: 'Rust',
-    description: 'Motor interno para descargas rápidas, seguras y eficientes.',
-    icon: Cpu,
-    color: 'text-orange-400',
-    url: 'https://www.rust-lang.org/'
-  },
-  {
-    name: 'Tauri',
-    description: 'Empaquetado ligero de la aplicación de escritorio sin consumir mucha memoria.',
-    icon: Layers,
-    color: 'text-amber-400',
-    url: 'https://v2.tauri.app/'
-  },
-  {
-    name: 'React',
-    description: 'Construcción de toda la interfaz interactiva y sus vistas.',
-    icon: Atom,
-    color: 'text-sky-400',
-    url: 'https://react.dev/'
-  },
-  {
-    name: 'TypeScript',
-    description: 'Lógica ordenada y segura para evitar errores en la interfaz.',
-    icon: FileCode2,
-    color: 'text-blue-400',
-    url: 'https://www.typescriptlang.org/'
-  },
-  {
-    name: 'Tailwind CSS',
-    description: 'Estilos visuales, temas claro/oscuro y acentos modernos.',
-    icon: Palette,
-    color: 'text-emerald-400',
-    url: 'https://tailwindcss.com/'
-  }
-];
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const AboutView: React.FC = () => {
+  const { t } = useLanguage();
+
+  const technologies = [
+    {
+      name: 'Rust',
+      description: t.about.techDescriptions.rust,
+      icon: Cpu,
+      color: 'text-orange-400',
+      url: 'https://www.rust-lang.org/'
+    },
+    {
+      name: 'Tauri',
+      description: t.about.techDescriptions.tauri,
+      icon: Layers,
+      color: 'text-amber-400',
+      url: 'https://v2.tauri.app/'
+    },
+    {
+      name: 'React',
+      description: t.about.techDescriptions.react,
+      icon: Atom,
+      color: 'text-sky-400',
+      url: 'https://react.dev/'
+    },
+    {
+      name: 'TypeScript',
+      description: t.about.techDescriptions.typescript,
+      icon: FileCode2,
+      color: 'text-blue-400',
+      url: 'https://www.typescriptlang.org/'
+    },
+    {
+      name: 'Tailwind CSS',
+      description: t.about.techDescriptions.tailwind,
+      icon: Palette,
+      color: 'text-emerald-400',
+      url: 'https://tailwindcss.com/'
+    }
+  ];
+
   return (
     <div className="max-w-2xl mx-auto py-8 px-4 space-y-6">
       <div className="ws-panel p-8 text-center space-y-4">
@@ -57,24 +60,24 @@ export const AboutView: React.FC = () => {
         </div>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Down-Play</h1>
-          <p className="text-xs font-mono text-slate-400 mt-1">Versión 0.9.0</p>
+          <p className="text-xs font-mono text-slate-400 mt-1">{t.about.version}</p>
         </div>
         <p className="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
-          Aplicación de escritorio sencilla y rápida para descargar videos y música desde{' '}
+          {t.about.descriptionPrefix}{' '}
           <span className="text-slate-200 font-medium">
             YouTube, TikTok, Instagram, Facebook, X (Twitter), Twitch
           </span>{' '}
-          y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.
+          {t.about.descriptionSuffix}
         </p>
       </div>
 
       <div className="ws-panel p-6 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <Code2 className="w-4 h-4 text-violet-400" />
-          <span>Tecnologías</span>
+          <span>{t.about.technologies}</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {TECHNOLOGIES.map((tech) => {
+          {technologies.map((tech) => {
             const Icon = tech.icon;
             return (
               <div key={tech.name} className="relative group">

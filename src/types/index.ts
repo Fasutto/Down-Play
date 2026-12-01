@@ -72,6 +72,7 @@ export interface LibraryItem {
 }
 
 export type ThemeMode = 'dark' | 'light' | 'custom';
+export type Language = 'es' | 'en';
 
 export interface CustomThemeColors {
   bg: string;
@@ -81,6 +82,7 @@ export interface CustomThemeColors {
 
 export interface AppSettings {
   theme?: ThemeMode;
+  language?: Language;
   customTheme?: CustomThemeColors;
   downloadPath: string;
   serverUrl: string; // Used for Capacitor / mobile remote backend

@@ -9,6 +9,8 @@ import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
 import { PlatformService, DownloadProgressEvent } from './services/platform';
 import { DownloadEmaTracker, computeQueueMetrics } from './utils/downloadEma';
+import { LanguageProvider } from './i18n/LanguageContext';
+import { translations } from './i18n/translations';
 import { 
   VideoMetadata, 
   DownloadTask, 
@@ -17,7 +19,8 @@ import {
   ActiveTab,
   DownloadFormat,
   VideoQuality,
-  VideoCodec
+  VideoCodec,
+  Language
 } from './types';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 
@@ -25,6 +28,7 @@ const SETTINGS_STORAGE_KEY = 'yt_studio_settings';
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
+  language: 'es',
   customTheme: {
     bg: '#13111c',
     card: '#1d1a2b',
@@ -107,6 +111,7 @@ export const App: React.FC = () => {
     const theme = settings.theme || 'dark';
     const root = document.documentElement;
     root.setAttribute('data-theme', theme);
+    root.lang = settings.language || 'es';
     if (theme === 'custom' && settings.customTheme) {
       root.style.setProperty('--bg-app', settings.customTheme.bg);
       root.style.setProperty('--bg-card', settings.customTheme.card);
@@ -168,7 +173,8 @@ export const App: React.FC = () => {
               : t
           )
         );
-        showToast('¡Descarga completada y guardada con éxito!', 'success');
+        const liveT = translations[settingsRef.current.language || 'es'];
+        showToast(liveT.app.downloadComplete, 'success');
       },
       onError: ({ taskId, error }) => {
         runningTaskIdsRef.current.delete(taskId);
@@ -176,7 +182,8 @@ export const App: React.FC = () => {
         setTasks((prev) =>
           prev.map((t) => (t.id === taskId ? { ...t, status: 'error', error } : t))
         );
-        showToast(`Error en la descarga: ${error}`, 'error');
+        const liveT = translations[settingsRef.current.language || 'es'];
+        showToast(liveT.app.downloadError(error), 'error');
       }
     });
   }, [applyTaskProgress]);
@@ -204,9 +211,11 @@ export const App: React.FC = () => {
         setPersistedQuality(null);
       }
 
-      showToast('Video analizado y metadatos extraídos con éxito.', 'success');
+      const liveT = translations[settingsRef.current.language || 'es'];
+      showToast(liveT.app.analyzeSuccess, 'success');
     } catch (err: any) {
-      showToast(err.message || 'No se pudo obtener información del enlace. Revisa la URL.', 'error');
+      const liveT = translations[settingsRef.current.language || 'es'];
+      showToast(err.message || liveT.app.analyzeError, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -227,7 +236,8 @@ export const App: React.FC = () => {
           setTasks((prev) =>
             prev.map((t) => (t.id === task.id ? { ...t, progress: 100, status: 'completed', filePath } : t))
           );
-          showToast(`¡Descarga completada con éxito: ${task.title}!`, 'success');
+          const liveT = translations[settingsRef.current.language || 'es'];
+          showToast(liveT.app.downloadCompleteNamed(task.title), 'success');
         },
         (error) => {
           runningTaskIdsRef.current.delete(task.id);
@@ -235,7 +245,8 @@ export const App: React.FC = () => {
           setTasks((prev) =>
             prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error } : t))
           );
-          showToast(`Error en ${task.title}: ${error}`, 'error');
+          const liveT = translations[settingsRef.current.language || 'es'];
+          showToast(liveT.app.downloadErrorNamed(task.title, error), 'error');
         },
         settingsRef.current
       );
@@ -245,7 +256,8 @@ export const App: React.FC = () => {
       setTasks((prev) =>
         prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error: err.message } : t))
       );
-      showToast(err.message || 'Error al iniciar la descarga', 'error');
+      const liveT = translations[settingsRef.current.language || 'es'];
+      showToast(err.message || liveT.app.downloadStartError, 'error');
     }
   }, [applyTaskProgress]);
 
@@ -296,13 +308,15 @@ export const App: React.FC = () => {
     };
 
     setTasks((prev) => [newTask, ...prev]);
-    showToast('Añadido a la cola de descargas.', 'success');
+    const liveT = translations[settingsRef.current.language || 'es'];
+    showToast(liveT.app.addedToQueue, 'success');
     setCurrentTab('queue'); // Switch to queue to watch progress
   };
 
   const handleClearCompleted = () => {
     setTasks((prev) => prev.filter((t) => t.status === 'downloading' || t.status === 'pending'));
-    showToast('Descargas completadas eliminadas de la lista.', 'success');
+    const liveT = translations[settingsRef.current.language || 'es'];
+    showToast(liveT.app.clearedCompleted, 'success');
   };
 
   const handleOpenLocation = (filePath?: string) => {
@@ -315,16 +329,23 @@ export const App: React.FC = () => {
     setPreviewModalTask(task);
   };
 
+  const activeLanguage: Language = settings.language || 'es';
+  const activeT = translations[activeLanguage];
   const activeDownloading = tasks.filter((t) => t.status === 'downloading');
   const queueMetrics = computeQueueMetrics(activeDownloading);
   const globalSpeed =
     queueMetrics.formattedSpeed ||
     activeDownloading.find((t) => t.speed)?.speed ||
-    (activeDownloading.length > 0 ? 'Descargando...' : '0.0 MB/s');
+    (activeDownloading.length > 0 ? activeT.common.downloading : '0.0 MB/s');
   const pendingCount = tasks.filter((t) => t.status === 'downloading' || t.status === 'pending').length;
   const completedTasks = tasks.filter((t) => t.status === 'completed');
 
+  const handleChangeLanguage = (lang: Language) => {
+    handleSaveSettings({ ...settingsRef.current, language: lang });
+  };
+
   return (
+    <LanguageProvider language={activeLanguage} onChangeLanguage={handleChangeLanguage}>
     <div
       className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans"
       style={{ transition: 'background-color 1.6s ease-in-out, color 1.6s ease-in-out' }}
@@ -447,6 +468,7 @@ export const App: React.FC = () => {
         />
       )}
     </div>
+    </LanguageProvider>
   );
 };
 

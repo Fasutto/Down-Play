@@ -310,12 +310,12 @@ export class PlatformService {
     await this.shareOrOpenFile(filePath);
   }
 
-  public static async pickDownloadFolder(): Promise<string | null> {
+  public static async pickDownloadFolder(dialogTitle = 'Seleccionar carpeta de descargas'): Promise<string | null> {
     if (isTauri()) {
       const selected = await openDialog({
         directory: true,
         multiple: false,
-        title: 'Seleccionar carpeta de descargas'
+        title: dialogTitle
       });
       return typeof selected === 'string' ? selected : null;
     }
