@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoFormat {
     pub format_id: String,
@@ -16,6 +16,9 @@ pub struct VideoFormat {
     pub has_video: bool,
     pub has_audio: bool,
     pub filesize_approx: Option<u64>,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub fps: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -179,31 +182,7 @@ pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, Str
     let raw: serde_json::Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("Error al procesar metadatos del video: {e}"))?;
 
-    let formats = raw["formats"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .map(|f| {
-                    let resolution = f["resolution"]
-                        .as_str()
-                        .map(|s| s.to_string())
-                        .or_else(|| f["height"].as_u64().map(|h| format!("{h}p")))
-                        .unwrap_or_else(|| "audio".to_string());
-
-                    VideoFormat {
-                        format_id: f["format_id"].as_str().unwrap_or_default().to_string(),
-                        resolution,
-                        ext: f["ext"].as_str().unwrap_or_default().to_string(),
-                        has_video: f["vcodec"].as_str().unwrap_or("none") != "none",
-                        has_audio: f["acodec"].as_str().unwrap_or("none") != "none",
-                        filesize_approx: f["filesize"]
-                            .as_u64()
-                            .or_else(|| f["filesize_approx"].as_u64()),
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let formats = parse_formats(&raw);
 
     let upload_date = raw["upload_date"].as_str().map(|d| {
         if d.len() == 8 {
@@ -230,7 +209,41 @@ pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, Str
     })
 }
 
-fn build_format_filter(quality: &str, codec: &str) -> String {
+pub fn parse_formats(raw: &serde_json::Value) -> Vec<VideoFormat> {
+    raw["formats"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|f| {
+                    let ext = f["ext"].as_str().unwrap_or_default().to_string();
+                    let vcodec = f["vcodec"].as_str().unwrap_or("none");
+                    let acodec = f["acodec"].as_str().unwrap_or("none");
+                    let resolution = f["resolution"]
+                        .as_str()
+                        .map(|s| s.to_string())
+                        .or_else(|| f["height"].as_u64().map(|h| format!("{h}p")))
+                        .unwrap_or_else(|| "audio".to_string());
+
+                    VideoFormat {
+                        format_id: f["format_id"].as_str().unwrap_or_default().to_string(),
+                        resolution,
+                        has_video: vcodec != "none" && vcodec != "images" && ext != "mhtml",
+                        has_audio: acodec != "none",
+                        ext,
+                        filesize_approx: f["filesize"]
+                            .as_u64()
+                            .or_else(|| f["filesize_approx"].as_u64()),
+                        width: f["width"].as_u64(),
+                        height: f["height"].as_u64(),
+                        fps: f["fps"].as_f64(),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn build_format_filter(quality: &str, codec: &str) -> String {
     let codec_prefix = match codec {
         "H264" => Some("avc1"),
         "VP9" => Some("vp9"),
@@ -248,10 +261,10 @@ fn build_format_filter(quality: &str, codec: &str) -> String {
     let h: u32 = quality.parse().unwrap_or(720);
     match codec_prefix {
         Some(c) => format!(
-            "bestvideo[vcodec^={c}][height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
+            "bestvideo[vcodec^={c}][height={h}]+bestaudio/bestvideo[height={h}]+bestaudio/bestvideo[vcodec^={c}][height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
         ),
         None => format!(
-            "bestvideo[height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
+            "bestvideo[height={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
         ),
     }
 }
@@ -597,4 +610,71 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         })
         .await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_formats_filters_storyboards_and_extracts_dimensions() {
+        let raw = json!({
+            "formats": [
+                {
+                    "format_id": "sb0",
+                    "resolution": "160x90",
+                    "ext": "mhtml",
+                    "vcodec": "images",
+                    "acodec": "none",
+                    "width": 160,
+                    "height": 90
+                },
+                {
+                    "format_id": "251",
+                    "ext": "webm",
+                    "vcodec": "none",
+                    "acodec": "opus"
+                },
+                {
+                    "format_id": "313",
+                    "resolution": "3840x2160",
+                    "ext": "webm",
+                    "vcodec": "vp9",
+                    "acodec": "none",
+                    "width": 3840,
+                    "height": 2160,
+                    "fps": 60.0
+                }
+            ]
+        });
+
+        let formats = parse_formats(&raw);
+        assert_eq!(formats.len(), 3);
+        assert!(!formats[0].has_video);
+        assert!(!formats[1].has_video);
+        assert!(formats[1].has_audio);
+        assert!(formats[2].has_video);
+        assert_eq!(formats[2].width, Some(3840));
+        assert_eq!(formats[2].height, Some(2160));
+        assert_eq!(formats[2].fps, Some(60.0));
+    }
+
+    #[test]
+    fn build_format_filter_prioritizes_exact_height_before_fallback() {
+        let with_codec = build_format_filter("2160", "H264");
+        assert!(with_codec.starts_with("bestvideo[vcodec^=avc1][height=2160]+bestaudio/bestvideo[height=2160]+bestaudio/"));
+        assert!(with_codec.contains("bestvideo[height<=2160]+bestaudio"));
+
+        let no_codec = build_format_filter("1440", "unknown");
+        assert_eq!(
+            no_codec,
+            "bestvideo[height=1440]+bestaudio/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best"
+        );
+
+        assert_eq!(
+            build_format_filter("best", "AV1"),
+            "bestvideo[vcodec^=av01]+bestaudio/bestvideo+bestaudio/best"
+        );
+    }
 }

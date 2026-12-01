@@ -1,3 +1,4 @@
+use app_lib::downloader::{VideoFormat, build_format_filter, parse_formats};
 use axum::{
     Router,
     body::Body,
@@ -49,23 +50,11 @@ struct DownloadRequest {
     url: String,
     format: Option<String>,
     quality: Option<String>,
-    #[allow(dead_code)]
     codec: Option<String>,
     output_dir: Option<String>,
     speed_limit: Option<String>,
     auto_organize: Option<bool>,
     embed_metadata: Option<bool>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VideoFormat {
-    format_id: String,
-    resolution: String,
-    ext: String,
-    has_video: bool,
-    has_audio: bool,
-    filesize_approx: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -148,27 +137,7 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
             .into_response();
     };
 
-    let formats = raw["formats"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .map(|f| VideoFormat {
-                    format_id: f["format_id"].as_str().unwrap_or_default().to_string(),
-                    resolution: f["resolution"]
-                        .as_str()
-                        .map(|s| s.to_string())
-                        .or_else(|| f["height"].as_u64().map(|h| format!("{h}p")))
-                        .unwrap_or_else(|| "audio".to_string()),
-                    ext: f["ext"].as_str().unwrap_or_default().to_string(),
-                    has_video: f["vcodec"].as_str().unwrap_or("none") != "none",
-                    has_audio: f["acodec"].as_str().unwrap_or("none") != "none",
-                    filesize_approx: f["filesize"]
-                        .as_u64()
-                        .or_else(|| f["filesize_approx"].as_u64()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let formats = parse_formats(&raw);
 
     Json(VideoMetadata {
         id: raw["id"].as_str().unwrap_or_default().to_string(),
@@ -242,12 +211,9 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                 "0".into(),
             ]);
         } else {
-            let quality = req.quality.as_deref().unwrap_or("720");
-            let filter = if quality == "best" {
-                "bestvideo+bestaudio/best".to_string()
-            } else {
-                format!("bestvideo[height<={quality}]+bestaudio/best[height<={quality}]")
-            };
+            let quality = req.quality.as_deref().unwrap_or("best");
+            let codec = req.codec.as_deref().unwrap_or("H264");
+            let filter = build_format_filter(quality, codec);
             args.extend([
                 "-f".into(),
                 filter,

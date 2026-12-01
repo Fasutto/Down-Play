@@ -167,7 +167,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
                   <div className="text-sm font-semibold truncate">{task.title}</div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span className="uppercase font-medium text-slate-300">
-                      {task.format === 'audio' ? 'Audio MP3' : `Video ${task.quality === 'best' ? 'Máxima' : `${task.quality}p`}`}
+                      {task.format === 'audio' ? 'Audio MP3' : `Video ${task.qualityLabel || (task.quality === 'best' ? 'Máxima' : `${task.quality}p`)}`}
                     </span>
                     {task.status === 'downloading' && (
                       <>

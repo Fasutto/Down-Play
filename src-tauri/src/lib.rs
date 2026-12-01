@@ -1,5 +1,5 @@
-mod downloader;
-mod media_protocol;
+pub mod downloader;
+pub mod media_protocol;
 
 use downloader::{DownloadOptions, VideoMetadata};
 use serde::Serialize;

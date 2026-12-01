@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Link2,
   Clipboard,
@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../types';
 import { PlatformService } from '../services/platform';
+import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
+import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
 
 interface AnalyzerViewProps {
   metadata: VideoMetadata | null;
@@ -29,6 +31,7 @@ interface AnalyzerViewProps {
     thumbnail: string;
     format: DownloadFormat;
     quality: VideoQuality;
+    qualityLabel?: string;
     codec: VideoCodec;
   }) => void;
   downloadPath: string;
@@ -42,14 +45,6 @@ interface AnalyzerViewProps {
   customTitle: string;
   onCustomTitleChange: (t: string) => void;
 }
-
-const QUALITY_OPTIONS: { value: VideoQuality; label: string }[] = [
-  { value: 'best', label: 'Máxima' },
-  { value: '1080', label: '1080p Full HD' },
-  { value: '720', label: '720p HD' },
-  { value: '480', label: '480p' },
-  { value: '360', label: '360p' }
-];
 
 const CODEC_OPTIONS: { value: VideoCodec; label: string }[] = [
   { value: 'H264', label: 'Estándar (Compatible con todo)' },
@@ -89,6 +84,12 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [copiedRecently, setCopiedRecently] = useState(false);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const lastAutoPastedRef = useRef<string>('');
+
+  const qualityOptions = useMemo(
+    () => extractVideoQualityOptions(metadata?.formats, 'Máxima'),
+    [metadata?.formats]
+  );
 
   useEffect(() => {
     if (currentUrl) setInputUrl(currentUrl);
@@ -99,11 +100,26 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   }, [metadata?.id]);
 
   useEffect(() => {
+    if (quality !== null) {
+      const resolved = resolveAvailableQuality(quality, qualityOptions);
+      if (resolved !== quality) {
+        onQualityChange(resolved);
+      }
+    }
+  }, [quality, qualityOptions, onQualityChange]);
+
+  useEffect(() => {
     const checkClipboard = async () => {
       try {
         const text = await navigator.clipboard.readText();
         const trimmed = text?.trim();
-        if (trimmed && /^https?:\/\//i.test(trimmed) && !inputUrl.trim()) {
+        if (
+          trimmed &&
+          isSupportedAutoPasteUrl(trimmed) &&
+          trimmed !== lastAutoPastedRef.current &&
+          !inputUrl.trim()
+        ) {
+          lastAutoPastedRef.current = trimmed;
           setInputUrl(trimmed);
           setValidationError(null);
           onSearch(trimmed);
@@ -158,12 +174,15 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   const handleDownloadClick = () => {
     if (!metadata) return;
+    const chosenQuality = quality || 'best';
+    const selectedOpt = qualityOptions.find((q) => q.value === chosenQuality);
     onAddDownload({
       url: currentUrl || inputUrl.trim(),
       title: customTitle.trim() || metadata.title,
       thumbnail: metadata.thumbnail,
       format: format || 'video',
-      quality: quality || 'best',
+      quality: chosenQuality,
+      qualityLabel: selectedOpt && selectedOpt.value !== 'best' ? selectedOpt.label : undefined,
       codec: codec || 'H264'
     });
   };
@@ -397,7 +416,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 <div className="space-y-2">
                   <label className="text-xs font-semibold text-slate-300">Calidad del video</label>
                   <div className="flex flex-wrap gap-2">
-                    {QUALITY_OPTIONS.map((q) => (
+                    {qualityOptions.map((q) => (
                       <button
                         key={q.value}
                         type="button"

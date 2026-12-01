@@ -21,11 +21,14 @@ export interface VideoMetadata {
     ext: string;
     hasVideo: boolean;
     hasAudio: boolean;
+    width?: number;
+    height?: number;
+    fps?: number;
   }[];
 }
 
 export type DownloadFormat = 'video' | 'audio';
-export type VideoQuality = 'best' | '1080' | '720' | '480' | '360';
+export type VideoQuality = string;
 export type VideoCodec = 'AV1' | 'VP9' | 'H264';
 
 export interface DownloadTask {
@@ -35,6 +38,7 @@ export interface DownloadTask {
   thumbnail: string;
   format: DownloadFormat;
   quality: VideoQuality;
+  qualityLabel?: string;
   codec?: VideoCodec;
   status: 'pending' | 'downloading' | 'completed' | 'error';
   progress: number;

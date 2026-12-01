@@ -249,6 +249,7 @@ export const App: React.FC = () => {
     thumbnail: string;
     format: DownloadFormat;
     quality: VideoQuality;
+    qualityLabel?: string;
     codec: VideoCodec;
   }) => {
     const newTask: DownloadTask = {
@@ -258,6 +259,7 @@ export const App: React.FC = () => {
       thumbnail: options.thumbnail,
       format: options.format,
       quality: options.quality,
+      qualityLabel: options.qualityLabel,
       codec: options.codec,
       status: 'pending',
       progress: 0,
