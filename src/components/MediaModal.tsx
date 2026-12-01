@@ -147,7 +147,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-fade-in'
       }
     >
-      <div className="relative w-full max-w-4xl flex items-center justify-center">
+      <div className="relative w-full sm:w-[70vw] flex items-center justify-center">
         {hasNavigation && (
           <button
             type="button"
@@ -157,14 +157,14 @@ export const MediaModal: React.FC<MediaModalProps> = ({
             }}
             title={t.player.previousTitle}
             aria-label={t.player.previousTitle}
-            className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] hover:bg-rose-500 text-white border border-white/15 shadow-xl backdrop-blur-md transition-all active:scale-95 mr-3 flex-shrink-0"
+            className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] hover:bg-rose-500 text-white border border-white/15 shadow-xl backdrop-blur-md transition-all active:scale-95 mr-3 flex-shrink-0 sm:absolute sm:right-full"
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
         )}
 
       <div
-        className="w-full max-w-4xl bg-[var(--bg-sidebar)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full bg-[var(--bg-sidebar)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -193,7 +193,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
         </div>
 
         {/* Reproductor */}
-        <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
+        <div className="relative w-full aspect-video max-h-[calc(92vh-7rem)] bg-black flex items-center justify-center overflow-hidden">
           {task.filePath ? (
             task.format === 'video' ? (
               <CustomVideoPlayer
@@ -286,7 +286,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
             }}
             title={t.player.nextTitle}
             aria-label={t.player.nextTitle}
-            className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] hover:bg-rose-500 text-white border border-white/15 shadow-xl backdrop-blur-md transition-all active:scale-95 ml-3 flex-shrink-0"
+            className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] hover:bg-rose-500 text-white border border-white/15 shadow-xl backdrop-blur-md transition-all active:scale-95 ml-3 flex-shrink-0 sm:absolute sm:left-full"
           >
             <ChevronRight className="w-6 h-6" />
           </button>
