@@ -12,6 +12,7 @@ import { DownloadEmaTracker, computeQueueMetrics } from './utils/downloadEma';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
+import { joinDownloadPath } from './utils/playlist';
 import { 
   VideoMetadata, 
   DownloadTask, 
@@ -222,12 +223,12 @@ export const App: React.FC = () => {
     });
   }, [applyTaskProgress]);
 
-  const handleSearch = async (url: string) => {
+  const handleSearch = async (url: string, options?: { noPlaylist?: boolean }) => {
     setIsLoading(true);
     setCurrentUrl(url);
 
     try {
-      const data = await PlatformService.fetchVideoInfo(url, settings.serverUrl);
+      const data = await PlatformService.fetchVideoInfo(url, settings.serverUrl, options);
       setMetadata(data);
       setCustomTitle(data.title);
 
@@ -246,7 +247,11 @@ export const App: React.FC = () => {
       }
 
       const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(liveT.app.analyzeSuccess, 'success');
+      if (data.isPlaylist && data.entries) {
+        showToast(liveT.analyzer.playlistAnalyzeSuccess(data.entries.length), 'success');
+      } else {
+        showToast(liveT.app.analyzeSuccess, 'success');
+      }
     } catch (err: unknown) {
       const liveT = translations[settingsRef.current.language || 'es'];
       showToast(extractErrorMessage(err, liveT.app.analyzeError), 'error');
@@ -257,9 +262,10 @@ export const App: React.FC = () => {
 
   const runTask = useCallback(async (task: DownloadTask) => {
     try {
+      const targetOutputDir = joinDownloadPath(settingsRef.current.downloadPath, task.outputSubdir);
       await PlatformService.startDownload(
         task,
-        settingsRef.current.downloadPath,
+        targetOutputDir,
         settingsRef.current.serverUrl,
         (data) => {
           applyTaskProgress({ taskId: task.id, ...data });
@@ -346,6 +352,37 @@ export const App: React.FC = () => {
     const liveT = translations[settingsRef.current.language || 'es'];
     showToast(liveT.app.addedToQueue, 'success');
     setCurrentTab('queue'); // Switch to queue to watch progress
+  };
+
+  const handleAddPlaylistDownloads = (options: {
+    entries: { url: string; title: string; thumbnail?: string }[];
+    format: DownloadFormat;
+    quality: VideoQuality;
+    qualityLabel?: string;
+    codec: VideoCodec;
+    outputSubdir: string;
+  }) => {
+    if (options.entries.length === 0) return;
+    const baseTime = Date.now();
+    const newTasks: DownloadTask[] = options.entries.map((entry, idx) => ({
+      id: `${baseTime}_${idx}_${Math.random().toString(36).substr(2, 7)}`,
+      url: entry.url,
+      title: entry.title,
+      thumbnail: entry.thumbnail || '',
+      format: options.format,
+      quality: options.quality,
+      qualityLabel: options.qualityLabel,
+      codec: options.codec,
+      outputSubdir: options.outputSubdir,
+      status: 'pending',
+      progress: 0,
+      createdAt: baseTime + idx,
+    }));
+
+    setTasks((prev) => [...newTasks.reverse(), ...prev]);
+    const liveT = translations[settingsRef.current.language || 'es'];
+    showToast(liveT.analyzer.playlistAddedToQueue(newTasks.length), 'success');
+    setCurrentTab('queue');
   };
 
   const handleClearCompleted = () => {
@@ -443,6 +480,7 @@ export const App: React.FC = () => {
                 isLoading={isLoading}
                 onSearch={handleSearch}
                 onAddDownload={handleAddDownload}
+                onAddPlaylistDownloads={handleAddPlaylistDownloads}
                 downloadPath={settings.downloadPath}
                 onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
                 format={persistedFormat}

@@ -24,8 +24,12 @@ pub struct LibraryScanItem {
 }
 
 #[tauri::command]
-async fn get_video_info(app: AppHandle, url: String) -> Result<VideoMetadata, String> {
-    downloader::fetch_info(&app, &url).await
+async fn get_video_info(
+    app: AppHandle,
+    url: String,
+    no_playlist: Option<bool>,
+) -> Result<VideoMetadata, String> {
+    downloader::fetch_info(&app, &url, no_playlist.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -45,19 +49,17 @@ fn get_default_dir(app: AppHandle) -> Result<String, String> {
         .map_err(|e| format!("No se pudo obtener la carpeta de descargas: {e}"))
 }
 
-#[tauri::command]
-fn scan_library_folder(dir_path: String) -> Vec<LibraryScanItem> {
-    if dir_path.is_empty() {
-        return Vec::new();
-    }
-    let dir = Path::new(&dir_path);
+fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_subdirs: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+        return;
     };
 
-    let mut items = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir() && recurse_subdirs {
+            collect_media_from_dir(&path, items, false);
+            continue;
+        }
         if !path.is_file() {
             continue;
         }
@@ -124,7 +126,16 @@ fn scan_library_folder(dir_path: String) -> Vec<LibraryScanItem> {
             created_at,
         });
     }
+}
 
+#[tauri::command]
+fn scan_library_folder(dir_path: String) -> Vec<LibraryScanItem> {
+    if dir_path.is_empty() {
+        return Vec::new();
+    }
+    let dir = Path::new(&dir_path);
+    let mut items = Vec::new();
+    collect_media_from_dir(dir, &mut items, true);
     items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     items
 }

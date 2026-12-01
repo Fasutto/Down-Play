@@ -19,6 +19,7 @@ import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../type
 import { PlatformService } from '../services/platform';
 import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
+import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
 import { useLanguage } from '../i18n/LanguageContext';
 
 function formatDuration(seconds: number): string {
@@ -36,7 +37,7 @@ interface AnalyzerViewProps {
   metadata: VideoMetadata | null;
   currentUrl: string;
   isLoading: boolean;
-  onSearch: (url: string) => void;
+  onSearch: (url: string, options?: { noPlaylist?: boolean }) => void;
   onAddDownload: (options: {
     url: string;
     title: string;
@@ -45,6 +46,14 @@ interface AnalyzerViewProps {
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
+  }) => void;
+  onAddPlaylistDownloads: (options: {
+    entries: { url: string; title: string; thumbnail?: string }[];
+    format: DownloadFormat;
+    quality: VideoQuality;
+    qualityLabel?: string;
+    codec: VideoCodec;
+    outputSubdir: string;
   }) => void;
   downloadPath: string;
   onUpdatePath: (path: string) => void;
@@ -64,6 +73,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   isLoading,
   onSearch,
   onAddDownload,
+  onAddPlaylistDownloads,
   downloadPath,
   onUpdatePath,
   format,
@@ -80,7 +90,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [copiedRecently, setCopiedRecently] = useState(false);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
   const lastAutoPastedRef = useRef<string>('');
+
+  const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
+  const playlistEntries = metadata?.entries || [];
 
   const codecOptions: { value: VideoCodec; label: string }[] = [
     { value: 'H264', label: t.analyzer.codecH264 },
@@ -89,9 +103,20 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   ];
 
   const qualityOptions = useMemo(
-    () => extractVideoQualityOptions(metadata?.formats, t.analyzer.qualityBest),
-    [metadata?.formats, t.analyzer.qualityBest]
+    () =>
+      isPlaylist
+        ? buildPlaylistQualityOptions(t.analyzer.qualityBest)
+        : extractVideoQualityOptions(metadata?.formats, t.analyzer.qualityBest),
+    [isPlaylist, metadata?.formats, t.analyzer.qualityBest]
   );
+
+  useEffect(() => {
+    if (isPlaylist) {
+      setSelectedUrls(new Set(playlistEntries.map((e) => e.url)));
+    } else {
+      setSelectedUrls(new Set());
+    }
+  }, [metadata?.id, isPlaylist]);
 
   useEffect(() => {
     if (currentUrl) setInputUrl(currentUrl);
@@ -178,15 +203,52 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     if (!metadata) return;
     const chosenQuality = quality || 'best';
     const selectedOpt = qualityOptions.find((q) => q.value === chosenQuality);
+    const qualityLabel = selectedOpt && selectedOpt.value !== 'best' ? selectedOpt.label : undefined;
+
+    if (isPlaylist) {
+      const selectedEntries = playlistEntries.filter((e) => selectedUrls.has(e.url));
+      if (selectedEntries.length === 0) return;
+      const subdir = sanitizeFolderName(customTitle.trim() || metadata.title);
+      onAddPlaylistDownloads({
+        entries: selectedEntries,
+        format: format || 'video',
+        quality: chosenQuality,
+        qualityLabel,
+        codec: codec || 'H264',
+        outputSubdir: subdir
+      });
+      return;
+    }
+
     onAddDownload({
       url: currentUrl || inputUrl.trim(),
       title: customTitle.trim() || metadata.title,
       thumbnail: metadata.thumbnail,
       format: format || 'video',
       quality: chosenQuality,
-      qualityLabel: selectedOpt && selectedOpt.value !== 'best' ? selectedOpt.label : undefined,
+      qualityLabel,
       codec: codec || 'H264'
     });
+  };
+
+  const togglePlaylistEntry = (url: string) => {
+    setSelectedUrls((prev) => {
+      const next = new Set(prev);
+      if (next.has(url)) {
+        next.delete(url);
+      } else {
+        next.add(url);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllPlaylist = () => {
+    if (selectedUrls.size === playlistEntries.length) {
+      setSelectedUrls(new Set());
+    } else {
+      setSelectedUrls(new Set(playlistEntries.map((e) => e.url)));
+    }
   };
 
   const activeFormat = format || 'video';
@@ -301,7 +363,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           {/* Vista previa + Título */}
           <div className="lg:col-span-5 ws-panel p-4 space-y-3.5">
             <div className="relative aspect-video rounded-xl overflow-hidden bg-black/40 border border-white/[0.06] group">
-              {isPlayingPreview && metadata.id ? (
+              {!isPlaylist && isPlayingPreview && metadata.id ? (
                 <iframe
                   src={`https://www.youtube.com/embed/${metadata.id}?autoplay=1`}
                   title={metadata.title}
@@ -316,15 +378,22 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     alt={metadata.title}
                     className="w-full h-full object-cover"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setIsPlayingPreview(true)}
-                    className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
-                  >
-                    <div className="w-12 h-12 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
-                      <Play className="w-5 h-5 ml-0.5" />
+                  {!isPlaylist && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPlayingPreview(true)}
+                      className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
+                        <Play className="w-5 h-5 ml-0.5" />
+                      </div>
+                    </button>
+                  )}
+                  {isPlaylist && (
+                    <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-rose-500 text-[11px] font-semibold text-white shadow">
+                      {t.analyzer.playlistBadge(playlistEntries.length)}
                     </div>
-                  </button>
+                  )}
                   <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/75 text-[11px] font-mono text-white flex items-center gap-1">
                     <Clock className="w-3 h-3 text-rose-400" />
                     <span>{formatDuration(metadata.duration)}</span>
@@ -336,7 +405,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-medium text-slate-400">
-                  {t.analyzer.fileNameLabel}
+                  {isPlaylist ? t.analyzer.playlistSubfolderLabel : t.analyzer.fileNameLabel}
                 </label>
                 {customTitle !== metadata.title && (
                   <button
@@ -375,8 +444,70 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     )}
                   </div>
                 </div>
+                {hasVideoAndPlaylistParams(currentUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => onSearch(currentUrl, { noPlaylist: isPlaylist })}
+                    className="text-[11px] font-medium text-rose-400 hover:text-rose-300 whitespace-nowrap transition-colors"
+                  >
+                    {isPlaylist ? t.analyzer.playlistOnlyThisVideo : t.analyzer.playlistLoadFull}
+                  </button>
+                )}
               </div>
             </div>
+
+            {isPlaylist && (
+              <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">
+                    {t.analyzer.playlistSelectedCount(selectedUrls.size, playlistEntries.length)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllPlaylist}
+                    className="text-rose-400 hover:text-rose-300 font-medium transition-colors"
+                  >
+                    {selectedUrls.size === playlistEntries.length
+                      ? t.analyzer.playlistDeselectAll
+                      : t.analyzer.playlistSelectAll}
+                  </button>
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                  {playlistEntries.map((entry, idx) => {
+                    const checked = selectedUrls.has(entry.url);
+                    return (
+                      <label
+                        key={`${entry.url}_${idx}`}
+                        className="flex items-center gap-2.5 p-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.05] cursor-pointer transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => togglePlaylistEntry(entry.url)}
+                          className="w-3.5 h-3.5 accent-rose-500 flex-shrink-0"
+                        />
+                        <span className="text-[10px] font-mono text-slate-500 w-5 text-right flex-shrink-0">
+                          {idx + 1}
+                        </span>
+                        {entry.thumbnail && (
+                          <img
+                            src={entry.thumbnail}
+                            alt={entry.title}
+                            className="w-10 h-6 rounded object-cover bg-black/40 flex-shrink-0"
+                          />
+                        )}
+                        <span className="text-xs truncate flex-1">{entry.title}</span>
+                        {typeof entry.duration === 'number' && entry.duration > 0 && (
+                          <span className="text-[10px] font-mono text-slate-400 flex-shrink-0">
+                            {formatDuration(entry.duration)}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Opciones de descarga */}
@@ -476,10 +607,15 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadClick}
+              disabled={isPlaylist && selectedUrls.size === 0}
               className="btn-action-primary w-full py-3 text-sm gap-2"
             >
               <Download className="w-4 h-4" />
-              <span>{t.analyzer.downloadNow}</span>
+              <span>
+                {isPlaylist
+                  ? t.analyzer.playlistDownloadSelected(selectedUrls.size)
+                  : t.analyzer.downloadNow}
+              </span>
             </button>
           </div>
         </div>

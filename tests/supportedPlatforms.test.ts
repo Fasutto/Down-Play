@@ -5,6 +5,7 @@ import { isSupportedAutoPasteUrl } from '../src/utils/supportedPlatforms.ts';
 test('accepts valid video/media URLs from supported platforms', () => {
   const validUrls = [
     'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://www.youtube.com/playlist?list=PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj',
     'https://youtube.com/shorts/abc123def45',
     'https://youtu.be/dQw4w9WgXcQ',
     'https://music.youtube.com/watch?v=xyz123',

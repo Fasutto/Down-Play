@@ -1,6 +1,15 @@
 export type PlatformType = 'electron' | 'tauri' | 'capacitor' | 'web';
 export type ActiveTab = 'analyzer' | 'queue' | 'library' | 'settings' | 'about';
 
+export interface PlaylistEntry {
+  id: string;
+  title: string;
+  url: string;
+  duration?: number;
+  thumbnail?: string;
+  uploader?: string;
+}
+
 export interface VideoMetadata {
   id: string;
   title: string;
@@ -15,6 +24,8 @@ export interface VideoMetadata {
   audioInfo?: string;
   contentId?: string;
   tags?: string[];
+  isPlaylist?: boolean;
+  entries?: PlaylistEntry[];
   formats?: {
     formatId: string;
     resolution: string;
@@ -41,6 +52,7 @@ export interface DownloadTask {
   quality: VideoQuality;
   qualityLabel?: string;
   codec?: VideoCodec;
+  outputSubdir?: string;
   status: 'pending' | 'downloading' | 'completed' | 'error';
   progress: number;
   totalSize?: string;

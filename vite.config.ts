@@ -38,6 +38,7 @@ function ytDownloaderApiPlugin(): Plugin {
       server.middlewares.use('/api/info', (req, res) => {
         const urlObj = new URL(req.url || '', `http://${req.headers.host}`);
         const videoUrl = urlObj.searchParams.get('url');
+        const noPlaylist = urlObj.searchParams.get('noPlaylist') === 'true';
 
         if (!videoUrl) {
           res.statusCode = 400;
@@ -46,8 +47,13 @@ function ytDownloaderApiPlugin(): Plugin {
           return;
         }
 
-        console.log(`[YT-INFO] Analizando URL: ${videoUrl}`);
-        const args = ['--dump-single-json', '--no-warnings', '--no-playlist', videoUrl];
+        console.log(`[YT-INFO] Analizando URL: ${videoUrl} (noPlaylist=${noPlaylist})`);
+        const args = [
+          '--dump-single-json',
+          '--no-warnings',
+          noPlaylist ? '--no-playlist' : '--flat-playlist',
+          videoUrl
+        ];
         const proc = spawn(ytDlpPath, args, {
           env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
         });
@@ -75,12 +81,52 @@ function ytDownloaderApiPlugin(): Plugin {
             try {
               const data = JSON.parse(stdout);
               res.statusCode = 200;
+
+              if (data._type === 'playlist' && Array.isArray(data.entries)) {
+                const extractor = String(data.extractor_key || data.extractor || '').toLowerCase();
+                const entries = data.entries
+                  .filter((e: any) => e && e.title && e.title !== '[Deleted video]' && e.title !== '[Private video]')
+                  .map((e: any) => {
+                    const id = e.id || '';
+                    const entryUrl = e.url || e.webpage_url || (id && extractor.includes('youtube') ? `https://www.youtube.com/watch?v=${id}` : '');
+                    const thumb = e.thumbnail || (Array.isArray(e.thumbnails) && e.thumbnails.length > 0 ? e.thumbnails[e.thumbnails.length - 1]?.url : undefined);
+                    return {
+                      id,
+                      title: String(e.title).trim(),
+                      url: entryUrl,
+                      duration: typeof e.duration === 'number' ? e.duration : undefined,
+                      thumbnail: thumb,
+                      uploader: e.uploader || e.channel || undefined
+                    };
+                  })
+                  .filter((e: any) => Boolean(e.url));
+
+                const playlistThumb =
+                  data.thumbnail ||
+                  (Array.isArray(data.thumbnails) && data.thumbnails.length > 0 ? data.thumbnails[data.thumbnails.length - 1]?.url : undefined) ||
+                  entries[0]?.thumbnail ||
+                  '';
+
+                res.end(JSON.stringify({
+                  id: data.id || '',
+                  title: (data.title && String(data.title).trim()) || 'Playlist',
+                  thumbnail: playlistThumb,
+                  duration: entries.reduce((acc: number, e: any) => acc + (e.duration || 0), 0),
+                  uploader: data.uploader || data.channel || 'YouTube',
+                  formats: [],
+                  isPlaylist: true,
+                  entries
+                }));
+                return;
+              }
+
               res.end(JSON.stringify({
                 id: data.id,
                 title: data.title,
                 thumbnail: data.thumbnail,
                 duration: data.duration,
                 uploader: data.uploader || 'YouTube',
+                isPlaylist: false,
                 formats: (data.formats || []).map((f: any) => ({
                   formatId: f.format_id,
                   resolution: f.resolution || (f.height ? `${f.height}p` : 'audio'),
@@ -389,46 +435,53 @@ function ytDownloaderApiPlugin(): Plugin {
 
           const videoExts = ['.mp4', '.mkv', '.webm', '.avi', '.mov'];
           const audioExts = ['.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg'];
-          const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-          const items = [];
+          const items: any[] = [];
 
-          for (const entry of entries) {
-            if (entry.isFile()) {
-              const ext = path.extname(entry.name).toLowerCase();
-              const isVideo = videoExts.includes(ext);
-              const isAudio = audioExts.includes(ext);
+          const scanDir = (currentDir: string, recurseSubdirs: boolean) => {
+            const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+            for (const entry of entries) {
+              const fullPath = path.join(currentDir, entry.name);
+              if (entry.isDirectory() && recurseSubdirs) {
+                scanDir(fullPath, false);
+                continue;
+              }
+              if (entry.isFile()) {
+                const ext = path.extname(entry.name).toLowerCase();
+                const isVideo = videoExts.includes(ext);
+                const isAudio = audioExts.includes(ext);
 
-              if (isVideo || isAudio) {
-                const fullPath = path.join(dirPath, entry.name);
-                const stat = fs.statSync(fullPath);
-                const cleanTitle = path.basename(entry.name, ext);
+                if (isVideo || isAudio) {
+                  const stat = fs.statSync(fullPath);
+                  const cleanTitle = path.basename(entry.name, ext);
 
-                // Check if companion thumbnail image exists
-                let thumbUrl = '';
-                const imageExts = ['.jpg', '.jpeg', '.png', '.webp'];
-                for (const imgExt of imageExts) {
-                  const possibleImgPath = path.join(dirPath, `${cleanTitle}${imgExt}`);
-                  if (fs.existsSync(possibleImgPath)) {
-                    thumbUrl = `/api/stream?path=${encodeURIComponent(possibleImgPath)}`;
-                    break;
+                  let thumbUrl = '';
+                  const imageExts = ['.jpg', '.jpeg', '.png', '.webp'];
+                  for (const imgExt of imageExts) {
+                    const possibleImgPath = path.join(currentDir, `${cleanTitle}${imgExt}`);
+                    if (fs.existsSync(possibleImgPath)) {
+                      thumbUrl = `/api/stream?path=${encodeURIComponent(possibleImgPath)}`;
+                      break;
+                    }
                   }
-                }
 
-                items.push({
-                  id: `local_${stat.ino || Math.random().toString(36).substr(2, 9)}_${stat.mtimeMs}`,
-                  title: cleanTitle,
-                  fileName: entry.name,
-                  filePath: fullPath,
-                  thumbnail: thumbUrl,
-                  format: isVideo ? 'video' : 'audio',
-                  quality: isVideo ? ext.replace('.', '').toUpperCase() : 'Audio',
-                  ext: ext.replace('.', '').toUpperCase(),
-                  sizeBytes: stat.size,
-                  createdAt: stat.mtimeMs
-                });
+                  items.push({
+                    id: `local_${stat.ino || Math.random().toString(36).substr(2, 9)}_${stat.mtimeMs}_${items.length}`,
+                    title: cleanTitle,
+                    fileName: entry.name,
+                    filePath: fullPath,
+                    thumbnail: thumbUrl,
+                    format: isVideo ? 'video' : 'audio',
+                    quality: isVideo ? ext.replace('.', '').toUpperCase() : 'Audio',
+                    ext: ext.replace('.', '').toUpperCase(),
+                    sizeBytes: stat.size,
+                    createdAt: stat.mtimeMs
+                  });
+                }
               }
             }
-          }
+          };
+
+          scanDir(dirPath, true);
 
           items.sort((a, b) => b.createdAt - a.createdAt);
 
@@ -461,7 +514,10 @@ function ytDownloaderApiPlugin(): Plugin {
               embedMetadata
             } = JSON.parse(body);
 
-            const targetDir = outputDir && fs.existsSync(outputDir) ? outputDir : defaultDownloads;
+            const targetDir = outputDir && outputDir.trim() && outputDir !== 'Descargas'
+              ? outputDir.trim()
+              : defaultDownloads;
+            fs.mkdirSync(targetDir, { recursive: true });
             const outputTemplate = path.join(targetDir, '%(title)s.%(ext)s');
 
             console.log(`[YT-DOWNLOAD] Solicitud: ${url}`);

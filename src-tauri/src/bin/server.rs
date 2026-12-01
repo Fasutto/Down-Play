@@ -1,5 +1,5 @@
 use app_lib::downloader::{
-    PROGRESS_TEMPLATE, VideoFormat, build_format_filter, normalize_speed_limit, parse_formats,
+    PROGRESS_TEMPLATE, build_format_filter, normalize_speed_limit, parse_metadata,
     parse_progress_line,
 };
 use axum::{
@@ -13,7 +13,7 @@ use axum::{
     },
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     convert::Infallible,
     fs::File,
@@ -31,8 +31,10 @@ use tower_http::cors::CorsLayer;
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct InfoQuery {
     url: Option<String>,
+    no_playlist: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -55,17 +57,6 @@ struct DownloadRequest {
     output_dir: Option<String>,
     speed_limit: Option<String>,
     embed_metadata: Option<bool>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VideoMetadata {
-    id: String,
-    title: String,
-    thumbnail: String,
-    duration: f64,
-    uploader: String,
-    formats: Vec<VideoFormat>,
 }
 
 fn resolve_bin(name: &str) -> PathBuf {
@@ -105,8 +96,13 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
     };
 
     let yt_dlp = resolve_bin("yt-dlp");
+    let playlist_flag = if q.no_playlist.unwrap_or(false) {
+        "--no-playlist"
+    } else {
+        "--flat-playlist"
+    };
     let output = match new_cmd(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", "--no-playlist", &url])
+        .args(["--dump-single-json", "--no-warnings", playlist_flag, &url])
         .output()
         .await
     {
@@ -137,17 +133,7 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
             .into_response();
     };
 
-    let formats = parse_formats(&raw);
-
-    Json(VideoMetadata {
-        id: raw["id"].as_str().unwrap_or_default().to_string(),
-        title: raw["title"].as_str().unwrap_or_default().to_string(),
-        thumbnail: raw["thumbnail"].as_str().unwrap_or_default().to_string(),
-        duration: raw["duration"].as_f64().unwrap_or(0.0),
-        uploader: raw["uploader"].as_str().unwrap_or("YouTube").to_string(),
-        formats,
-    })
-    .into_response()
+    Json(parse_metadata(&raw)).into_response()
 }
 
 async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
@@ -158,8 +144,9 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         let ffmpeg = resolve_bin("ffmpeg");
         let target_dir = req
             .output_dir
-            .filter(|d| !d.is_empty() && Path::new(d).exists())
+            .filter(|d| !d.trim().is_empty())
             .unwrap_or_else(|| ".".to_string());
+        let _ = std::fs::create_dir_all(&target_dir);
 
         let template = Path::new(&target_dir).join("%(title)s.%(ext)s");
 

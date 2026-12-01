@@ -22,6 +22,17 @@ pub struct VideoFormat {
     pub format_note: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistEntry {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub duration: Option<f64>,
+    pub thumbnail: Option<String>,
+    pub uploader: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoMetadata {
@@ -33,6 +44,8 @@ pub struct VideoMetadata {
     pub channel_avatar: Option<String>,
     pub upload_date: Option<String>,
     pub formats: Vec<VideoFormat>,
+    pub is_playlist: Option<bool>,
+    pub entries: Option<Vec<PlaylistEntry>>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -160,11 +173,145 @@ pub async fn update_yt_dlp(app: &AppHandle) -> Result<String, String> {
     }
 }
 
-/// Fetches video metadata using `yt-dlp --dump-single-json`.
-pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, String> {
+fn extract_entry_thumbnail(val: &serde_json::Value) -> Option<String> {
+    val["thumbnail"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            val["thumbnails"]
+                .as_array()
+                .and_then(|arr| arr.last())
+                .and_then(|t| t["url"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+        })
+}
+
+pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
+    let is_playlist = raw["_type"].as_str() == Some("playlist") && raw["entries"].is_array();
+
+    if is_playlist {
+        let extractor = raw["extractor_key"]
+            .as_str()
+            .or_else(|| raw["extractor"].as_str())
+            .unwrap_or_default()
+            .to_lowercase();
+
+        let entries: Vec<PlaylistEntry> = raw["entries"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        if e.is_null() {
+                            return None;
+                        }
+                        let title = e["title"].as_str().unwrap_or_default().trim().to_string();
+                        if title.is_empty()
+                            || title == "[Deleted video]"
+                            || title == "[Private video]"
+                        {
+                            return None;
+                        }
+                        let id = e["id"].as_str().unwrap_or_default().to_string();
+                        let url = e["url"]
+                            .as_str()
+                            .or_else(|| e["webpage_url"].as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                if !id.is_empty() && extractor.contains("youtube") {
+                                    Some(format!("https://www.youtube.com/watch?v={id}"))
+                                } else {
+                                    None
+                                }
+                            })?;
+
+                        Some(PlaylistEntry {
+                            id,
+                            title,
+                            url,
+                            duration: e["duration"].as_f64(),
+                            thumbnail: extract_entry_thumbnail(e),
+                            uploader: e["uploader"]
+                                .as_str()
+                                .or_else(|| e["channel"].as_str())
+                                .map(|s| s.to_string()),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let playlist_thumb = extract_entry_thumbnail(raw)
+            .or_else(|| entries.first().and_then(|e| e.thumbnail.clone()))
+            .unwrap_or_default();
+
+        return VideoMetadata {
+            id: raw["id"].as_str().unwrap_or_default().to_string(),
+            title: raw["title"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Playlist")
+                .to_string(),
+            thumbnail: playlist_thumb,
+            duration: entries.iter().filter_map(|e| e.duration).sum(),
+            uploader: raw["uploader"]
+                .as_str()
+                .or_else(|| raw["channel"].as_str())
+                .unwrap_or("YouTube")
+                .to_string(),
+            channel_avatar: None,
+            upload_date: None,
+            formats: Vec::new(),
+            is_playlist: Some(true),
+            entries: Some(entries),
+        };
+    }
+
+    let formats = parse_formats(raw);
+
+    let upload_date = raw["upload_date"].as_str().map(|d| {
+        if d.len() == 8 {
+            format!("{}/{}/{}", &d[6..8], &d[4..6], &d[0..4])
+        } else {
+            d.to_string()
+        }
+    });
+
+    let channel_avatar = raw["channel_thumbnail"]
+        .as_str()
+        .or_else(|| raw["uploader_thumbnail"].as_str())
+        .map(|s| s.to_string());
+
+    VideoMetadata {
+        id: raw["id"].as_str().unwrap_or_default().to_string(),
+        title: raw["title"].as_str().unwrap_or_default().to_string(),
+        thumbnail: raw["thumbnail"].as_str().unwrap_or_default().to_string(),
+        duration: raw["duration"].as_f64().unwrap_or(0.0),
+        uploader: raw["uploader"].as_str().unwrap_or("YouTube").to_string(),
+        channel_avatar,
+        upload_date,
+        formats,
+        is_playlist: Some(false),
+        entries: None,
+    }
+}
+
+/// Fetches video or playlist metadata using `yt-dlp --dump-single-json`.
+pub async fn fetch_info(
+    app: &AppHandle,
+    url: &str,
+    no_playlist: bool,
+) -> Result<VideoMetadata, String> {
     let yt_dlp = resolve_binary_path(app, "yt-dlp");
+    let playlist_flag = if no_playlist {
+        "--no-playlist"
+    } else {
+        "--flat-playlist"
+    };
     let output = new_command(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", "--no-playlist", url])
+        .args(["--dump-single-json", "--no-warnings", playlist_flag, url])
         .output()
         .await
         .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
@@ -185,31 +332,7 @@ pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, Str
     let raw: serde_json::Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("Error al procesar metadatos del video: {e}"))?;
 
-    let formats = parse_formats(&raw);
-
-    let upload_date = raw["upload_date"].as_str().map(|d| {
-        if d.len() == 8 {
-            format!("{}/{}/{}", &d[6..8], &d[4..6], &d[0..4])
-        } else {
-            d.to_string()
-        }
-    });
-
-    let channel_avatar = raw["channel_thumbnail"]
-        .as_str()
-        .or_else(|| raw["uploader_thumbnail"].as_str())
-        .map(|s| s.to_string());
-
-    Ok(VideoMetadata {
-        id: raw["id"].as_str().unwrap_or_default().to_string(),
-        title: raw["title"].as_str().unwrap_or_default().to_string(),
-        thumbnail: raw["thumbnail"].as_str().unwrap_or_default().to_string(),
-        duration: raw["duration"].as_f64().unwrap_or(0.0),
-        uploader: raw["uploader"].as_str().unwrap_or("YouTube").to_string(),
-        channel_avatar,
-        upload_date,
-        formats,
-    })
+    Ok(parse_metadata(&raw))
 }
 
 pub fn parse_formats(raw: &serde_json::Value) -> Vec<VideoFormat> {
@@ -824,5 +947,42 @@ mod tests {
         assert_eq!(normalize_speed_limit("500kb"), "500K");
         assert_eq!(normalize_speed_limit("10M"), "10M");
         assert_eq!(normalize_speed_limit("250K"), "250K");
+    }
+
+    #[test]
+    fn parse_metadata_extracts_playlist_entries_and_filters_deleted() {
+        let raw = json!({
+            "_type": "playlist",
+            "id": "PL123",
+            "title": "My Mix",
+            "extractor_key": "YoutubeTab",
+            "entries": [
+                {
+                    "id": "vid1",
+                    "title": "Track One",
+                    "url": "https://www.youtube.com/watch?v=vid1",
+                    "duration": 180.0,
+                    "thumbnails": [{"url": "https://i.ytimg.com/vi/vid1/hqdefault.jpg"}]
+                },
+                {
+                    "id": "del1",
+                    "title": "[Deleted video]",
+                    "url": "https://www.youtube.com/watch?v=del1"
+                },
+                {
+                    "id": "vid2",
+                    "title": "Track Two",
+                    "duration": 200.0
+                }
+            ]
+        });
+
+        let meta = parse_metadata(&raw);
+        assert_eq!(meta.is_playlist, Some(true));
+        assert_eq!(meta.title, "My Mix");
+        let entries = meta.entries.expect("playlist entries");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].title, "Track One");
+        assert_eq!(entries[1].url, "https://www.youtube.com/watch?v=vid2");
     }
 }

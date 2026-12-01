@@ -66,6 +66,16 @@ export interface TranslationSchema {
     downloadsFolderFallback: string;
     change: string;
     downloadNow: string;
+    playlistBadge: (count: number) => string;
+    playlistAnalyzeSuccess: (count: number) => string;
+    playlistAddedToQueue: (count: number) => string;
+    playlistSubfolderLabel: string;
+    playlistOnlyThisVideo: string;
+    playlistLoadFull: string;
+    playlistSelectAll: string;
+    playlistDeselectAll: string;
+    playlistSelectedCount: (selected: number, total: number) => string;
+    playlistDownloadSelected: (count: number) => string;
   };
   queue: {
     speedLabel: string;
@@ -250,6 +260,16 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadsFolderFallback: 'Carpeta de Descargas',
       change: 'Cambiar',
       downloadNow: 'Descargar ahora',
+      playlistBadge: (count) => `Lista (${count} videos)`,
+      playlistAnalyzeSuccess: (count) => `Lista detectada con ${count} videos.`,
+      playlistAddedToQueue: (count) => `${count} videos de la lista añadidos a la cola.`,
+      playlistSubfolderLabel: 'Subcarpeta de la lista',
+      playlistOnlyThisVideo: 'Descargar solo este video',
+      playlistLoadFull: 'Cargar lista completa',
+      playlistSelectAll: 'Seleccionar todo',
+      playlistDeselectAll: 'Deseleccionar todo',
+      playlistSelectedCount: (selected, total) => `${selected} de ${total} seleccionados`,
+      playlistDownloadSelected: (count) => `Descargar seleccionados (${count})`,
     },
     queue: {
       speedLabel: 'Velocidad',
@@ -435,6 +455,16 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadsFolderFallback: 'Downloads Folder',
       change: 'Change',
       downloadNow: 'Download now',
+      playlistBadge: (count) => `Playlist (${count} videos)`,
+      playlistAnalyzeSuccess: (count) => `Playlist loaded with ${count} videos.`,
+      playlistAddedToQueue: (count) => `${count} playlist videos added to queue.`,
+      playlistSubfolderLabel: 'Playlist subfolder',
+      playlistOnlyThisVideo: 'Download only this video',
+      playlistLoadFull: 'Load full playlist',
+      playlistSelectAll: 'Select all',
+      playlistDeselectAll: 'Deselect all',
+      playlistSelectedCount: (selected, total) => `${selected} of ${total} selected`,
+      playlistDownloadSelected: (count) => `Download selected (${count})`,
     },
     queue: {
       speedLabel: 'Speed',

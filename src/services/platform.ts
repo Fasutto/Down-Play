@@ -131,20 +131,26 @@ export class PlatformService {
     }
   }
 
-  public static async fetchVideoInfo(url: string, serverUrl?: string): Promise<VideoMetadata> {
+  public static async fetchVideoInfo(
+    url: string,
+    serverUrl?: string,
+    options?: { noPlaylist?: boolean }
+  ): Promise<VideoMetadata> {
     const platform = this.getPlatform();
+    const noPlaylist = options?.noPlaylist ?? false;
 
     if (platform === 'tauri') {
-      return await invoke<VideoMetadata>('get_video_info', { url });
+      return await invoke<VideoMetadata>('get_video_info', { url, noPlaylist });
     }
 
     if (platform === 'electron' && window.electronAPI) {
       return await window.electronAPI.getVideoInfo(url);
     }
 
-    const endpoint = (serverUrl && serverUrl !== 'http://localhost:4000') 
-      ? `${serverUrl}/api/info?url=${encodeURIComponent(url)}`
-      : `/api/info?url=${encodeURIComponent(url)}`;
+    const query = `url=${encodeURIComponent(url)}${noPlaylist ? '&noPlaylist=true' : ''}`;
+    const endpoint = (serverUrl && serverUrl !== 'http://localhost:4000')
+      ? `${serverUrl}/api/info?${query}`
+      : `/api/info?${query}`;
 
     const response = await fetch(endpoint);
     if (!response.ok) {
