@@ -18,7 +18,7 @@ interface LibraryViewProps {
   completedTasks: DownloadTask[];
   downloadPath: string;
   onOpenLocation: (filePath?: string) => void;
-  onPlayMedia: (task: DownloadTask) => void;
+  onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
   onUpdatePath?: (newPath: string) => void;
 }
@@ -246,7 +246,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {filtered.map((item) => (
             <div key={item.id} className="ws-panel overflow-hidden flex flex-col group">
               <div
-                onClick={() => onPlayMedia(item)}
+                onClick={() => onPlayMedia(item, filtered)}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
               >
                 <MediaThumbnail item={item} mode="grid" />
@@ -269,7 +269,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => onPlayMedia(item)}
+                    onClick={() => onPlayMedia(item, filtered)}
                     className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Play className="w-3.5 h-3.5" />
@@ -294,7 +294,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <div key={item.id} className="ws-panel p-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  onClick={() => onPlayMedia(item)}
+                  onClick={() => onPlayMedia(item, filtered)}
                   className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
                 >
                   <MediaThumbnail item={item} mode="list" />
@@ -311,7 +311,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <div className="flex items-center gap-2 flex-shrink-0">
                 <button
                   type="button"
-                  onClick={() => onPlayMedia(item)}
+                  onClick={() => onPlayMedia(item, filtered)}
                   className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                 >
                   <Play className="w-3.5 h-3.5" />

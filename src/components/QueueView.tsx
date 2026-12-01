@@ -19,7 +19,7 @@ interface QueueViewProps {
   maxConcurrentDownloads?: number;
   onClearCompleted: () => void;
   onOpenLocation: (filePath?: string) => void;
-  onPlayMedia: (task: DownloadTask) => void;
+  onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
 }
 
@@ -231,7 +231,12 @@ export const QueueView: React.FC<QueueViewProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onPlayMedia(task)}
+                      onClick={() =>
+                        onPlayMedia(
+                          task,
+                          filteredTasks.filter((item) => item.status === 'completed')
+                        )
+                      }
                       className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                     >
                       <Play className="w-3.5 h-3.5" />

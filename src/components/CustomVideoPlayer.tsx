@@ -13,7 +13,9 @@ import {
   Loader2,
   Gauge,
   AlertCircle,
-  ExternalLink
+  ExternalLink,
+  SkipBack,
+  SkipForward
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -23,6 +25,8 @@ interface CustomVideoPlayerProps {
   poster?: string;
   autoPlay?: boolean;
   onEnded?: () => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
   onOpenExternal?: () => void;
   className?: string;
 }
@@ -35,6 +39,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   poster,
   autoPlay = true,
   onEnded,
+  onPrevious,
+  onNext,
   onOpenExternal,
   className = ''
 }) => {
@@ -389,6 +395,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           toggleMute();
           break;
         case 'p':
+          if (e.shiftKey) break;
           e.preventDefault();
           if (isPipSupported) togglePictureInPicture();
           break;
@@ -612,8 +619,20 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
         {/* Fila de Botones y Controles Principales */}
         <div className="flex items-center justify-between gap-2 text-white">
-          {/* Grupo Izquierdo: Play/Pause, Atrasar, Adelantar, Volumen, Tiempo */}
+          {/* Grupo Izquierdo: Anterior, Play/Pause, Siguiente, Atrasar, Adelantar, Volumen, Tiempo */}
           <div className="flex items-center gap-1.5 sm:gap-2.5">
+            {onPrevious && (
+              <button
+                type="button"
+                onClick={onPrevious}
+                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
+                title={t.player.previousTitle}
+                aria-label={t.player.previousTitle}
+              >
+                <SkipBack className="w-4 h-4 fill-current" />
+              </button>
+            )}
+
             {/* Botón Play / Pause */}
             <button
               type="button"
@@ -627,6 +646,18 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                 <Play className="w-4 h-4 fill-current ml-0.5" />
               )}
             </button>
+
+            {onNext && (
+              <button
+                type="button"
+                onClick={onNext}
+                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
+                title={t.player.nextTitle}
+                aria-label={t.player.nextTitle}
+              >
+                <SkipForward className="w-4 h-4 fill-current" />
+              </button>
+            )}
 
             {/* Botón Atrasar 10s */}
             <button

@@ -132,6 +132,8 @@ export interface TranslationSchema {
     pipActiveBadge: string;
     pauseTitle: string;
     playTitle: string;
+    previousTitle: string;
+    nextTitle: string;
     rewind10Title: string;
     forward10Title: string;
     unmuteTitle: string;
@@ -327,6 +329,8 @@ export const translations: Record<Language, TranslationSchema> = {
       pipActiveBadge: 'Ventana Flotante Activa',
       pauseTitle: 'Pausar (Espacio)',
       playTitle: 'Reproducir (Espacio)',
+      previousTitle: 'Anterior (Shift+P)',
+      nextTitle: 'Siguiente (Shift+N)',
       rewind10Title: 'Atrasar 10 segundos (J)',
       forward10Title: 'Adelantar 10 segundos (L)',
       unmuteTitle: 'Activar sonido (M)',
@@ -522,6 +526,8 @@ export const translations: Record<Language, TranslationSchema> = {
       pipActiveBadge: 'Floating Window Active',
       pauseTitle: 'Pause (Space)',
       playTitle: 'Play (Space)',
+      previousTitle: 'Previous (Shift+P)',
+      nextTitle: 'Next (Shift+N)',
       rewind10Title: 'Rewind 10 seconds (J)',
       forward10Title: 'Forward 10 seconds (L)',
       unmuteTitle: 'Unmute (M)',

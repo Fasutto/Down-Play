@@ -72,6 +72,7 @@ export const App: React.FC = () => {
   const [persistedCodec, setPersistedCodec] = useState<VideoCodec>('H264');
   const [customTitle, setCustomTitle] = useState<string>('');
   const [previewModalTask, setPreviewModalTask] = useState<DownloadTask | null>(null);
+  const [previewPlaylist, setPreviewPlaylist] = useState<DownloadTask[]>([]);
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -399,9 +400,10 @@ export const App: React.FC = () => {
     });
   };
 
-  const handlePlayMedia = (task: DownloadTask) => {
+  const handlePlayMedia = (task: DownloadTask, playlist?: DownloadTask[]) => {
     // Only open the in-app player so it plays directly inside the application offline
     setPreviewModalTask(task);
+    setPreviewPlaylist(playlist && playlist.length > 0 ? playlist : [task]);
   };
 
   const activeLanguage: Language = settings.language || 'es';
@@ -539,7 +541,12 @@ export const App: React.FC = () => {
       {previewModalTask && (
         <MediaModal
           task={previewModalTask}
-          onClose={() => setPreviewModalTask(null)}
+          playlist={previewPlaylist}
+          onSelectTask={(nextTask) => setPreviewModalTask(nextTask)}
+          onClose={() => {
+            setPreviewModalTask(null);
+            setPreviewPlaylist([]);
+          }}
           onPlayInSystem={(path) => {
             if (path) {
               PlatformService.playFile(path).catch((err) => {
