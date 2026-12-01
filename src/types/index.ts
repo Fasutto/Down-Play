@@ -91,7 +91,6 @@ export interface AppSettings {
   defaultProfile?: 'ask' | 'best' | 'audio';
   maxConcurrentDownloads: number;
   speedLimit: string;
-  autoOrganizeByChannel: boolean;
   embedMetadata: boolean;
   embedThumbnails: boolean;
 }

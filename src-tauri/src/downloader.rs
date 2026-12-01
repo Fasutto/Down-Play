@@ -44,7 +44,6 @@ pub struct DownloadOptions {
     pub quality: String,
     pub codec: Option<String>,
     pub speed_limit: Option<String>,
-    pub auto_organize: Option<bool>,
     pub embed_metadata: Option<bool>,
 }
 
@@ -272,13 +271,13 @@ pub fn build_format_filter(quality: &str, codec: &str) -> String {
     }
 }
 
-fn normalize_speed_limit(limit: &str) -> String {
+pub fn normalize_speed_limit(limit: &str) -> String {
     let trimmed = limit.trim();
     let lower = trimmed.to_lowercase();
     if lower.ends_with("mb") {
-        format!("{}M", &trimmed[..trimmed.len() - 2])
+        format!("{}M", trimmed[..trimmed.len() - 2].trim())
     } else if lower.ends_with("kb") {
-        format!("{}K", &trimmed[..trimmed.len() - 2])
+        format!("{}K", trimmed[..trimmed.len() - 2].trim())
     } else {
         trimmed.to_string()
     }
@@ -534,13 +533,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         };
         let _ = std::fs::create_dir_all(&output_dir);
 
-        let raw_template = if options.auto_organize.unwrap_or(false) {
-            Path::new(&output_dir)
-                .join("%(uploader)s")
-                .join("%(title)s.%(ext)s")
-        } else {
-            Path::new(&output_dir).join("%(title)s.%(ext)s")
-        };
+        let raw_template = Path::new(&output_dir).join("%(title)s.%(ext)s");
 
         let is_audio = options.format == "audio";
         let unique_template = resolve_unique_output_template(
@@ -818,5 +811,14 @@ mod tests {
         assert_eq!(fallback.downloaded_bytes, None);
 
         assert!(parse_progress_line("[Merger] Merging formats into video.mp4").is_none());
+    }
+
+    #[test]
+    fn normalize_speed_limit_formats_mb_kb_and_short_suffixes() {
+        assert_eq!(normalize_speed_limit("5mb"), "5M");
+        assert_eq!(normalize_speed_limit(" 12.5mb "), "12.5M");
+        assert_eq!(normalize_speed_limit("500kb"), "500K");
+        assert_eq!(normalize_speed_limit("10M"), "10M");
+        assert_eq!(normalize_speed_limit("250K"), "250K");
     }
 }

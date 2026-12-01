@@ -3,6 +3,7 @@ import { Folder, Save, Moon, Sun, Sliders, RefreshCw } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { AppSettings, PlatformType, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
+import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -21,10 +22,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [customCard] = useState(settings.customTheme?.card || '#1d1a2b');
   const [customAccent] = useState(settings.customTheme?.accent || '#f43f5e');
 
+  const initialSpeed = parseSpeedLimit(settings.speedLimit);
   const [downloadPath, setDownloadPath] = useState(settings.downloadPath || '');
-  const [concurrent, setConcurrent] = useState(settings.maxConcurrentDownloads || 3);
-  const [speedLimit, setSpeedLimit] = useState(settings.speedLimit || 'unlimited');
-  const [autoOrganize, setAutoOrganize] = useState(settings.autoOrganizeByChannel ?? false);
+  const [concurrent, setConcurrent] = useState(settings.maxConcurrentDownloads ?? 5);
+  const [isSpeedUnlimited, setIsSpeedUnlimited] = useState(initialSpeed.isUnlimited);
+  const [speedAmount, setSpeedAmount] = useState(initialSpeed.amount);
+  const [speedUnit, setSpeedUnit] = useState<SpeedUnit>(initialSpeed.unit);
   const [isUpdatingEngine, setIsUpdatingEngine] = useState(false);
 
   const handleUpdateEngine = async () => {
@@ -56,14 +59,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleSaveAll = () => {
+    const normalizedSpeedLimit = serializeSpeedLimit(isSpeedUnlimited, speedAmount, speedUnit);
     onSave({
       ...settings,
       theme,
       customTheme: { bg: customBg, card: customCard, accent: customAccent },
       downloadPath,
       maxConcurrentDownloads: concurrent,
-      speedLimit,
-      autoOrganizeByChannel: autoOrganize,
+      speedLimit: normalizedSpeedLimit,
       embedMetadata
     });
     onShowToast('Ajustes guardados correctamente', 'success');
@@ -151,6 +154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => setConcurrent(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none"
             >
+              <option value={0} className="bg-[#12141c] text-white">Sin límite</option>
               {[1, 2, 3, 4, 5].map((n) => (
                 <option key={n} value={n} className="bg-[#12141c] text-white">
                   {n} {n === 1 ? 'descarga a la vez' : 'descargas a la vez'}
@@ -161,33 +165,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="space-y-1.5">
             <label className="text-xs text-slate-400">Límite de velocidad</label>
-            <select
-              value={speedLimit}
-              onChange={(e) => setSpeedLimit(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none"
-            >
-              <option value="unlimited" className="bg-[#12141c] text-white">Sin límite (Máxima velocidad)</option>
-              <option value="5mb" className="bg-[#12141c] text-white">5 MB/s</option>
-              <option value="10mb" className="bg-[#12141c] text-white">10 MB/s</option>
-              <option value="25mb" className="bg-[#12141c] text-white">25 MB/s</option>
-            </select>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsSpeedUnlimited(!isSpeedUnlimited)}
+                className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors flex-shrink-0 ${
+                  isSpeedUnlimited
+                    ? 'bg-rose-500/20 border-rose-500/60 text-white'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
+                }`}
+              >
+                Sin límite
+              </button>
+              <input
+                type="number"
+                min="0.1"
+                step="0.5"
+                placeholder="Ej. 10"
+                value={isSpeedUnlimited ? '' : speedAmount}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSpeedAmount(val);
+                  if (val.trim() !== '') {
+                    setIsSpeedUnlimited(false);
+                  }
+                }}
+                className="w-full min-w-0 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
+              />
+              <select
+                value={speedUnit}
+                disabled={isSpeedUnlimited}
+                onChange={(e) => setSpeedUnit(e.target.value as SpeedUnit)}
+                className="px-2.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none disabled:opacity-50"
+              >
+                <option value="mb" className="bg-[#12141c] text-white">MB/s</option>
+                <option value="kb" className="bg-[#12141c] text-white">KB/s</option>
+              </select>
+            </div>
           </div>
         </div>
 
         <div className="space-y-2.5 pt-1">
-          <label className="ws-panel-subtle p-3 flex items-center justify-between cursor-pointer">
-            <div>
-              <div className="text-xs font-medium">Organizar en carpetas por canal</div>
-              <div className="text-[11px] text-slate-400">Crea una carpeta con el nombre del canal para cada descarga</div>
-            </div>
-            <input
-              type="checkbox"
-              checked={autoOrganize}
-              onChange={(e) => setAutoOrganize(e.target.checked)}
-              className="w-4 h-4 accent-rose-500"
-            />
-          </label>
-
           <label className="ws-panel-subtle p-3 flex items-center justify-between cursor-pointer">
             <div>
               <div className="text-xs font-medium">Guardar portada e información en el archivo</div>

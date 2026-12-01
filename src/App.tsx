@@ -39,7 +39,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultProfile: 'best',
   maxConcurrentDownloads: 5,
   speedLimit: 'unlimited',
-  autoOrganizeByChannel: false,
   embedMetadata: true,
   embedThumbnails: true
 };
@@ -250,11 +249,11 @@ export const App: React.FC = () => {
     }
   }, [applyTaskProgress]);
 
-  // Queue Scheduler: Strictly enforces maxConcurrentDownloads limitation
+  // Queue Scheduler: Enforces maxConcurrentDownloads (0 = unlimited)
   useEffect(() => {
-    const maxConcurrent = settings.maxConcurrentDownloads || 3;
+    const maxConcurrent = settings.maxConcurrentDownloads ?? 5;
     const activeTasks = tasks.filter((t) => t.status === 'downloading');
-    const availableSlots = maxConcurrent - activeTasks.length;
+    const availableSlots = maxConcurrent === 0 ? Infinity : maxConcurrent - activeTasks.length;
 
     if (availableSlots > 0) {
       // Find oldest pending tasks that are not yet running

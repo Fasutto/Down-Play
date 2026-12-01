@@ -1,5 +1,6 @@
 use app_lib::downloader::{
-    PROGRESS_TEMPLATE, VideoFormat, build_format_filter, parse_formats, parse_progress_line,
+    PROGRESS_TEMPLATE, VideoFormat, build_format_filter, normalize_speed_limit, parse_formats,
+    parse_progress_line,
 };
 use axum::{
     Router,
@@ -53,7 +54,6 @@ struct DownloadRequest {
     codec: Option<String>,
     output_dir: Option<String>,
     speed_limit: Option<String>,
-    auto_organize: Option<bool>,
     embed_metadata: Option<bool>,
 }
 
@@ -161,13 +161,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             .filter(|d| !d.is_empty() && Path::new(d).exists())
             .unwrap_or_else(|| ".".to_string());
 
-        let template = if req.auto_organize.unwrap_or(false) {
-            Path::new(&target_dir)
-                .join("%(uploader)s")
-                .join("%(title)s.%(ext)s")
-        } else {
-            Path::new(&target_dir).join("%(title)s.%(ext)s")
-        };
+        let template = Path::new(&target_dir).join("%(title)s.%(ext)s");
 
         let mut args = vec![
             "--newline".to_string(),
@@ -191,7 +185,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         if let Some(limit) = req.speed_limit.as_deref() {
             if !limit.is_empty() && limit != "unlimited" {
                 args.push("--limit-rate".to_string());
-                args.push(limit.to_string());
+                args.push(normalize_speed_limit(limit));
             }
         }
         if req.embed_metadata.unwrap_or(false) {

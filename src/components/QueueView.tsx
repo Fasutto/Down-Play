@@ -24,7 +24,7 @@ interface QueueViewProps {
 
 export const QueueView: React.FC<QueueViewProps> = ({
   tasks,
-  maxConcurrentDownloads = 3,
+  maxConcurrentDownloads = 5,
   onClearCompleted,
   onOpenLocation,
   onPlayMedia,
@@ -92,7 +92,10 @@ export const QueueView: React.FC<QueueViewProps> = ({
           <div>
             <span className="text-[11px] font-medium text-slate-400 block mb-1">En curso</span>
             <div className="text-lg font-bold font-mono">
-              {countActive} <span className="text-xs text-slate-400 font-normal">/ {maxConcurrentDownloads}</span>
+              {countActive}{' '}
+              <span className="text-xs text-slate-400 font-normal">
+                / {maxConcurrentDownloads === 0 ? '∞' : maxConcurrentDownloads}
+              </span>
             </div>
           </div>
           <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">

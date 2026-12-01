@@ -163,7 +163,6 @@ export class PlatformService {
     onError?: (error: string) => void,
     settings?: {
       speedLimit?: string;
-      autoOrganizeByChannel?: boolean;
       embedMetadata?: boolean;
     }
   ): Promise<void> {
@@ -179,7 +178,6 @@ export class PlatformService {
           quality: task.quality,
           codec: task.codec || 'H264',
           speedLimit: settings?.speedLimit,
-          autoOrganize: settings?.autoOrganizeByChannel,
           embedMetadata: settings?.embedMetadata
         }
       });
@@ -195,7 +193,6 @@ export class PlatformService {
         quality: task.quality,
         codec: task.codec || 'H264',
         speedLimit: settings?.speedLimit,
-        autoOrganize: settings?.autoOrganizeByChannel,
         embedMetadata: settings?.embedMetadata
       });
       return;
@@ -215,7 +212,6 @@ export class PlatformService {
         codec: task.codec || 'H264',
         outputDir,
         speedLimit: settings?.speedLimit,
-        autoOrganize: settings?.autoOrganizeByChannel,
         embedMetadata: settings?.embedMetadata
       })
     });
