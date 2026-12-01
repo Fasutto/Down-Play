@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { TopNavbar } from './components/TopNavbar';
 import { Sidebar } from './components/Sidebar';
 import { AnalyzerView } from './components/AnalyzerView';
@@ -7,17 +7,17 @@ import { LibraryView } from './components/LibraryView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
-import { PlatformService, DownloadProgressEvent } from './services/platform';
+import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './services/platform';
 import { DownloadEmaTracker, computeQueueMetrics } from './utils/downloadEma';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
 import { joinDownloadPath } from './utils/playlist';
-import { 
-  VideoMetadata, 
-  DownloadTask, 
-  AppSettings, 
-  PlatformType, 
+import {
+  VideoMetadata,
+  DownloadTask,
+  AppSettings,
+  PlatformType,
   ActiveTab,
   DownloadFormat,
   VideoQuality,
@@ -27,6 +27,7 @@ import {
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 
 const SETTINGS_STORAGE_KEY = 'yt_studio_settings';
+const QUEUE_STORAGE_KEY = 'downplay_queue_tasks';
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   if (typeof err === 'string' && err.trim()) {
@@ -39,6 +40,30 @@ function extractErrorMessage(err: unknown, fallback: string): string {
     }
   }
   return fallback;
+}
+
+function loadPersistedQueue(): DownloadTask[] {
+  try {
+    const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 200).map((item: DownloadTask) => {
+      if (item.status === 'downloading') {
+        return {
+          ...item,
+          status: 'pending',
+          progress: 0,
+          speed: undefined,
+          eta: undefined,
+          stage: undefined
+        };
+      }
+      return item;
+    });
+  } catch {
+    return [];
+  }
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -63,8 +88,9 @@ export const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [currentUrl, setCurrentUrl] = useState('');
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
-  const [tasks, setTasks] = useState<DownloadTask[]>([]);
+  const [tasks, setTasks] = useState<DownloadTask[]>(loadPersistedQueue);
   const [toast, setToast] = useState<{ message: string; type: 'error' | 'success' } | null>(null);
+  const [engineStatus, setEngineStatus] = useState<EngineStatusInfo | undefined>(undefined);
 
   // Persistent selections across tabs & editable title
   const [persistedFormat, setPersistedFormat] = useState<DownloadFormat | null>('video');
@@ -82,7 +108,7 @@ export const App: React.FC = () => {
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
-          theme: normalizeThemeMode(parsed.theme),
+          theme: normalizeThemeMode(parsed.theme)
         };
       }
     } catch (e) {
@@ -100,8 +126,69 @@ export const App: React.FC = () => {
   });
 
   const runningTaskIdsRef = useRef<Set<string>>(new Set());
+  const tasksRef = useRef<DownloadTask[]>(tasks);
+  tasksRef.current = tasks;
   const settingsRef = useRef<AppSettings>(settings);
   const emaTrackerRef = useRef<DownloadEmaTracker>(new DownloadEmaTracker());
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const themeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((message: string, type: 'error' | 'success' = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const refreshEngineStatus = useCallback(() => {
+    PlatformService.getEngineStatus()
+      .then((status) => setEngineStatus(status))
+      .catch(() => {});
+  }, []);
+
+  // Persist queue structural changes (not transient progress ticks)
+  const queuePersistenceSignature = useMemo(
+    () => tasks.map((t) => `${t.id}:${t.status}:${t.filePath || ''}:${t.error || ''}`).join('|'),
+    [tasks]
+  );
+
+  useEffect(() => {
+    try {
+      const serializable = tasksRef.current.slice(0, 200).map((t) => ({
+        id: t.id,
+        url: t.url,
+        title: t.title,
+        thumbnail: t.thumbnail,
+        format: t.format,
+        quality: t.quality,
+        qualityLabel: t.qualityLabel,
+        codec: t.codec,
+        outputSubdir: t.outputSubdir,
+        customTitle: t.customTitle,
+        folderName: t.folderName,
+        status: t.status,
+        progress: t.status === 'completed' ? 100 : 0,
+        filePath: t.filePath,
+        error: t.error,
+        createdAt: t.createdAt
+      }));
+      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(serializable));
+    } catch {
+      // ignore quota errors
+    }
+  }, [queuePersistenceSignature]);
 
   const applyTaskProgress = useCallback((payload: DownloadProgressEvent) => {
     const ema = emaTrackerRef.current.update({
@@ -110,11 +197,11 @@ export const App: React.FC = () => {
       totalBytes: payload.totalBytes,
       speedBytes: payload.speedBytes,
       speedText: payload.speed,
-      etaText: payload.eta,
+      etaText: payload.eta
     });
     setTasks((prev) =>
       prev.map((t) =>
-        t.id === payload.taskId
+        t.id === payload.taskId && t.status !== 'cancelled'
           ? {
               ...t,
               progress: payload.progress,
@@ -124,7 +211,8 @@ export const App: React.FC = () => {
               remainingBytes: ema.remainingBytes,
               totalBytes: ema.totalBytes,
               etaSeconds: ema.etaSeconds,
-              status: 'downloading',
+              stage: payload.stage || 'downloading',
+              status: 'downloading'
             }
           : t
       )
@@ -160,25 +248,21 @@ export const App: React.FC = () => {
     }
   }, [settings, resolvedTheme]);
 
-  const showToast = (message: string, type: 'error' | 'success' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => {
-      setToast(null);
-    }, 4500);
-  };
-
-  const handleSaveSettings = (newSettings: AppSettings) => {
+  const handleSaveSettings = useCallback((newSettings: AppSettings) => {
     setSettings(newSettings);
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(newSettings));
     } catch (e) {
       console.warn('Error saving settings to localStorage:', e);
     }
-  };
+  }, []);
 
   useEffect(() => {
     const currentPlat = PlatformService.getPlatform();
     setPlatform(currentPlat);
+
+    refreshEngineStatus();
+    const postUpdateTimer = setTimeout(refreshEngineStatus, 12000);
 
     // Initialize default folder if empty
     PlatformService.getDefaultPath().then((dir) => {
@@ -192,8 +276,8 @@ export const App: React.FC = () => {
       }
     });
 
-    // Desktop (Electron / Tauri) background listeners
-    return PlatformService.subscribeDownloadEvents({
+    // Desktop (Tauri) background listeners
+    const unsub = PlatformService.subscribeDownloadEvents({
       onProgress: (payload) => {
         applyTaskProgress(payload);
       },
@@ -206,7 +290,16 @@ export const App: React.FC = () => {
         setTasks((prev) =>
           prev.map((t) =>
             t.id === taskId
-              ? { ...t, progress: 100, status: 'completed', filePath, title: savedName || t.title }
+              ? {
+                  ...t,
+                  progress: 100,
+                  status: 'completed',
+                  stage: undefined,
+                  speed: undefined,
+                  eta: undefined,
+                  filePath,
+                  title: savedName || t.title
+                }
               : t
           )
         );
@@ -217,13 +310,33 @@ export const App: React.FC = () => {
         runningTaskIdsRef.current.delete(taskId);
         emaTrackerRef.current.remove(taskId);
         setTasks((prev) =>
-          prev.map((t) => (t.id === taskId ? { ...t, status: 'error', error } : t))
+          prev.map((t) =>
+            t.id === taskId && t.status !== 'cancelled'
+              ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
+              : t
+          )
         );
         const liveT = translations[settingsRef.current.language || 'es'];
         showToast(liveT.app.downloadError(error), 'error');
+      },
+      onCancelled: ({ taskId }) => {
+        runningTaskIdsRef.current.delete(taskId);
+        emaTrackerRef.current.remove(taskId);
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId
+              ? { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined }
+              : t
+          )
+        );
       }
     });
-  }, [applyTaskProgress]);
+
+    return () => {
+      clearTimeout(postUpdateTimer);
+      unsub();
+    };
+  }, [applyTaskProgress, refreshEngineStatus, showToast]);
 
   const handleSearch = async (url: string, options?: { noPlaylist?: boolean }) => {
     setIsLoading(true);
@@ -243,7 +356,6 @@ export const App: React.FC = () => {
         setPersistedFormat('video');
         setPersistedQuality('best');
       } else {
-        // 'ask': user chooses manually
         setPersistedFormat(null);
         setPersistedQuality(null);
       }
@@ -275,8 +387,24 @@ export const App: React.FC = () => {
         (filePath) => {
           runningTaskIdsRef.current.delete(task.id);
           emaTrackerRef.current.remove(task.id);
+          const savedName = filePath
+            ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
+            : undefined;
           setTasks((prev) =>
-            prev.map((t) => (t.id === task.id ? { ...t, progress: 100, status: 'completed', filePath } : t))
+            prev.map((t) =>
+              t.id === task.id
+                ? {
+                    ...t,
+                    progress: 100,
+                    status: 'completed',
+                    stage: undefined,
+                    speed: undefined,
+                    eta: undefined,
+                    filePath,
+                    title: savedName || t.title
+                  }
+                : t
+            )
           );
           const liveT = translations[settingsRef.current.language || 'es'];
           showToast(liveT.app.downloadCompleteNamed(task.title), 'success');
@@ -285,51 +413,91 @@ export const App: React.FC = () => {
           runningTaskIdsRef.current.delete(task.id);
           emaTrackerRef.current.remove(task.id);
           setTasks((prev) =>
-            prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error } : t))
+            prev.map((t) =>
+              t.id === task.id && t.status !== 'cancelled'
+                ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
+                : t
+            )
           );
           const liveT = translations[settingsRef.current.language || 'es'];
           showToast(liveT.app.downloadErrorNamed(task.title, error), 'error');
         },
-        settingsRef.current
+        settingsRef.current,
+        () => {
+          runningTaskIdsRef.current.delete(task.id);
+          emaTrackerRef.current.remove(task.id);
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id
+                ? { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined }
+                : t
+            )
+          );
+        }
       );
     } catch (err: unknown) {
       runningTaskIdsRef.current.delete(task.id);
       emaTrackerRef.current.remove(task.id);
+      const current = tasksRef.current.find((t) => t.id === task.id);
+      if (current?.status === 'cancelled') return;
       const liveT = translations[settingsRef.current.language || 'es'];
       const msg = extractErrorMessage(err, liveT.app.downloadStartError);
       setTasks((prev) =>
-        prev.map((t) => (t.id === task.id ? { ...t, status: 'error', error: msg } : t))
+        prev.map((t) =>
+          t.id === task.id && t.status !== 'cancelled'
+            ? { ...t, status: 'error', error: msg, stage: undefined, speed: undefined, eta: undefined }
+            : t
+        )
       );
       showToast(msg, 'error');
     }
-  }, [applyTaskProgress]);
+  }, [applyTaskProgress, showToast]);
 
-  // Queue Scheduler: Enforces maxConcurrentDownloads (0 = unlimited)
+  const activeDownloadCount = useMemo(
+    () => tasks.reduce((acc, t) => acc + (t.status === 'downloading' ? 1 : 0), 0),
+    [tasks]
+  );
+  const runnablePendingCount = useMemo(
+    () =>
+      tasks.reduce(
+        (acc, t) => acc + (t.status === 'pending' && !runningTaskIdsRef.current.has(t.id) ? 1 : 0),
+        0
+      ),
+    [tasks]
+  );
+
+  // Queue Scheduler: Enforces maxConcurrentDownloads (0 = unlimited) without re-running on progress ticks
   useEffect(() => {
     const maxConcurrent = settings.maxConcurrentDownloads ?? 5;
-    const activeTasks = tasks.filter((t) => t.status === 'downloading');
-    const availableSlots = maxConcurrent === 0 ? Infinity : maxConcurrent - activeTasks.length;
+    const availableSlots = maxConcurrent === 0 ? Infinity : maxConcurrent - activeDownloadCount;
 
-    if (availableSlots > 0) {
-      // Find oldest pending tasks that are not yet running
-      const pendingTasks = tasks
+    if (availableSlots > 0 && runnablePendingCount > 0) {
+      const pendingTasks = tasksRef.current
         .filter((t) => t.status === 'pending' && !runningTaskIdsRef.current.has(t.id))
         .sort((a, b) => a.createdAt - b.createdAt)
         .slice(0, availableSlots);
 
+      if (pendingTasks.length === 0) return;
+
+      const startingIds = new Set(pendingTasks.map((t) => t.id));
+      for (const id of startingIds) {
+        runningTaskIdsRef.current.add(id);
+      }
+
+      setTasks((prev) =>
+        prev.map((t) => (startingIds.has(t.id) ? { ...t, status: 'downloading' } : t))
+      );
+
       for (const task of pendingTasks) {
-        runningTaskIdsRef.current.add(task.id);
-        setTasks((prev) =>
-          prev.map((t) => (t.id === task.id ? { ...t, status: 'downloading' } : t))
-        );
         runTask(task);
       }
     }
-  }, [tasks, settings.maxConcurrentDownloads, runTask]);
+  }, [activeDownloadCount, runnablePendingCount, settings.maxConcurrentDownloads, runTask]);
 
   const handleAddDownload = (options: {
     url: string;
     title: string;
+    customTitle?: string;
     thumbnail: string;
     format: DownloadFormat;
     quality: VideoQuality;
@@ -337,9 +505,10 @@ export const App: React.FC = () => {
     codec: VideoCodec;
   }) => {
     const newTask: DownloadTask = {
-      id: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
       url: options.url,
       title: options.title,
+      customTitle: options.customTitle,
       thumbnail: options.thumbnail,
       format: options.format,
       quality: options.quality,
@@ -353,7 +522,7 @@ export const App: React.FC = () => {
     setTasks((prev) => [newTask, ...prev]);
     const liveT = translations[settingsRef.current.language || 'es'];
     showToast(liveT.app.addedToQueue, 'success');
-    setCurrentTab('queue'); // Switch to queue to watch progress
+    setCurrentTab('queue');
   };
 
   const handleAddPlaylistDownloads = (options: {
@@ -367,7 +536,7 @@ export const App: React.FC = () => {
     if (options.entries.length === 0) return;
     const baseTime = Date.now();
     const newTasks: DownloadTask[] = options.entries.map((entry, idx) => ({
-      id: `${baseTime}_${idx}_${Math.random().toString(36).substr(2, 7)}`,
+      id: `${baseTime}_${idx}_${Math.random().toString(36).slice(2, 9)}`,
       url: entry.url,
       title: entry.title,
       thumbnail: entry.thumbnail || '',
@@ -376,9 +545,10 @@ export const App: React.FC = () => {
       qualityLabel: options.qualityLabel,
       codec: options.codec,
       outputSubdir: options.outputSubdir,
+      folderName: options.outputSubdir,
       status: 'pending',
       progress: 0,
-      createdAt: baseTime + idx,
+      createdAt: baseTime + idx
     }));
 
     setTasks((prev) => [...newTasks.reverse(), ...prev]);
@@ -387,8 +557,51 @@ export const App: React.FC = () => {
     setCurrentTab('queue');
   };
 
+  const handleCancelTask = useCallback((taskId: string) => {
+    runningTaskIdsRef.current.delete(taskId);
+    emaTrackerRef.current.remove(taskId);
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined }
+          : t
+      )
+    );
+    PlatformService.cancelDownload(taskId).catch(() => {});
+  }, []);
+
+  const handleRetryTask = useCallback((taskId: string) => {
+    runningTaskIdsRef.current.delete(taskId);
+    emaTrackerRef.current.remove(taskId);
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'pending',
+              progress: 0,
+              error: undefined,
+              stage: undefined,
+              speed: undefined,
+              eta: undefined
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const handleRemoveTask = useCallback((taskId: string) => {
+    const existing = tasksRef.current.find((t) => t.id === taskId);
+    runningTaskIdsRef.current.delete(taskId);
+    emaTrackerRef.current.remove(taskId);
+    if (existing?.status === 'downloading') {
+      PlatformService.cancelDownload(taskId).catch(() => {});
+    }
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+  }, []);
+
   const handleClearCompleted = () => {
-    setTasks((prev) => prev.filter((t) => t.status === 'downloading' || t.status === 'pending'));
+    setTasks((prev) => prev.filter((t) => t.status !== 'completed'));
     const liveT = translations[settingsRef.current.language || 'es'];
     showToast(liveT.app.clearedCompleted, 'success');
   };
@@ -402,7 +615,6 @@ export const App: React.FC = () => {
   };
 
   const handlePlayMedia = (task: DownloadTask, playlist?: DownloadTask[]) => {
-    // Only open the in-app player so it plays directly inside the application offline
     setPreviewModalTask(task);
     setPreviewPlaylist(playlist && playlist.length > 0 ? playlist : [task]);
   };
@@ -423,143 +635,151 @@ export const App: React.FC = () => {
   };
 
   const handleToggleTheme = () => {
+    document.body.classList.add('theme-transition');
+    if (themeTimerRef.current) {
+      clearTimeout(themeTimerRef.current);
+    }
+    themeTimerRef.current = setTimeout(() => {
+      document.body.classList.remove('theme-transition');
+      themeTimerRef.current = null;
+    }, 380);
     const nextTheme = getNextTheme(normalizeThemeMode(settingsRef.current.theme));
     handleSaveSettings({ ...settingsRef.current, theme: nextTheme });
   };
 
   return (
     <LanguageProvider language={activeLanguage} onChangeLanguage={handleChangeLanguage}>
-    <div className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans">
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed top-14 right-5 z-50 animate-slide-up">
-          <div
-            className={`flex items-center gap-3 px-4 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
-              toast.type === 'success'
-                ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
-                : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
-            }`}
-          >
-            {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            )}
-            <span className="text-xs font-semibold">{toast.message}</span>
-            <button
-              onClick={() => setToast(null)}
-              className="text-white/60 hover:text-white transition ml-2"
+      <div className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans">
+        {/* Toast Notification */}
+        {toast && (
+          <div className="fixed top-14 right-5 z-50 animate-slide-up">
+            <div
+              className={`flex items-center gap-3 px-4 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
+                toast.type === 'success'
+                  ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
+                  : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+              }`}
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span className="text-xs font-semibold">{toast.message}</span>
+              <button
+                onClick={dismissToast}
+                className="text-white/60 hover:text-white transition ml-2"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
+        )}
+
+        {/* Modern Compact Custom Title Bar */}
+        <TopNavbar platform={platform} globalSpeed={globalSpeed} />
+
+        {/* Main Workspace Layout */}
+        <div className="flex-1 flex overflow-hidden">
+          {/* Navigation Sidebar */}
+          <Sidebar
+            currentTab={currentTab}
+            onSelectTab={setCurrentTab}
+            queueCount={pendingCount}
+            theme={activeThemeMode}
+            onToggleTheme={handleToggleTheme}
+            engineStatus={engineStatus}
+          />
+
+          {/* Dynamic Viewport Container */}
+          <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 relative">
+            <div className="max-w-6xl mx-auto">
+              {currentTab === 'analyzer' && (
+                <AnalyzerView
+                  metadata={metadata}
+                  currentUrl={currentUrl}
+                  isLoading={isLoading}
+                  onSearch={handleSearch}
+                  onAddDownload={handleAddDownload}
+                  onAddPlaylistDownloads={handleAddPlaylistDownloads}
+                  downloadPath={settings.downloadPath}
+                  onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
+                  format={persistedFormat}
+                  onFormatChange={setPersistedFormat}
+                  quality={persistedQuality}
+                  onQualityChange={setPersistedQuality}
+                  codec={persistedCodec}
+                  onCodecChange={setPersistedCodec}
+                  customTitle={customTitle}
+                  onCustomTitleChange={setCustomTitle}
+                />
+              )}
+
+              {currentTab === 'queue' && (
+                <QueueView
+                  tasks={tasks}
+                  maxConcurrentDownloads={settings.maxConcurrentDownloads}
+                  onClearCompleted={handleClearCompleted}
+                  onCancelTask={handleCancelTask}
+                  onRetryTask={handleRetryTask}
+                  onRemoveTask={handleRemoveTask}
+                  onOpenLocation={handleOpenLocation}
+                  onPlayMedia={handlePlayMedia}
+                  onGoToAnalyzer={() => setCurrentTab('analyzer')}
+                />
+              )}
+
+              {currentTab === 'library' && (
+                <LibraryView
+                  completedTasks={completedTasks}
+                  downloadPath={settings.downloadPath}
+                  onOpenLocation={handleOpenLocation}
+                  onPlayMedia={handlePlayMedia}
+                  onGoToAnalyzer={() => setCurrentTab('analyzer')}
+                  onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
+                />
+              )}
+
+              {currentTab === 'settings' && (
+                <SettingsView
+                  settings={settings}
+                  theme={activeThemeMode}
+                  resolvedTheme={resolvedTheme}
+                  onToggleTheme={handleToggleTheme}
+                  onSave={handleSaveSettings}
+                  platform={platform}
+                  onShowToast={showToast}
+                  onEngineUpdated={refreshEngineStatus}
+                />
+              )}
+
+              {currentTab === 'about' && <AboutView />}
+            </div>
+          </main>
         </div>
-      )}
 
-      {/* Modern Compact Custom Title Bar */}
-      <TopNavbar
-        platform={platform}
-        globalSpeed={globalSpeed}
-      />
-
-      {/* Main Workspace Layout */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Navigation Sidebar */}
-        <Sidebar
-          currentTab={currentTab}
-          onSelectTab={setCurrentTab}
-          queueCount={pendingCount}
-          theme={activeThemeMode}
-          onToggleTheme={handleToggleTheme}
-        />
-
-        {/* Dynamic Viewport Container */}
-        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 relative">
-          <div className="max-w-6xl mx-auto">
-            {currentTab === 'analyzer' && (
-              <AnalyzerView
-                metadata={metadata}
-                currentUrl={currentUrl}
-                isLoading={isLoading}
-                onSearch={handleSearch}
-                onAddDownload={handleAddDownload}
-                onAddPlaylistDownloads={handleAddPlaylistDownloads}
-                downloadPath={settings.downloadPath}
-                onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
-                format={persistedFormat}
-                onFormatChange={setPersistedFormat}
-                quality={persistedQuality}
-                onQualityChange={setPersistedQuality}
-                codec={persistedCodec}
-                onCodecChange={setPersistedCodec}
-                customTitle={customTitle}
-                onCustomTitleChange={setCustomTitle}
-              />
-            )}
-
-            {currentTab === 'queue' && (
-              <QueueView
-                tasks={tasks}
-                maxConcurrentDownloads={settings.maxConcurrentDownloads}
-                onClearCompleted={handleClearCompleted}
-                onOpenLocation={handleOpenLocation}
-                onPlayMedia={handlePlayMedia}
-                onGoToAnalyzer={() => setCurrentTab('analyzer')}
-              />
-            )}
-
-            {currentTab === 'library' && (
-              <LibraryView
-                completedTasks={completedTasks}
-                downloadPath={settings.downloadPath}
-                onOpenLocation={handleOpenLocation}
-                onPlayMedia={handlePlayMedia}
-                onGoToAnalyzer={() => setCurrentTab('analyzer')}
-                onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
-              />
-            )}
-
-            {currentTab === 'settings' && (
-              <SettingsView
-                settings={settings}
-                theme={activeThemeMode}
-                resolvedTheme={resolvedTheme}
-                onToggleTheme={handleToggleTheme}
-                onSave={handleSaveSettings}
-                platform={platform}
-                onShowToast={showToast}
-              />
-            )}
-
-            {currentTab === 'about' && (
-              <AboutView />
-            )}
-          </div>
-        </main>
+        {/* In-App / System Media Playback Modal */}
+        {previewModalTask && (
+          <MediaModal
+            task={previewModalTask}
+            playlist={previewPlaylist}
+            onSelectTask={(nextTask) => setPreviewModalTask(nextTask)}
+            onClose={() => {
+              setPreviewModalTask(null);
+              setPreviewPlaylist([]);
+            }}
+            onPlayInSystem={(path) => {
+              if (path) {
+                PlatformService.playFile(path).catch((err) => {
+                  const liveT = translations[settingsRef.current.language || 'es'];
+                  showToast(extractErrorMessage(err, liveT.app.downloadStartError), 'error');
+                });
+              }
+            }}
+            onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
+          />
+        )}
       </div>
-
-      {/* In-App / System Media Playback Modal */}
-      {previewModalTask && (
-        <MediaModal
-          task={previewModalTask}
-          playlist={previewPlaylist}
-          onSelectTask={(nextTask) => setPreviewModalTask(nextTask)}
-          onClose={() => {
-            setPreviewModalTask(null);
-            setPreviewPlaylist([]);
-          }}
-          onPlayInSystem={(path) => {
-            if (path) {
-              PlatformService.playFile(path).catch((err) => {
-                const liveT = translations[settingsRef.current.language || 'es'];
-                showToast(extractErrorMessage(err, liveT.app.downloadStartError), 'error');
-              });
-            }
-          }}
-          onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
-        />
-      )}
-    </div>
     </LanguageProvider>
   );
 };

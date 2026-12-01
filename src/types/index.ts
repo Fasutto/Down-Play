@@ -53,7 +53,10 @@ export interface DownloadTask {
   qualityLabel?: string;
   codec?: VideoCodec;
   outputSubdir?: string;
-  status: 'pending' | 'downloading' | 'completed' | 'error';
+  customTitle?: string;
+  folderName?: string;
+  stage?: 'downloading' | 'merging';
+  status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
   progress: number;
   totalSize?: string;
   downloadedSize?: string;

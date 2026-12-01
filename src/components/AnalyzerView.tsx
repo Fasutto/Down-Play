@@ -41,6 +41,7 @@ interface AnalyzerViewProps {
   onAddDownload: (options: {
     url: string;
     title: string;
+    customTitle?: string;
     thumbnail: string;
     format: DownloadFormat;
     quality: VideoQuality;
@@ -220,9 +221,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       return;
     }
 
+    const trimmedCustom = customTitle.trim();
     onAddDownload({
       url: currentUrl || inputUrl.trim(),
-      title: customTitle.trim() || metadata.title,
+      title: trimmedCustom || metadata.title,
+      customTitle: trimmedCustom && trimmedCustom !== metadata.title ? trimmedCustom : undefined,
       thumbnail: metadata.thumbnail,
       format: format || 'video',
       quality: chosenQuality,
@@ -493,6 +496,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                           <img
                             src={entry.thumbnail}
                             alt={entry.title}
+                            loading="lazy"
                             className="w-10 h-6 rounded object-cover bg-black/40 flex-shrink-0"
                           />
                         )}

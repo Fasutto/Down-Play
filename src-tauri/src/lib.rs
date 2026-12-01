@@ -1,9 +1,9 @@
 pub mod downloader;
 pub mod media_protocol;
 
-use downloader::{DownloadOptions, VideoMetadata};
+use downloader::{DownloadOptions, EngineStatus, VideoMetadata};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -21,6 +21,7 @@ pub struct LibraryScanItem {
     pub ext: String,
     pub size_bytes: u64,
     pub created_at: u64,
+    pub folder_name: Option<String>,
 }
 
 #[tauri::command]
@@ -43,6 +44,17 @@ async fn start_download(
 }
 
 #[tauri::command]
+async fn cancel_download(task_id: String) -> Result<serde_json::Value, String> {
+    let killed = downloader::cancel_download_task(&task_id);
+    Ok(serde_json::json!({ "cancelled": true, "killedProcess": killed }))
+}
+
+#[tauri::command]
+async fn get_engine_status(app: AppHandle) -> Result<EngineStatus, String> {
+    Ok(downloader::get_engine_status(&app).await)
+}
+
+#[tauri::command]
 fn get_default_dir(app: AppHandle) -> Result<String, String> {
     let dir = app
         .path()
@@ -52,7 +64,14 @@ fn get_default_dir(app: AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_subdirs: bool) {
+fn collect_media_from_dir(
+    dir: &Path,
+    items: &mut Vec<LibraryScanItem>,
+    recurse_subdirs: bool,
+    subfolder_name: Option<&str>,
+    ffmpeg: Option<&Path>,
+    thumbs_cache_dir: Option<&Path>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -67,7 +86,18 @@ fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_
         let path = entry.path();
         if file_type.is_dir() && recurse_subdirs {
             if media_protocol::is_safe_user_dir(&path) {
-                collect_media_from_dir(&path, items, false);
+                let child_folder = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string());
+                collect_media_from_dir(
+                    &path,
+                    items,
+                    false,
+                    child_folder.as_deref(),
+                    ffmpeg,
+                    thumbs_cache_dir,
+                );
             }
             continue;
         }
@@ -119,6 +149,21 @@ fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_
             }
         }
 
+        if thumb_url.is_empty() {
+            if let Some(cache_dir) = thumbs_cache_dir {
+                if let Some(extracted) = downloader::extract_or_get_cached_thumbnail(
+                    ffmpeg,
+                    &path,
+                    cache_dir,
+                    is_video,
+                    meta.len(),
+                    created_at,
+                ) {
+                    thumb_url = media_protocol::to_local_media_url(&extracted);
+                }
+            }
+        }
+
         let ext_upper = ext_lower.to_uppercase();
         items.push(LibraryScanItem {
             id: format!("local_{created_at}_{}", items.len()),
@@ -135,23 +180,43 @@ fn collect_media_from_dir(dir: &Path, items: &mut Vec<LibraryScanItem>, recurse_
             ext: ext_upper,
             size_bytes: meta.len(),
             created_at,
+            folder_name: subfolder_name.map(|s| s.to_string()),
         });
     }
 }
 
 #[tauri::command]
-fn scan_library_folder(dir_path: String) -> Vec<LibraryScanItem> {
+async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibraryScanItem> {
     if dir_path.trim().is_empty() {
         return Vec::new();
     }
     let Ok(_canonical_root) = media_protocol::register_existing_root(Path::new(&dir_path)) else {
         return Vec::new();
     };
-    let dir = Path::new(&dir_path);
-    let mut items = Vec::new();
-    collect_media_from_dir(dir, &mut items, true);
-    items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    items
+    let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
+    let thumbs_cache_dir: Option<PathBuf> = app
+        .path()
+        .app_cache_dir()
+        .ok()
+        .map(|d| d.join("thumbs"))
+        .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
+
+    tokio::task::spawn_blocking(move || {
+        let dir = Path::new(&dir_path);
+        let mut items = Vec::new();
+        collect_media_from_dir(
+            dir,
+            &mut items,
+            true,
+            None,
+            ffmpeg.as_deref(),
+            thumbs_cache_dir.as_deref(),
+        );
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        items
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -185,6 +250,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_video_info,
             start_download,
+            cancel_download,
+            get_engine_status,
             get_default_dir,
             scan_library_folder,
             update_yt_dlp,
@@ -193,6 +260,9 @@ pub fn run() {
         .setup(|app| {
             if let Ok(dl_dir) = app.path().download_dir() {
                 let _ = media_protocol::register_existing_root(&dl_dir);
+            }
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("thumbs"));
             }
             if cfg!(debug_assertions) {
                 app.handle().plugin(

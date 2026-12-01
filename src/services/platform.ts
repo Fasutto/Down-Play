@@ -13,7 +13,15 @@ export interface DownloadProgressEvent {
   downloadedBytes?: number;
   totalBytes?: number;
   speedBytes?: number;
+  stage?: 'downloading' | 'merging';
 }
+
+export interface EngineStatusInfo {
+  ytDlpVersion: string | null;
+  ffmpegReady: boolean;
+}
+
+const webAbortControllers = new Map<string, AbortController>();
 
 function resolveSafeServerBase(serverUrl?: string): string {
   if (!serverUrl || serverUrl === 'http://localhost:4000') return '';
@@ -41,6 +49,7 @@ export class PlatformService {
     onProgress: (data: DownloadProgressEvent) => void;
     onComplete: (data: { taskId: string; filePath: string }) => void;
     onError: (data: { taskId: string; error: string }) => void;
+    onCancelled?: (data: { taskId: string }) => void;
   }): () => void {
     if (isTauri()) {
       const unlistenPromises = [
@@ -52,6 +61,9 @@ export class PlatformService {
         ),
         listen<{ taskId: string; error: string }>('download-error', (e) =>
           handlers.onError(e.payload)
+        ),
+        listen<{ taskId: string }>('download-cancelled', (e) =>
+          handlers.onCancelled?.(e.payload)
         )
       ];
       return () => {
@@ -60,6 +72,53 @@ export class PlatformService {
     }
 
     return () => {};
+  }
+
+  public static async getEngineStatus(): Promise<EngineStatusInfo> {
+    if (isTauri()) {
+      try {
+        return await invoke<EngineStatusInfo>('get_engine_status');
+      } catch {
+        return { ytDlpVersion: null, ffmpegReady: false };
+      }
+    }
+    try {
+      const res = await fetch('/api/engine-status');
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // ignore
+    }
+    return { ytDlpVersion: null, ffmpegReady: false };
+  }
+
+  public static async updateEngine(): Promise<string> {
+    if (isTauri()) {
+      return await invoke<string>('update_yt_dlp');
+    }
+    const res = await fetch('/api/update-engine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not update yt-dlp');
+    }
+    return data.message || '';
+  }
+
+  public static async cancelDownload(taskId: string): Promise<void> {
+    if (isTauri()) {
+      await invoke('cancel_download', { taskId }).catch(() => {});
+      return;
+    }
+    const controller = webAbortControllers.get(taskId);
+    if (controller) {
+      controller.abort();
+      webAbortControllers.delete(taskId);
+    }
   }
 
   public static async openExternalUrl(url: string): Promise<void> {
@@ -128,7 +187,8 @@ export class PlatformService {
     settings?: {
       speedLimit?: string;
       embedMetadata?: boolean;
-    }
+    },
+    onCancelled?: () => void
   ): Promise<void> {
     if (this.getPlatform() === 'tauri') {
       await invoke('start_download', {
@@ -140,7 +200,8 @@ export class PlatformService {
           quality: task.quality,
           codec: task.codec || 'H264',
           speedLimit: settings?.speedLimit,
-          embedMetadata: settings?.embedMetadata
+          embedMetadata: settings?.embedMetadata,
+          customTitle: task.customTitle
         }
       });
       return;
@@ -148,69 +209,84 @@ export class PlatformService {
 
     const base = resolveSafeServerBase(serverUrl);
     const endpoint = base ? `${base}/api/download` : `/api/download`;
+    const controller = new AbortController();
+    webAbortControllers.set(task.id, controller);
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url: task.url,
-        format: task.format,
-        quality: task.quality,
-        codec: task.codec || 'H264',
-        outputDir,
-        speedLimit: settings?.speedLimit,
-        embedMetadata: settings?.embedMetadata
-      })
-    });
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          url: task.url,
+          format: task.format,
+          quality: task.quality,
+          codec: task.codec || 'H264',
+          outputDir,
+          speedLimit: settings?.speedLimit,
+          embedMetadata: settings?.embedMetadata,
+          customTitle: task.customTitle
+        })
+      });
 
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ error: 'Error al contactar con el servidor de descarga' }));
-      const msg = err.error || 'Error al iniciar descarga';
-      if (onError) onError(msg);
-      throw new Error(msg);
-    }
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({ error: 'Error al contactar con el servidor de descarga' }));
+        const msg = err.error || 'Error al iniciar descarga';
+        if (onError) onError(msg);
+        throw new Error(msg);
+      }
 
-    if (!response.body) {
-      if (onComplete) onComplete(outputDir);
-      return;
-    }
+      if (!response.body) {
+        if (onComplete) onComplete(outputDir);
+        return;
+      }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() || '';
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
 
-      for (const part of parts) {
-        const line = part.trim();
-        if (line.startsWith('data: ')) {
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.type === 'progress' && onProgress) {
-              onProgress({
-                progress: data.progress,
-                speed: data.speed || '',
-                eta: data.eta || '',
-                downloadedBytes: data.downloadedBytes,
-                totalBytes: data.totalBytes,
-                speedBytes: data.speedBytes,
-              });
-            } else if (data.type === 'complete' && onComplete) {
-              onComplete(data.filePath || outputDir);
-            } else if (data.type === 'error' && onError) {
-              onError(data.error);
+        for (const part of parts) {
+          const line = part.trim();
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (data.type === 'progress' && onProgress) {
+                onProgress({
+                  progress: data.progress,
+                  speed: data.speed || '',
+                  eta: data.eta || '',
+                  downloadedBytes: data.downloadedBytes,
+                  totalBytes: data.totalBytes,
+                  speedBytes: data.speedBytes,
+                  stage: data.stage,
+                });
+              } else if (data.type === 'complete' && onComplete) {
+                onComplete(data.filePath || outputDir);
+              } else if (data.type === 'error' && onError) {
+                onError(data.error);
+              }
+            } catch (e) {
+              console.warn('Error parsing SSE event:', e);
             }
-          } catch (e) {
-            console.warn('Error parsing SSE event:', e);
           }
         }
       }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        if (onCancelled) onCancelled();
+        return;
+      }
+      throw err;
+    } finally {
+      webAbortControllers.delete(task.id);
     }
   }
 

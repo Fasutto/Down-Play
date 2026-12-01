@@ -4,6 +4,29 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.0.1]` — `chang_dev` Branch
+
+### Added
+- **Queue controls**: Cancel (kills the full `yt-dlp`/`ffmpeg` process tree), Retry and Remove buttons; new `cancelled` status and a `Merging...` stage while audio/video are muxed.
+- **Persistent queue**: pending, failed, cancelled and completed tasks survive app restarts (`localStorage`).
+- **Library playlist view**: toggle between *Flatten* and *By playlist*; playlist folder cards with cover, item count, **Play playlist** and drill-down. Folder badges in flatten mode.
+- **Cached library thumbnails**: generated once with `ffmpeg` (480px JPEG) into the app cache instead of decoding every video on each scan.
+- **Real engine status**: sidebar shows the installed `yt-dlp` version and FFmpeg availability.
+- **Custom file names** for single downloads are now honored by the backend.
+
+### Changed
+- **Settings auto-save** on every change (manual *Save changes* button removed).
+- Monotonic two-pass progress (video 0–90%, audio 90–99%) so the bar no longer resets mid-download.
+- Library scan runs off the main thread (`spawn_blocking`) and recurses one level into playlist subfolders.
+- Scheduler no longer re-runs on every progress tick; toast timers no longer overlap.
+- Theme transitions only animate during a theme switch; removed per-row `backdrop-filter` for smoother scrolling.
+- Window controls are hidden in web mode; Light Mode contrast fixes for scrollbar, speed pill, About tooltip and audio player.
+
+### Removed
+- Unused Capacitor, `plugin-deep-link`, `plugin-shell` dependencies and `capacitor.config.ts`.
+
+---
+
 ## `[1.0.0]` — `chang_dev` Branch
 
 ### Added

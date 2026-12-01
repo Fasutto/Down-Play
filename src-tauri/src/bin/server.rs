@@ -1,10 +1,10 @@
 use app_lib::downloader::{
     PROGRESS_TEMPLATE, build_format_filter, build_format_sort, find_in_system_path, parse_metadata,
-    parse_progress_line, validate_http_url, validate_speed_limit,
+    parse_progress_line, sanitize_filename, validate_http_url, validate_speed_limit,
 };
 use app_lib::media_protocol::{
     canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
-    mime_type_for, register_existing_root,
+    is_safe_user_dir, mime_type_for, register_existing_root,
 };
 use axum::{
     Router,
@@ -73,6 +73,7 @@ struct DownloadRequest {
     output_dir: Option<String>,
     speed_limit: Option<String>,
     embed_metadata: Option<bool>,
+    custom_title: Option<String>,
 }
 
 fn default_downloads_dir() -> PathBuf {
@@ -153,6 +154,26 @@ async fn security_guard(req: Request, next: Next) -> Response {
 
 async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
+}
+
+async fn engine_status() -> impl IntoResponse {
+    let ffmpeg_ready = resolve_bin("ffmpeg").is_some();
+    let yt_dlp_version = if let Some(yt_dlp) = resolve_bin("yt-dlp") {
+        new_cmd(&yt_dlp)
+            .args(["--version"])
+            .output()
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    Json(serde_json::json!({
+        "ytDlpVersion": yt_dlp_version,
+        "ffmpegReady": ffmpeg_ready
+    }))
 }
 
 async fn info(Query(q): Query<InfoQuery>) -> Response {
@@ -258,7 +279,11 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         }
         let target_dir = raw_target_dir;
 
-        let template = Path::new(&target_dir).join("%(title)s.%(ext)s");
+        let custom_stem = req.custom_title.as_deref().and_then(sanitize_filename);
+        let template = match custom_stem {
+            Some(ref stem) => Path::new(&target_dir).join(format!("{stem}.%(ext)s")),
+            None => Path::new(&target_dir).join("%(title)s.%(ext)s"),
+        };
 
         let mut args = vec![
             "--newline".to_string(),
@@ -269,12 +294,16 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             PROGRESS_TEMPLATE.to_string(),
             "--no-playlist".to_string(),
             "--windows-filenames".to_string(),
-            "--restrict-filenames".to_string(),
+        ];
+        if custom_stem.is_none() {
+            args.push("--restrict-filenames".to_string());
+        }
+        args.extend([
             "--trim-filenames".to_string(),
             "150".to_string(),
             "--output".to_string(),
             template.to_string_lossy().to_string(),
-        ];
+        ]);
 
         if let Some(ffmpeg_path) = ffmpeg {
             args.push("--ffmpeg-location".to_string());
@@ -331,19 +360,49 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             return;
         };
 
+        let is_audio = req.format.as_deref() == Some("audio");
         let mut last_path = String::new();
+        let mut stream_pass: u32 = 0;
+        let mut max_progress: f64 = 0.0;
         if let Some(so) = child.stdout.take() {
             let mut lines = BufReader::new(so).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(parsed) = parse_progress_line(&line) {
+                if line.starts_with("[download] Destination: ") {
+                    stream_pass = stream_pass.saturating_add(1);
+                }
+                if line.starts_with("[Merger]")
+                    || line.starts_with("[ExtractAudio]")
+                    || line.starts_with("[EmbedThumbnail]")
+                    || line.starts_with("[Metadata]")
+                {
+                    max_progress = max_progress.max(99.0);
                     let payload = serde_json::json!({
                         "type": "progress",
-                        "progress": parsed.progress,
+                        "progress": max_progress,
+                        "speed": "",
+                        "eta": "",
+                        "stage": "merging",
+                    });
+                    let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+                }
+                if let Some(parsed) = parse_progress_line(&line) {
+                    let scaled = if is_audio {
+                        parsed.progress * 0.98
+                    } else if stream_pass <= 1 {
+                        parsed.progress * 0.90
+                    } else {
+                        90.0 + parsed.progress * 0.09
+                    };
+                    max_progress = max_progress.max(scaled.min(99.0));
+                    let payload = serde_json::json!({
+                        "type": "progress",
+                        "progress": max_progress,
                         "speed": parsed.speed,
                         "eta": parsed.eta,
                         "downloadedBytes": parsed.downloaded_bytes,
                         "totalBytes": parsed.total_bytes,
                         "speedBytes": parsed.speed_bytes,
+                        "stage": "downloading",
                     });
                     let _ = tx
                         .send(Ok(Event::default().data(payload.to_string())))
@@ -382,26 +441,31 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
     Sse::new(ReceiverStream::new(rx)).keep_alive(KeepAlive::default())
 }
 
-async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
-    let dir_path = q
-        .dir
-        .filter(|d| !d.trim().is_empty())
-        .unwrap_or_else(|| default_downloads_dir().to_string_lossy().to_string());
-
-    let Ok(canonical_dir) = register_existing_root(Path::new(&dir_path)) else {
-        return Json(Vec::<serde_json::Value>::new());
+fn scan_server_dir(
+    dir: &Path,
+    items: &mut Vec<serde_json::Value>,
+    recurse_subdirs: bool,
+    folder_name: Option<&str>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    let Ok(entries) = std::fs::read_dir(&canonical_dir) else {
-        return Json(Vec::<serde_json::Value>::new());
-    };
-
-    let mut items = Vec::new();
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_symlink() || !ft.is_file() {
+        if ft.is_symlink() {
             continue;
         }
         let path = entry.path();
+        if ft.is_dir() && recurse_subdirs {
+            if is_safe_user_dir(&path) {
+                let sub = path.file_name().and_then(|s| s.to_str()).map(|s| s.to_string());
+                scan_server_dir(&path, items, false, sub.as_deref());
+            }
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -428,8 +492,23 @@ async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
             "ext": ext.to_uppercase(),
             "sizeBytes": meta.len(),
             "createdAt": created_at,
+            "folderName": folder_name,
         }));
     }
+}
+
+async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
+    let dir_path = q
+        .dir
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| default_downloads_dir().to_string_lossy().to_string());
+
+    let Ok(canonical_dir) = register_existing_root(Path::new(&dir_path)) else {
+        return Json(Vec::<serde_json::Value>::new());
+    };
+
+    let mut items = Vec::new();
+    scan_server_dir(&canonical_dir, &mut items, true, None);
     Json(items)
 }
 
@@ -556,6 +635,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/api/health", get(health))
+        .route("/api/engine-status", get(engine_status))
         .route("/api/info", get(info))
         .route("/api/download", post(download))
         .route("/api/library", get(library))

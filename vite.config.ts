@@ -2,7 +2,8 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import crypto from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -197,9 +198,66 @@ function ytDownloaderApiPlugin(): Plugin {
         }
       };
 
+      const thumbsCacheDir = path.join(os.tmpdir(), 'downplay-thumbs');
+      try {
+        fs.mkdirSync(thumbsCacheDir, { recursive: true });
+        allowedRoots.add(fs.realpathSync(thumbsCacheDir));
+      } catch {
+        // ignore if tmpdir unavailable
+      }
+
       if (fs.existsSync(defaultDownloads)) {
         registerAllowedRoot(defaultDownloads);
       }
+
+      server.middlewares.use('/api/engine-status', (req, res) => {
+        if (!checkLocalRequest(req, res, false)) return;
+        let ytDlpVersion: string | null = null;
+        if (ytDlpPath) {
+          try {
+            const out = spawnSync(ytDlpPath, ['--version'], { timeout: 4000, encoding: 'utf8' });
+            if (out.status === 0 && out.stdout) {
+              ytDlpVersion = out.stdout.trim();
+            }
+          } catch {}
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ytDlpVersion, ffmpegReady: Boolean(ffmpegPath) }));
+      });
+
+      server.middlewares.use('/api/update-engine', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        if (!ytDlpPath) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'No se encontró el binario yt-dlp' }));
+          return;
+        }
+        const proc = spawn(ytDlpPath, ['-U'], {
+          env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+        });
+        let stdout = '';
+        let stderr = '';
+        proc.stdout.on('data', (d) => (stdout += d.toString()));
+        proc.stderr.on('data', (d) => (stderr += d.toString()));
+        proc.on('close', (code) => {
+          res.setHeader('Content-Type', 'application/json');
+          if (code === 0) {
+            res.statusCode = 200;
+            const lines = stdout.trim().split('\n').filter(Boolean);
+            res.end(JSON.stringify({ message: lines[lines.length - 1] || 'yt-dlp actualizado.' }));
+          } else {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: stderr.trim() || stdout.trim() || 'Error actualizando yt-dlp' }));
+          }
+        });
+      });
 
       // Middleware for /api/info
       server.middlewares.use('/api/info', (req, res) => {
@@ -640,14 +698,14 @@ function ytDownloaderApiPlugin(): Plugin {
           const audioExts = ['.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg'];
           const items: any[] = [];
 
-          const scanDir = (currentDir: string, recurseSubdirs: boolean) => {
+          const scanDir = (currentDir: string, recurseSubdirs: boolean, subfolderName?: string) => {
             const entries = fs.readdirSync(currentDir, { withFileTypes: true });
             for (const entry of entries) {
               if (entry.isSymbolicLink()) continue;
               const fullPath = path.join(currentDir, entry.name);
               if (entry.isDirectory() && recurseSubdirs) {
                 if (isSafeUserDir(fullPath)) {
-                  scanDir(fullPath, false);
+                  scanDir(fullPath, false, entry.name);
                 }
                 continue;
               }
@@ -670,6 +728,33 @@ function ytDownloaderApiPlugin(): Plugin {
                     }
                   }
 
+                  if (!thumbUrl && ffmpegPath) {
+                    const hash = crypto
+                      .createHash('sha1')
+                      .update(`${fullPath}|${stat.size}|${Math.floor(stat.mtimeMs)}`)
+                      .digest('hex')
+                      .slice(0, 16);
+                    const cachedJpg = path.join(thumbsCacheDir, `thumb_${hash}.jpg`);
+                    const missFile = path.join(thumbsCacheDir, `thumb_${hash}.miss`);
+                    if (fs.existsSync(cachedJpg) && fs.statSync(cachedJpg).size > 0) {
+                      thumbUrl = `/api/stream?path=${encodeURIComponent(cachedJpg)}`;
+                    } else if (!fs.existsSync(missFile)) {
+                      const ffArgs = ['-y', '-loglevel', 'error'];
+                      if (isVideo) ffArgs.push('-ss', '1');
+                      ffArgs.push('-i', fullPath, '-an', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2", '-q:v', '5', cachedJpg);
+                      try {
+                        const r = spawnSync(ffmpegPath, ffArgs, { timeout: 5000, stdio: 'ignore' });
+                        if (r.status === 0 && fs.existsSync(cachedJpg) && fs.statSync(cachedJpg).size > 0) {
+                          thumbUrl = `/api/stream?path=${encodeURIComponent(cachedJpg)}`;
+                        } else {
+                          fs.writeFileSync(missFile, '');
+                        }
+                      } catch {
+                        // ignore extraction errors
+                      }
+                    }
+                  }
+
                   items.push({
                     id: `local_${stat.ino || Math.random().toString(36).slice(2, 11)}_${stat.mtimeMs}_${items.length}`,
                     title: cleanTitle,
@@ -680,7 +765,8 @@ function ytDownloaderApiPlugin(): Plugin {
                     quality: isVideo ? ext.replace('.', '').toUpperCase() : 'Audio',
                     ext: ext.replace('.', '').toUpperCase(),
                     sizeBytes: stat.size,
-                    createdAt: stat.mtimeMs
+                    createdAt: stat.mtimeMs,
+                    folderName: subfolderName
                   });
                 }
               }
@@ -720,7 +806,8 @@ function ytDownloaderApiPlugin(): Plugin {
               codec = 'H264',
               outputDir,
               speedLimit,
-              embedMetadata
+              embedMetadata,
+              customTitle
             } = JSON.parse(body);
 
             if (!isValidHttpUrl(url)) {
@@ -749,7 +836,19 @@ function ytDownloaderApiPlugin(): Plugin {
               return;
             }
 
-            const outputTemplate = path.join(targetDir, '%(title)s.%(ext)s');
+            const sanitizedCustomStem =
+              typeof customTitle === 'string'
+                ? customTitle
+                    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .replace(/[. ]+$/g, '')
+                    .slice(0, 140)
+                : '';
+
+            const outputTemplate = sanitizedCustomStem && sanitizedCustomStem !== '.' && sanitizedCustomStem !== '..'
+              ? path.join(targetDir, `${sanitizedCustomStem}.%(ext)s`)
+              : path.join(targetDir, '%(title)s.%(ext)s');
 
             res.writeHead(200, {
               'Content-Type': 'text/event-stream',
@@ -772,7 +871,7 @@ function ytDownloaderApiPlugin(): Plugin {
               '--progress-template', progressTemplate,
               '--no-playlist',
               '--windows-filenames',
-              '--restrict-filenames',
+              ...(sanitizedCustomStem ? [] : ['--restrict-filenames']),
               '--trim-filenames', '150',
               '--output', outputTemplate
             ];
@@ -816,6 +915,9 @@ function ytDownloaderApiPlugin(): Plugin {
             });
             let stderr = '';
             let savedPath = '';
+            let streamPass = 0;
+            let maxProgress = 0;
+            const isAudio = format === 'audio';
 
             proc.on('error', (err) => {
               sendEvent({
@@ -832,6 +934,26 @@ function ytDownloaderApiPlugin(): Plugin {
               for (const line of lines) {
                 const trimmed = line.trim();
                 if (!trimmed) continue;
+
+                if (trimmed.startsWith('[download] Destination:')) {
+                  streamPass += 1;
+                }
+
+                if (
+                  trimmed.startsWith('[Merger]') ||
+                  trimmed.startsWith('[ExtractAudio]') ||
+                  trimmed.startsWith('[EmbedThumbnail]') ||
+                  trimmed.startsWith('[Metadata]')
+                ) {
+                  maxProgress = Math.max(maxProgress, 99);
+                  sendEvent({
+                    type: 'progress',
+                    progress: maxProgress,
+                    speed: '',
+                    eta: '',
+                    stage: 'merging'
+                  });
+                }
 
                 const pipeIdx = trimmed.indexOf('DOWNPLAY_PROGRESS|');
                 if (pipeIdx !== -1) {
@@ -851,10 +973,16 @@ function ytDownloaderApiPlugin(): Plugin {
                     const etaSecs = parseIntOpt(parts[4]);
                     const pctRaw = parseFloat(parts[5].replace('%', '').trim());
 
-                    let progress = Number.isFinite(pctRaw) ? Math.min(pctRaw, 100) : 0;
-                    if (progress <= 0 && downloadedBytes && totalBytes) {
-                      progress = Math.min((downloadedBytes / totalBytes) * 100, 100);
+                    let rawProgress = Number.isFinite(pctRaw) ? Math.min(pctRaw, 100) : 0;
+                    if (rawProgress <= 0 && downloadedBytes && totalBytes) {
+                      rawProgress = Math.min((downloadedBytes / totalBytes) * 100, 100);
                     }
+                    const scaled = isAudio
+                      ? rawProgress * 0.98
+                      : streamPass <= 1
+                        ? rawProgress * 0.9
+                        : 90 + rawProgress * 0.09;
+                    maxProgress = Math.max(maxProgress, Math.min(scaled, 99));
 
                     const speedStr = speedBytes
                       ? speedBytes >= 1048576
@@ -867,12 +995,13 @@ function ytDownloaderApiPlugin(): Plugin {
 
                     sendEvent({
                       type: 'progress',
-                      progress,
+                      progress: maxProgress,
                       speed: speedStr,
                       eta: etaStr,
                       downloadedBytes,
                       totalBytes,
-                      speedBytes
+                      speedBytes,
+                      stage: 'downloading'
                     });
                     continue;
                   }
@@ -927,7 +1056,11 @@ function ytDownloaderApiPlugin(): Plugin {
             res.on('close', () => {
               if (!res.writableEnded) {
                 try {
-                  proc.kill();
+                  if (process.platform === 'win32' && proc.pid) {
+                    spawn('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore' });
+                  } else {
+                    proc.kill('SIGKILL');
+                  }
                 } catch {}
               }
             });

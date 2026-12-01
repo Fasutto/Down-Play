@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
-import { Folder, Save, Sliders, RefreshCw, Languages } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import React, { useState, useEffect } from 'react';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages } from 'lucide-react';
 import { AppSettings, Language, PlatformType, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
@@ -16,6 +15,7 @@ interface SettingsViewProps {
   onSave: (newSettings: AppSettings) => void;
   platform: PlatformType;
   onShowToast: (message: string, type: 'success' | 'error') => void;
+  onEngineUpdated?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -24,49 +24,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   resolvedTheme,
   onToggleTheme,
   onSave,
-  onShowToast
+  onShowToast,
+  onEngineUpdated
 }) => {
   const { language, setLanguage, t } = useLanguage();
 
   const initialSpeed = parseSpeedLimit(settings.speedLimit);
-  const [downloadPath, setDownloadPath] = useState(settings.downloadPath || '');
-  const [concurrent, setConcurrent] = useState(settings.maxConcurrentDownloads ?? 5);
   const [isSpeedUnlimited, setIsSpeedUnlimited] = useState(initialSpeed.isUnlimited);
   const [speedAmount, setSpeedAmount] = useState(initialSpeed.amount);
   const [speedUnit, setSpeedUnit] = useState<SpeedUnit>(initialSpeed.unit);
   const [isUpdatingEngine, setIsUpdatingEngine] = useState(false);
 
-  const handleUpdateEngine = async () => {
-    if (isUpdatingEngine) return;
-    setIsUpdatingEngine(true);
-    try {
-      const msg = await invoke<string>('update_yt_dlp');
-      onShowToast(msg || t.settings.engineUpdatedToast, 'success');
-    } catch (err) {
-      onShowToast(typeof err === 'string' ? err : t.settings.engineUpdateErrorToast, 'error');
-    } finally {
-      setIsUpdatingEngine(false);
+  useEffect(() => {
+    const parsed = parseSpeedLimit(settings.speedLimit);
+    setIsSpeedUnlimited(parsed.isUnlimited);
+    if (!parsed.isUnlimited) {
+      setSpeedAmount(parsed.amount);
+      setSpeedUnit(parsed.unit);
     }
-  };
-  const [embedMetadata, setEmbedMetadata] = useState(settings.embedMetadata ?? true);
+  }, [settings.speedLimit]);
 
-  const handlePickFolder = async () => {
-    const selected = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
-    if (selected) setDownloadPath(selected);
-  };
+  const downloadPath = settings.downloadPath || '';
+  const concurrent = settings.maxConcurrentDownloads ?? 5;
+  const embedMetadata = settings.embedMetadata ?? true;
 
-  const handleSaveAll = () => {
-    const normalizedSpeedLimit = serializeSpeedLimit(isSpeedUnlimited, speedAmount, speedUnit);
+  const savePatch = (patch: Partial<AppSettings>) => {
     onSave({
       ...settings,
       language,
       theme,
-      downloadPath,
-      maxConcurrentDownloads: concurrent,
-      speedLimit: normalizedSpeedLimit,
-      embedMetadata
+      ...patch
     });
-    onShowToast(t.settings.savedToast, 'success');
+  };
+
+  const handleUpdateEngine = async () => {
+    if (isUpdatingEngine) return;
+    setIsUpdatingEngine(true);
+    try {
+      const msg = await PlatformService.updateEngine();
+      onEngineUpdated?.();
+      onShowToast(msg || t.settings.engineUpdatedToast, 'success');
+    } catch (err: unknown) {
+      const msg =
+        typeof err === 'string'
+          ? err
+          : err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
+            ? (err as { message: string }).message
+            : t.settings.engineUpdateErrorToast;
+      onShowToast(msg || t.settings.engineUpdateErrorToast, 'error');
+    } finally {
+      setIsUpdatingEngine(false);
+    }
+  };
+
+  const handlePickFolder = async () => {
+    const selected = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
+    if (selected) {
+      savePatch({ downloadPath: selected });
+    }
   };
 
   const resolvedThemeLabel =
@@ -153,7 +168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <label className="text-xs text-slate-400">{t.settings.concurrentLabel}</label>
             <select
               value={concurrent}
-              onChange={(e) => setConcurrent(Number(e.target.value))}
+              onChange={(e) => savePatch({ maxConcurrentDownloads: Number(e.target.value) })}
               className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none"
             >
               <option value={0} className="bg-[#12141c] text-white">{t.settings.unlimited}</option>
@@ -170,7 +185,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setIsSpeedUnlimited(!isSpeedUnlimited)}
+                onClick={() => {
+                  const nextUnlimited = !isSpeedUnlimited;
+                  setIsSpeedUnlimited(nextUnlimited);
+                  savePatch({
+                    speedLimit: serializeSpeedLimit(nextUnlimited, speedAmount, speedUnit)
+                  });
+                }}
                 className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors flex-shrink-0 ${
                   isSpeedUnlimited
                     ? 'bg-rose-500/20 border-rose-500/60 text-white'
@@ -187,17 +208,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={isSpeedUnlimited ? '' : speedAmount}
                 onChange={(e) => {
                   const val = e.target.value;
+                  const nextUnlimited = val.trim() === '';
                   setSpeedAmount(val);
-                  if (val.trim() !== '') {
-                    setIsSpeedUnlimited(false);
-                  }
+                  setIsSpeedUnlimited(nextUnlimited);
+                  savePatch({
+                    speedLimit: serializeSpeedLimit(nextUnlimited, val, speedUnit)
+                  });
                 }}
                 className="w-full min-w-0 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
               />
               <select
                 value={speedUnit}
                 disabled={isSpeedUnlimited}
-                onChange={(e) => setSpeedUnit(e.target.value as SpeedUnit)}
+                onChange={(e) => {
+                  const nextUnit = e.target.value as SpeedUnit;
+                  setSpeedUnit(nextUnit);
+                  savePatch({
+                    speedLimit: serializeSpeedLimit(isSpeedUnlimited, speedAmount, nextUnit)
+                  });
+                }}
                 className="px-2.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none disabled:opacity-50"
               >
                 <option value="mb" className="bg-[#12141c] text-white">MB/s</option>
@@ -216,7 +245,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="checkbox"
               checked={embedMetadata}
-              onChange={(e) => setEmbedMetadata(e.target.checked)}
+              onChange={(e) => savePatch({ embedMetadata: e.target.checked })}
               className="w-4 h-4 accent-rose-500"
             />
           </label>
@@ -242,14 +271,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
-      <button
-        type="button"
-        onClick={handleSaveAll}
-        className="btn-action-primary w-full py-3 text-sm gap-2"
-      >
-        <Save className="w-4 h-4" />
-        <span>{t.settings.saveChanges}</span>
-      </button>
+      <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400 pt-1">
+        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+        <span>{t.settings.autoSavedHint}</span>
+      </div>
     </div>
   );
 };

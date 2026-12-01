@@ -1,9 +1,11 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader as StdBufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command;
 use tokio::sync::RwLock as AsyncRwLock;
@@ -60,6 +62,7 @@ pub struct DownloadOptions {
     pub codec: Option<String>,
     pub speed_limit: Option<String>,
     pub embed_metadata: Option<bool>,
+    pub custom_title: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -72,6 +75,7 @@ pub struct DownloadProgressPayload {
     pub downloaded_bytes: Option<u64>,
     pub total_bytes: Option<u64>,
     pub speed_bytes: Option<f64>,
+    pub stage: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -88,10 +92,167 @@ pub struct DownloadErrorPayload {
     pub error: String,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadCancelledPayload {
+    pub task_id: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub yt_dlp_version: Option<String>,
+    pub ffmpeg_ready: bool,
+}
+
 static YT_DLP_LOCK: OnceLock<Arc<AsyncRwLock<()>>> = OnceLock::new();
+static ACTIVE_PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+static CANCELLED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
     YT_DLP_LOCK.get_or_init(|| Arc::new(AsyncRwLock::new(())))
+}
+
+fn active_pids() -> &'static Mutex<HashMap<String, u32>> {
+    ACTIVE_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cancelled_tasks() -> &'static Mutex<HashSet<String>> {
+    CANCELLED_TASKS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn sanitize_filename(name: &str) -> Option<String> {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_end_matches(['.', ' '])
+        .chars()
+        .take(140)
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+pub fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = StdCommand::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = StdCommand::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+pub fn cancel_download_task(task_id: &str) -> bool {
+    if let Ok(mut set) = cancelled_tasks().lock() {
+        set.insert(task_id.to_string());
+    }
+    let pid_opt = active_pids()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(task_id));
+    if let Some(pid) = pid_opt {
+        kill_process_tree(pid);
+        true
+    } else {
+        false
+    }
+}
+
+pub async fn get_engine_status(app: &AppHandle) -> EngineStatus {
+    let ffmpeg_ready = resolve_binary_path(app, "ffmpeg").is_some();
+    let yt_dlp_version = if let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") {
+        new_command(&yt_dlp)
+            .args(["--version"])
+            .output()
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    EngineStatus {
+        yt_dlp_version,
+        ffmpeg_ready,
+    }
+}
+
+pub fn extract_or_get_cached_thumbnail(
+    ffmpeg: Option<&Path>,
+    media_path: &Path,
+    cache_dir: &Path,
+    is_video: bool,
+    size_bytes: u64,
+    created_at: u64,
+) -> Option<PathBuf> {
+    let mut hasher = DefaultHasher::new();
+    media_path.to_string_lossy().hash(&mut hasher);
+    size_bytes.hash(&mut hasher);
+    created_at.hash(&mut hasher);
+    let key = format!("thumb_{:016x}", hasher.finish());
+
+    let jpg_path = cache_dir.join(format!("{key}.jpg"));
+    if jpg_path.is_file() {
+        if let Ok(meta) = jpg_path.metadata() {
+            if meta.len() > 0 {
+                return Some(jpg_path);
+            }
+        }
+    }
+
+    let miss_marker = cache_dir.join(format!("{key}.miss"));
+    if miss_marker.exists() {
+        return None;
+    }
+
+    let ffmpeg_bin = ffmpeg?;
+    let mut cmd = new_std_command(ffmpeg_bin);
+    cmd.arg("-y").arg("-loglevel").arg("error");
+    if is_video {
+        cmd.args(["-ss", "1"]);
+    }
+    cmd.arg("-i")
+        .arg(media_path)
+        .args(["-an", "-frames:v", "1", "-vf", "scale='min(480,iw)':-2", "-q:v", "5"])
+        .arg(&jpg_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    if let Ok(status) = cmd.status() {
+        if status.success() && jpg_path.is_file() {
+            if let Ok(meta) = jpg_path.metadata() {
+                if meta.len() > 0 {
+                    return Some(jpg_path);
+                }
+            }
+        }
+    }
+
+    let _ = std::fs::write(miss_marker, b"");
+    None
 }
 
 /// Validates that a URL uses http:// or https://, does not start with '-', and contains no control chars.
@@ -791,15 +952,36 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         }
         let output_dir = raw_output_dir;
 
-        let raw_template = Path::new(&output_dir).join("%(title)s.%(ext)s");
-
+        let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
-        let unique_template = resolve_unique_output_template(
-            &yt_dlp,
-            &raw_template.to_string_lossy(),
-            &clean_url,
-            is_audio,
-        );
+
+        let unique_template = if let Some(ref stem) = custom_stem {
+            let parent = Path::new(&output_dir);
+            let ext = if is_audio { "mp3" } else { "mp4" };
+            let initial = parent.join(format!("{stem}.{ext}"));
+            if !initial.exists() {
+                parent.join(format!("{stem}.%(ext)s")).to_string_lossy().to_string()
+            } else {
+                let mut chosen = parent.join(format!("{stem}.%(ext)s")).to_string_lossy().to_string();
+                for n in 1..=999 {
+                    let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
+                    let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
+                    if !cand_mp4.exists() && !cand_mp3.exists() {
+                        chosen = parent.join(format!("{stem} ({n}).%(ext)s")).to_string_lossy().to_string();
+                        break;
+                    }
+                }
+                chosen
+            }
+        } else {
+            let raw_template = Path::new(&output_dir).join("%(title)s.%(ext)s");
+            resolve_unique_output_template(
+                &yt_dlp,
+                &raw_template.to_string_lossy(),
+                &clean_url,
+                is_audio,
+            )
+        };
 
         let mut args: Vec<String> = vec![
             "--no-warnings".into(),
@@ -813,12 +995,16 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "--concurrent-fragments".into(),
             "4".into(),
             "--windows-filenames".into(),
-            "--restrict-filenames".into(),
+        ];
+        if custom_stem.is_none() {
+            args.push("--restrict-filenames".into());
+        }
+        args.extend([
             "--trim-filenames".into(),
             "150".into(),
             "--output".into(),
             unique_template,
-        ];
+        ]);
 
         if let Some(ffmpeg_path) = ffmpeg {
             args.push("--ffmpeg-location".into());
@@ -866,6 +1052,19 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
         let _ = tokio::task::spawn_blocking(move || {
             let _hold_lock = read_guard;
+
+            if cancelled_tasks()
+                .lock()
+                .map(|mut set| set.remove(&task_id))
+                .unwrap_or(false)
+            {
+                let _ = app_clone.emit(
+                    "download-cancelled",
+                    DownloadCancelledPayload { task_id },
+                );
+                return;
+            }
+
             let mut child = match new_std_command(&yt_dlp)
                 .args(&args)
                 .stdin(Stdio::null())
@@ -886,6 +1085,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 }
             };
 
+            let pid = child.id();
+            if let Ok(mut map) = active_pids().lock() {
+                map.insert(task_id.clone(), pid);
+            }
+            if cancelled_tasks()
+                .lock()
+                .map(|set| set.contains(&task_id))
+                .unwrap_or(false)
+            {
+                kill_process_tree(pid);
+            }
+
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
 
@@ -903,19 +1114,53 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             });
 
             let mut last_file_path = String::new();
+            let mut stream_pass: u32 = 0;
+            let mut max_progress: f64 = 0.0;
             if let Some(so) = stdout {
                 for line in StdBufReader::new(so).lines().map_while(Result::ok) {
-                    if let Some(parsed) = parse_progress_line(&line) {
+                    if line.starts_with("[download] Destination: ") {
+                        stream_pass = stream_pass.saturating_add(1);
+                    }
+                    if line.starts_with("[Merger]")
+                        || line.starts_with("[ExtractAudio]")
+                        || line.starts_with("[EmbedThumbnail]")
+                        || line.starts_with("[Metadata]")
+                    {
+                        max_progress = max_progress.max(99.0);
                         let _ = app_clone.emit(
                             "download-progress",
                             DownloadProgressPayload {
                                 task_id: task_id.clone(),
-                                progress: parsed.progress,
+                                progress: max_progress,
+                                speed: String::new(),
+                                eta: String::new(),
+                                downloaded_bytes: None,
+                                total_bytes: None,
+                                speed_bytes: None,
+                                stage: Some("merging".to_string()),
+                            },
+                        );
+                    }
+                    if let Some(parsed) = parse_progress_line(&line) {
+                        let scaled = if is_audio {
+                            parsed.progress * 0.98
+                        } else if stream_pass <= 1 {
+                            parsed.progress * 0.90
+                        } else {
+                            90.0 + parsed.progress * 0.09
+                        };
+                        max_progress = max_progress.max(scaled.min(99.0));
+                        let _ = app_clone.emit(
+                            "download-progress",
+                            DownloadProgressPayload {
+                                task_id: task_id.clone(),
+                                progress: max_progress,
                                 speed: parsed.speed,
                                 eta: parsed.eta,
                                 downloaded_bytes: parsed.downloaded_bytes,
                                 total_bytes: parsed.total_bytes,
                                 speed_bytes: parsed.speed_bytes,
+                                stage: Some("downloading".to_string()),
                             },
                         );
                     }
@@ -926,7 +1171,26 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             }
 
             let status = child.wait();
+            if let Ok(mut map) = active_pids().lock() {
+                map.remove(&task_id);
+            }
+            let was_cancelled = cancelled_tasks()
+                .lock()
+                .map(|mut set| set.remove(&task_id))
+                .unwrap_or(false);
             let stderr_text = stderr_handle.join().unwrap_or_default();
+
+            if was_cancelled {
+                if !last_file_path.is_empty() {
+                    let _ = std::fs::remove_file(format!("{last_file_path}.part"));
+                    let _ = std::fs::remove_file(format!("{last_file_path}.ytdl"));
+                }
+                let _ = app_clone.emit(
+                    "download-cancelled",
+                    DownloadCancelledPayload { task_id },
+                );
+                return;
+            }
 
             match status {
                 Ok(s) if s.success() => {

@@ -3,16 +3,24 @@ import {
   Search,
   LayoutGrid,
   List,
+  Folder,
   FolderOpen,
   Play,
   RotateCw,
   Film,
   Music,
-  Plus
+  Plus,
+  ArrowLeft,
+  Layers
 } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+
+const LIBRARY_GROUP_KEY = 'downplay_library_grouping';
+const SINGLE_GROUP_KEY = '__single__';
+
+type LibraryGroupMode = 'flatten' | 'playlist';
 
 interface LibraryViewProps {
   completedTasks: DownloadTask[];
@@ -23,11 +31,26 @@ interface LibraryViewProps {
   onUpdatePath?: (newPath: string) => void;
 }
 
+interface PlaylistGroup {
+  key: string;
+  label: string;
+  isSingle: boolean;
+  items: DownloadTask[];
+  coverItem: DownloadTask;
+  folderPath?: string;
+}
+
 function formatFileSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return '';
   const units = ['B', 'KB', 'MB', 'GB'];
   const i = Math.floor(Math.log(bytes) / Math.log(1024));
   return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
+}
+
+function parentFolderPath(filePath?: string): string | undefined {
+  if (!filePath) return undefined;
+  const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
+  return idx > 0 ? filePath.slice(0, idx) : filePath;
 }
 
 const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = ({ item, mode }) => {
@@ -37,7 +60,7 @@ const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = 
       : 'w-full h-full object-cover';
 
   if (item.thumbnail) {
-    return <img src={item.thumbnail} alt={item.title} className={mediaClass} />;
+    return <img src={item.thumbnail} alt={item.title} loading="lazy" className={mediaClass} />;
   }
 
   if (item.format === 'video' && item.filePath) {
@@ -76,8 +99,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'audio'>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [groupMode, setGroupMode] = useState<LibraryGroupMode>(() => {
+    try {
+      const saved = localStorage.getItem(LIBRARY_GROUP_KEY);
+      if (saved === 'playlist' || saved === 'flatten') return saved;
+    } catch {
+      // ignore
+    }
+    return 'flatten';
+  });
+  const [selectedPlaylistFolder, setSelectedPlaylistFolder] = useState<string | null>(null);
   const [localFiles, setLocalFiles] = useState<any[]>([]);
   const [isScanning, setIsScanning] = useState(false);
+
+  const handleSetGroupMode = (mode: LibraryGroupMode) => {
+    setGroupMode(mode);
+    if (mode === 'flatten') {
+      setSelectedPlaylistFolder(null);
+    }
+    try {
+      localStorage.setItem(LIBRARY_GROUP_KEY, mode);
+    } catch {
+      // ignore
+    }
+  };
 
   const scanFolder = async () => {
     if (!downloadPath) return;
@@ -89,6 +134,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       setIsScanning(false);
     }
   };
+
+  useEffect(() => {
+    setSelectedPlaylistFolder(null);
+  }, [downloadPath]);
 
   useEffect(() => {
     scanFolder();
@@ -103,9 +152,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const items: DownloadTask[] = useMemo(() => {
     const sessionThumbMap = new Map<string, string>();
-    for (const t of completedTasks) {
-      if (t.filePath && t.thumbnail) {
-        sessionThumbMap.set(t.filePath, t.thumbnail);
+    const sessionFolderMap = new Map<string, string>();
+    for (const task of completedTasks) {
+      if (task.filePath) {
+        if (task.thumbnail) sessionThumbMap.set(task.filePath, task.thumbnail);
+        const folder = task.folderName || task.outputSubdir;
+        if (folder) sessionFolderMap.set(task.filePath, folder);
       }
     }
 
@@ -116,6 +168,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       thumbnail: f.thumbnail || sessionThumbMap.get(f.filePath) || '',
       format: f.format === 'audio' ? 'audio' : 'video',
       quality: 'best',
+      folderName: f.folderName || sessionFolderMap.get(f.filePath) || undefined,
       status: 'completed',
       progress: 100,
       filePath: f.filePath,
@@ -124,7 +177,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }));
 
     const seenPaths = new Set(fromDisk.map((i) => i.filePath));
-    const extras = completedTasks.filter((t) => t.filePath && !seenPaths.has(t.filePath));
+    const extras = completedTasks
+      .filter((task) => task.filePath && !seenPaths.has(task.filePath))
+      .map((task) => ({
+        ...task,
+        folderName: task.folderName || task.outputSubdir
+      }));
     return [...extras, ...fromDisk];
   }, [localFiles, completedTasks]);
 
@@ -132,15 +190,174 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (typeFilter !== 'all' && item.format !== typeFilter) return false;
-      if (q && !item.title.toLowerCase().includes(q)) return false;
+      if (q && !item.title.toLowerCase().includes(q) && !(item.folderName || '').toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
   }, [items, typeFilter, search]);
 
+  const playlistGroups: PlaylistGroup[] = useMemo(() => {
+    const map = new Map<string, DownloadTask[]>();
+    for (const item of filtered) {
+      const key = item.folderName || SINGLE_GROUP_KEY;
+      const list = map.get(key);
+      if (list) {
+        list.push(item);
+      } else {
+        map.set(key, [item]);
+      }
+    }
+
+    const groups: PlaylistGroup[] = [];
+    for (const [key, groupItems] of map.entries()) {
+      const isSingle = key === SINGLE_GROUP_KEY;
+      const coverItem = groupItems.find((i) => i.thumbnail) || groupItems[0];
+      groups.push({
+        key,
+        label: isSingle ? t.library.singleDownloadsFolder : key,
+        isSingle,
+        items: groupItems,
+        coverItem,
+        folderPath: parentFolderPath(groupItems[0]?.filePath)
+      });
+    }
+
+    groups.sort((a, b) => {
+      if (a.isSingle !== b.isSingle) return a.isSingle ? 1 : -1;
+      const latestA = Math.max(...a.items.map((i) => i.createdAt || 0));
+      const latestB = Math.max(...b.items.map((i) => i.createdAt || 0));
+      return latestB - latestA;
+    });
+
+    return groups;
+  }, [filtered, t.library.singleDownloadsFolder]);
+
+  const activeGroup = useMemo(
+    () => (selectedPlaylistFolder ? playlistGroups.find((g) => g.key === selectedPlaylistFolder) || null : null),
+    [playlistGroups, selectedPlaylistFolder]
+  );
+
+  useEffect(() => {
+    if (selectedPlaylistFolder && !activeGroup) {
+      setSelectedPlaylistFolder(null);
+    }
+  }, [selectedPlaylistFolder, activeGroup]);
+
+  const renderMediaItems = (mediaList: DownloadTask[], showFolderBadge: boolean) => {
+    if (viewMode === 'grid') {
+      return (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {mediaList.map((item) => (
+            <div key={item.id} className="ws-panel overflow-hidden flex flex-col group">
+              <div
+                onClick={() => onPlayMedia(item, mediaList)}
+                className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
+              >
+                <MediaThumbnail item={item} mode="grid" />
+                {showFolderBadge && item.folderName && (
+                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-[10px] font-medium text-white flex items-center gap-1 max-w-[80%]">
+                    <Folder className="w-3 h-3 text-amber-400 flex-shrink-0" />
+                    <span className="truncate">{item.folderName}</span>
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <div className="w-11 h-11 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
+                    <Play className="w-5 h-5 ml-0.5" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-semibold line-clamp-2 leading-snug">{item.title}</h3>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
+                    {item.totalSize ? ` • ${item.totalSize}` : ''}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onPlayMedia(item, mediaList)}
+                    className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>{t.common.play}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLocation(item.filePath)}
+                    title={t.common.openFolder}
+                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-2">
+        {mediaList.map((item) => (
+          <div key={item.id} className="ws-panel p-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                onClick={() => onPlayMedia(item, mediaList)}
+                className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
+              >
+                <MediaThumbnail item={item} mode="list" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold truncate">{item.title}</div>
+                <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
+                    {item.totalSize ? ` • ${item.totalSize}` : ''}
+                  </span>
+                  {showFolderBadge && item.folderName && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] text-slate-300">
+                      <Folder className="w-2.5 h-2.5 text-amber-400" />
+                      {item.folderName}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => onPlayMedia(item, mediaList)}
+                className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>{t.common.play}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLocation(item.filePath)}
+                title={t.common.openFolder}
+                className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Barra superior */}
-      <div className="ws-panel p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="ws-panel p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -170,6 +387,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     : t.library.filterAudio}
               </button>
             ))}
+          </div>
+
+          <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
+            <button
+              type="button"
+              onClick={() => handleSetGroupMode('flatten')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                groupMode === 'flatten' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>{t.library.groupFlatten}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetGroupMode('playlist')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                groupMode === 'playlist' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Folder className="w-3.5 h-3.5" />
+              <span>{t.library.groupByPlaylist}</span>
+            </button>
           </div>
 
           <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
@@ -241,43 +481,100 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </button>
           )}
         </div>
+      ) : groupMode === 'flatten' ? (
+        renderMediaItems(filtered, true)
+      ) : activeGroup ? (
+        <div className="space-y-4">
+          <div className="ws-panel p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSelectedPlaylistFolder(null)}
+                className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{t.library.allPlaylistsBack}</span>
+              </button>
+              <div className="flex items-center gap-2 min-w-0">
+                <Folder className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <span className="text-sm font-semibold truncate">{activeGroup.label}</span>
+                <span className="text-xs text-slate-400 flex-shrink-0">
+                  ({t.library.itemsCount(activeGroup.items.length)})
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onPlayMedia(activeGroup.items[0], activeGroup.items)}
+                className="px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>{t.library.playPlaylist}</span>
+              </button>
+              {activeGroup.folderPath && (
+                <button
+                  type="button"
+                  onClick={() => onOpenLocation(activeGroup.items[0]?.filePath)}
+                  title={t.common.openFolder}
+                  className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {renderMediaItems(activeGroup.items, false)}
+        </div>
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((item) => (
-            <div key={item.id} className="ws-panel overflow-hidden flex flex-col group">
+          {playlistGroups.map((group) => (
+            <div key={group.key} className="ws-panel overflow-hidden flex flex-col group">
               <div
-                onClick={() => onPlayMedia(item, filtered)}
+                onClick={() => setSelectedPlaylistFolder(group.key)}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
               >
-                <MediaThumbnail item={item} mode="grid" />
+                <MediaThumbnail item={group.coverItem} mode="grid" />
+                <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-black/75 text-[11px] font-semibold text-white flex items-center gap-1.5 shadow">
+                  <Folder className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{t.library.itemsCount(group.items.length)}</span>
+                </div>
                 <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
-                    <Play className="w-5 h-5 ml-0.5" />
+                  <div className="px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5">
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{group.label}</span>
                   </div>
                 </div>
               </div>
 
               <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
-                <div>
-                  <h3 className="text-xs font-semibold line-clamp-2 leading-snug">{item.title}</h3>
+                <div
+                  onClick={() => setSelectedPlaylistFolder(group.key)}
+                  className="cursor-pointer"
+                >
+                  <h3 className="text-xs font-semibold line-clamp-2 leading-snug flex items-center gap-1.5">
+                    <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <span className="truncate">{group.label}</span>
+                  </h3>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
-                    {item.totalSize ? ` • ${item.totalSize}` : ''}
+                    {t.library.itemsCount(group.items.length)}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => onPlayMedia(item, filtered)}
+                    onClick={() => onPlayMedia(group.items[0], group.items)}
                     className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    <span>{t.common.play}</span>
+                    <span>{t.library.playPlaylist}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => onOpenLocation(item.filePath)}
+                    onClick={() => onOpenLocation(group.items[0]?.filePath)}
                     title={t.common.openFolder}
                     className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                   >
@@ -290,20 +587,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map((item) => (
-            <div key={item.id} className="ws-panel p-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  onClick={() => onPlayMedia(item, filtered)}
-                  className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
-                >
-                  <MediaThumbnail item={item} mode="list" />
+          {playlistGroups.map((group) => (
+            <div key={group.key} className="ws-panel p-3 flex items-center justify-between gap-3">
+              <div
+                onClick={() => setSelectedPlaylistFolder(group.key)}
+                className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
+              >
+                <div className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0">
+                  <MediaThumbnail item={group.coverItem} mode="list" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate">{item.title}</div>
+                  <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                    <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <span className="truncate">{group.label}</span>
+                  </div>
                   <div className="text-[11px] text-slate-400">
-                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
-                    {item.totalSize ? ` • ${item.totalSize}` : ''}
+                    {t.library.itemsCount(group.items.length)}
                   </div>
                 </div>
               </div>
@@ -311,15 +610,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <div className="flex items-center gap-2 flex-shrink-0">
                 <button
                   type="button"
-                  onClick={() => onPlayMedia(item, filtered)}
+                  onClick={() => onPlayMedia(group.items[0], group.items)}
                   className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                 >
                   <Play className="w-3.5 h-3.5" />
-                  <span>{t.common.play}</span>
+                  <span>{t.library.playPlaylist}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenLocation(item.filePath)}
+                  onClick={() => onOpenLocation(group.items[0]?.filePath)}
                   title={t.common.openFolder}
                   className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                 >

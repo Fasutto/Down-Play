@@ -81,7 +81,7 @@ export const AboutView: React.FC = () => {
             const Icon = tech.icon;
             return (
               <div key={tech.name} className="relative group">
-                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-64 px-3 py-2 rounded-lg bg-[#161925] border border-white/15 shadow-xl text-xs text-slate-200 leading-relaxed opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150 z-30">
+                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-64 px-3 py-2 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] shadow-xl text-xs text-[var(--text-primary)] leading-relaxed opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150 z-30">
                   {tech.description}
                 </div>
                 <button

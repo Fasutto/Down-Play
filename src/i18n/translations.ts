@@ -98,12 +98,23 @@ export interface TranslationSchema {
     downloadErrorFallback: string;
     queuedStatus: string;
     downloadingStatus: string;
+    mergingStatus: string;
+    cancelledStatus: string;
+    cancelTitle: string;
+    retryTitle: string;
+    removeTitle: string;
   };
   library: {
     searchPlaceholder: string;
     filterAll: string;
     filterVideos: string;
     filterAudio: string;
+    groupFlatten: string;
+    groupByPlaylist: string;
+    singleDownloadsFolder: string;
+    allPlaylistsBack: string;
+    itemsCount: (count: number) => string;
+    playPlaylist: string;
     gridViewTitle: string;
     listViewTitle: string;
     refreshTitle: string;
@@ -178,6 +189,7 @@ export interface TranslationSchema {
     engineUpdateErrorToast: string;
     saveChanges: string;
     savedToast: string;
+    autoSavedHint: string;
   };
   about: {
     version: string;
@@ -294,12 +306,23 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadErrorFallback: 'Error al descargar',
       queuedStatus: 'En cola',
       downloadingStatus: 'Descargando',
+      mergingStatus: 'Procesando...',
+      cancelledStatus: 'Cancelado',
+      cancelTitle: 'Cancelar descarga',
+      retryTitle: 'Reintentar descarga',
+      removeTitle: 'Quitar de la lista',
     },
     library: {
       searchPlaceholder: 'Buscar en tu biblioteca...',
       filterAll: 'Todos',
       filterVideos: 'Videos',
       filterAudio: 'Audio',
+      groupFlatten: 'Todo junto',
+      groupByPlaylist: 'Por lista',
+      singleDownloadsFolder: 'Descargas sueltas',
+      allPlaylistsBack: 'Todas las listas',
+      itemsCount: (count) => `${count} ${count === 1 ? 'elemento' : 'elementos'}`,
+      playPlaylist: 'Reproducir lista',
       gridViewTitle: 'Vista de cuadrícula',
       listViewTitle: 'Vista de lista',
       refreshTitle: 'Actualizar',
@@ -376,9 +399,10 @@ export const translations: Record<Language, TranslationSchema> = {
       engineUpdateErrorToast: 'No se pudo actualizar yt-dlp.',
       saveChanges: 'Guardar cambios',
       savedToast: 'Ajustes guardados correctamente',
+      autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.0.0',
+      version: 'Versión 1.0.1',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -491,12 +515,23 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadErrorFallback: 'Download error',
       queuedStatus: 'Queued',
       downloadingStatus: 'Downloading',
+      mergingStatus: 'Merging...',
+      cancelledStatus: 'Cancelled',
+      cancelTitle: 'Cancel download',
+      retryTitle: 'Retry download',
+      removeTitle: 'Remove from list',
     },
     library: {
       searchPlaceholder: 'Search your library...',
       filterAll: 'All',
       filterVideos: 'Videos',
       filterAudio: 'Audio',
+      groupFlatten: 'Flatten',
+      groupByPlaylist: 'By playlist',
+      singleDownloadsFolder: 'Single downloads',
+      allPlaylistsBack: 'All playlists',
+      itemsCount: (count) => `${count} ${count === 1 ? 'item' : 'items'}`,
+      playPlaylist: 'Play playlist',
       gridViewTitle: 'Grid view',
       listViewTitle: 'List view',
       refreshTitle: 'Refresh',
@@ -573,9 +608,10 @@ export const translations: Record<Language, TranslationSchema> = {
       engineUpdateErrorToast: 'Could not update yt-dlp.',
       saveChanges: 'Save changes',
       savedToast: 'Settings saved successfully',
+      autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.0.0',
+      version: 'Version 1.0.1',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',

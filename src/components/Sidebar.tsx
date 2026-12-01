@@ -10,6 +10,10 @@ interface SidebarProps {
   queueCount: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  engineStatus?: {
+    ytDlpVersion: string | null;
+    ffmpegReady: boolean;
+  };
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -17,7 +21,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   queueCount,
   theme,
-  onToggleTheme
+  onToggleTheme,
+  engineStatus
 }) => {
   const { t } = useLanguage();
 
@@ -117,27 +122,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Tarjeta de Estado del Sistema */}
-        <div className="ws-panel p-3 border border-white/5 space-y-2 bg-[#0e1322] rounded-xl">
+        <div className="ws-panel p-3 space-y-2 rounded-xl">
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-slate-300 font-medium">{t.sidebar.engineTitle}</span>
-          <span className="flex items-center gap-1.5 text-emerald-400 font-semibold text-[10px]">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span className={`flex items-center gap-1.5 font-semibold text-[10px] ${
+            engineStatus && !engineStatus.ytDlpVersion ? 'text-amber-400' : 'text-emerald-400'
+          }`}>
+            <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+              engineStatus && !engineStatus.ytDlpVersion ? 'bg-amber-400' : 'bg-emerald-400'
+            }`} />
             {t.sidebar.engineReady}
           </span>
         </div>
 
-        <div className="flex items-center justify-between p-2 rounded-lg bg-black/30 border border-white/5 text-[11px] text-slate-300">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50" />
-            <span className="font-semibold text-white">{t.sidebar.engineName}</span>
+        <div className="flex items-center justify-between p-2 rounded-lg bg-black/30 border border-[var(--border-subtle)] text-[11px] text-slate-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50 flex-shrink-0" />
+            <span className="font-semibold text-white truncate">{t.sidebar.engineName}</span>
           </div>
-          <span className="text-[10px] font-mono text-slate-400">v2.0</span>
+          <span className="text-[10px] font-mono text-slate-400 flex-shrink-0 ml-1">
+            {engineStatus?.ytDlpVersion || 'yt-dlp'}
+          </span>
         </div>
 
-        <div className="pt-1.5 border-t border-white/5 flex items-center justify-between text-[10px] text-slate-400">
+        <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[10px] text-slate-400">
           <span>{t.sidebar.engineQuality}</span>
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
-            {t.sidebar.ffmpegReady}
+          <span className={`text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] ${
+            engineStatus && !engineStatus.ffmpegReady ? 'text-amber-400' : 'text-slate-400'
+          }`}>
+            {engineStatus && !engineStatus.ffmpegReady ? 'FFmpeg missing' : t.sidebar.ffmpegReady}
           </span>
         </div>
       </div>

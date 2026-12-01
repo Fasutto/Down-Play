@@ -213,8 +213,8 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   <Music className="w-9 h-9 text-sky-400" />
                 </div>
                 <div className="text-center max-w-md px-4">
-                  <p className="text-sm font-semibold text-white truncate">{task.title}</p>
-                  <p className="text-xs text-slate-400 mt-1">{t.mediaModal.localAudioPlayback}</p>
+                  <p className="text-sm font-semibold truncate" style={{ color: '#f8fafc' }}>{task.title}</p>
+                  <p className="text-xs mt-1" style={{ color: '#94a3b8' }}>{t.mediaModal.localAudioPlayback}</p>
                 </div>
                 <audio
                   key={task.filePath}

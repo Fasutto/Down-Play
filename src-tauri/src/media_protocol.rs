@@ -104,6 +104,20 @@ pub fn ensure_and_register_root(dir: &Path) -> Result<PathBuf, String> {
     register_existing_root(dir)
 }
 
+/// Registers an application-owned internal cache directory (e.g. thumbnail cache under AppData).
+pub fn register_trusted_internal_root(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("No se pudo crear el directorio de caché interno: {e}"))?;
+    let canonical = std::fs::canonicalize(dir)
+        .map_err(|e| format!("No se pudo resolver el directorio de caché interno: {e}"))?;
+    if let Ok(mut roots) = allowed_roots().write() {
+        if !roots.iter().any(|r| canonical.starts_with(r)) {
+            roots.push(canonical.clone());
+        }
+    }
+    Ok(canonical)
+}
+
 pub fn canonicalize_within_allowed_roots(file_path: &Path) -> Option<PathBuf> {
     let canonical = std::fs::canonicalize(file_path).ok()?;
     let roots = allowed_roots().read().ok()?;

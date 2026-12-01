@@ -7,25 +7,29 @@
   --font-mono: 'JetBrains Mono', monospace;
   --bg-app: #0f111a;
   --bg-sidebar: #0c0e16;
-  --bg-card: rgba(255, 255, 255, 0.035);
-  --bg-card-subtle: rgba(255, 255, 255, 0.025);
+  --bg-card: #151826;
+  --bg-card-subtle: #1b1f30;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
   --accent-pink: #f43f5e;
   --accent-pink-hover: #e11d48;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
 }
 
 .light-theme {
   --bg-app: #f8fafc;
   --bg-sidebar: #f1f5f9;
-  --bg-card: rgba(255, 255, 255, 0.9);
-  --bg-card-subtle: rgba(241, 245, 249, 0.85);
+  --bg-card: #ffffff;
+  --bg-card-subtle: #f1f5f9;
   --border-subtle: rgba(15, 23, 42, 0.1);
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --accent-pink: #e11d48;
   --accent-pink-hover: #be123c;
+  --scrollbar-thumb: rgba(15, 23, 42, 0.22);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.38);
 }
 
 .light-theme .text-white {
@@ -34,7 +38,8 @@
 
 .light-theme .btn-action-primary,
 .light-theme .bg-rose-500,
-.light-theme .bg-rose-500 .text-white {
+.light-theme .bg-rose-500 .text-white,
+.light-theme .from-rose-500 {
   color: #ffffff !important;
 }
 
@@ -51,6 +56,7 @@
 .light-theme .bg-white\/\[0\.03\],
 .light-theme .bg-white\/\[0\.04\],
 .light-theme .bg-white\/\[0\.05\],
+.light-theme .bg-white\/\[0\.06\],
 .light-theme .bg-white\/\[0\.08\] {
   background-color: rgba(15, 23, 42, 0.05);
 }
@@ -64,16 +70,28 @@
 
 .light-theme .bg-\[\#0e1322\],
 .light-theme .bg-\[\#131929\] {
-  background-color: rgba(255, 255, 255, 0.85);
+  background-color: #ffffff;
 }
 
 .light-theme .bg-black\/30 {
-  background-color: rgba(15, 23, 42, 0.06);
+  background-color: rgba(15, 23, 42, 0.05);
 }
 
 .light-theme select option {
   background-color: #ffffff;
   color: #0f172a;
+}
+
+.speed-pill {
+  background-color: #131929;
+  border: 1px solid rgba(6, 182, 212, 0.22);
+  color: #22d3ee;
+}
+
+.light-theme .speed-pill {
+  background-color: rgba(8, 145, 178, 0.1);
+  border-color: rgba(8, 145, 178, 0.28);
+  color: #0e7490;
 }
 
 * {
@@ -94,11 +112,13 @@ body {
   color: var(--text-primary);
   overflow: hidden;
   user-select: none;
-  transition: background-color 0.4s ease, color 0.4s ease;
 }
 
-*:not(video), *::before, *::after {
-  transition: background-color 0.4s ease, color 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+body.theme-transition,
+body.theme-transition *:not(video),
+body.theme-transition *::before,
+body.theme-transition *::after {
+  transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease !important;
 }
 
 /* 3-Mode Theme Switch Pill (Light / Dark / System) */
@@ -112,7 +132,7 @@ body {
   width: fit-content;
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  transition: all 0.3s ease;
+  transition: background 0.25s ease, border-color 0.25s ease, color 0.25s ease;
 }
 
 .theme-switch.dark {
@@ -141,7 +161,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), background-color 0.25s ease;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
   flex-shrink: 0;
 }
@@ -163,33 +183,29 @@ code, .font-mono {
 
 /* Custom Scrollbars */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: var(--scrollbar-thumb-hover);
 }
 
-/* Workstation Glass & Panels */
+/* Workstation Panels (lightweight solid cards without per-row GPU blur) */
 .ws-panel {
-  background: var(--bg-card);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
 }
 
 .ws-panel-subtle {
   background-color: var(--bg-card-subtle);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
 }
@@ -203,7 +219,7 @@ code, .font-mono {
   border: 1px solid rgba(255, 255, 255, 0.16);
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(244, 63, 94, 0.35);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease, opacity 0.18s ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
