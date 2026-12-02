@@ -1,184 +1,134 @@
-# Down-Play v0.9.0
+# Down-Play v1.0.1
 
-**Down-Play** es una aplicación de escritorio moderna y ligera para la descarga, gestión y reproducción de contenido multimedia (video y audio) desde YouTube y cientos de plataformas compatibles, construida con **React + TypeScript** en el frontend y **Rust + Tauri v2** en el backend nativo.
+**Down-Play** is a modern, lightweight desktop application for downloading, organizing, and playing video and audio from YouTube and hundreds of supported platforms. It is built with **React + TypeScript** on the frontend and **Rust + Tauri v2** on the native backend.
 
----
-
-## 1. ¿Qué es Down-Play?
-
-**Down-Play** es un centro multimedia todo-en-uno de escritorio que combina:
-- Un **gestor de descargas de alto rendimiento** impulsado por `yt-dlp` y `FFmpeg`.
-- Una **biblioteca local inteligente** que detecta, organiza y muestra las portadas incrustadas de tus videos y canciones descargadas.
-- Un **reproductor multimedia integrado** con soporte para **Picture-in-Picture (PiP)** persistente, controles de velocidad, salto rápido y visualización de audio.
-
-A diferencia de las aplicaciones tradicionales basadas en Electron (que empaquetan un navegador Chromium completo y Node.js), **Down-Play** utiliza **Tauri v2** y **Rust**, logrando un consumo mínimo de memoria RAM, arranque instantáneo y binarios nativos optimizados para Windows.
+For detailed technical notes and change history, see:
+- [Architecture & Implementation Notes](./docs/ARCHITECTURE.md)
+- [Changelog](./docs/CHANGELOG.md)
 
 ---
 
-## 2. ¿Para qué es?
+## 1. Key Features
 
-El objetivo principal de **Down-Play** es ofrecer una experiencia limpia, rápida y sin publicidad ni ventanas emergentes de consola para:
-
-1. **Descargar videos y audio en la máxima calidad disponible:**
-   - Resoluciones desde **360p hasta 4K UHD (2160p)** en formato `.mp4` y audio en `.mp3` de alta calidad.
-   - Búsqueda automática de metadatos (título, canal, duración, miniatura y formatos disponibles) al pegar cualquier enlace compatible.
-2. **Acelerar y automatizar tus descargas:**
-   - Descarga paralela por fragmentos (`--concurrent-fragments 4`) y cola de descargas simultáneas configurable (1, 3 o 5 descargas a la vez).
-   - Límite de velocidad configurable para no saturar tu red.
-   - Incrustación automática de metadatos y carátula (`--embed-thumbnail`, `--embed-metadata`) directamente dentro del archivo `.mp4` o `.mp3`.
-   - Organización opcional en subcarpetas por nombre del canal/creador.
-3. **Gestionar y reproducir tu colección sin salir de la aplicación:**
-   - Escaneo automático de tu carpeta de descargas en la pestaña **Biblioteca**, extrayendo las carátulas incrustadas de los archivos locales mediante `FFmpeg`.
-   - Reproductor propio con modo **Picture-in-Picture (PiP)** inteligente: puedes cerrar la ventana del reproductor dentro de la app mientras sigues viendo el video flotante, regresar a la ventana del video con un clic o detener todo al cerrar el PiP.
-4. **Mantener el motor siempre al día:**
-   - Auto-actualización silenciosa de `yt-dlp` al iniciar la aplicación y botón manual de actualización desde **Ajustes**.
+1. **High-Quality Video, Audio & Playlist Downloads:**
+   - Supports resolutions from **144p up to 4K UHD (2160p)** in `.mp4` and high-quality `.mp3` audio.
+   - Automatic metadata and real available quality extraction (including portrait and ultrawide `2:1` YouTube formats) on URL paste.
+   - **Playlist support:** Analyze full playlists and download all entries into a dedicated, sanitized subfolder inside your download directory.
+2. **Download Queue & Bandwidth Control:**
+   - Multi-fragment downloads (`--concurrent-fragments 4`) with configurable concurrency (1, 3, 5, or unlimited).
+   - Custom bandwidth speed limit support and EMA-smoothed live speed & ETA estimation.
+   - Automatic thumbnail and metadata embedding (`--embed-thumbnail`, `--embed-metadata`).
+3. **Local Library & Integrated Media Player:**
+   - Automatic recursive library scanning with `ffmpeg`-cached thumbnails in both Grid and List views.
+   - **Set-based player navigation:** Auto-advances to the next item on completion, wraps around from last to first (and first to last), and provides floating modal side arrows, player control bar Previous/Next buttons, and `Shift+P` / `Shift+N` shortcuts.
+   - **Keyboard playback controls:** `0`–`9` to jump to `0%`–`90%` of the video, `,` / `.` for frame-by-frame stepping, and `Shift+,` / `Shift+.` to decrease/increase playback speed.
+   - **Fullscreen preservation:** Switching to the next/previous video keeps fullscreen active without exiting.
+   - **Responsive modal:** Scales to `80vw` (10% side margins) with double-click fullscreen toggle and persistent **Picture-in-Picture (PiP)** mode.
+4. **Themes, Languages & Auto-Updates:**
+   - **3-mode theme switcher:** `System`, `Light`, and `Dark`.
+   - **Bilingual UI:** Full **English** and **Spanish** support.
+   - Silent `yt-dlp` updates on startup plus manual update trigger in **Settings**.
 
 ---
 
-## 3. ¿Qué se utilizó? (Stack Tecnológico)
+## 2. Tech Stack
 
-### Frontend (Interfaz de Usuario)
-| Tecnología | Versión | Propósito |
+### Frontend
+| Technology | Version | Purpose |
 | :--- | :--- | :--- |
-| **React** | 18.3 | Construcción de la interfaz reactiva basada en componentes. |
-| **TypeScript** | 5.7 | Tipado estático para contratos seguros entre UI y Rust. |
-| **Vite** | 6.x | Empaquetador ultrarrápido y servidor de desarrollo con HMR. |
-| **Tailwind CSS** | 3.4 | Sistema de estilos utilitarios y variables CSS para temas Claro/Oscuro. |
-| **Lucide React** | 0.475 | Iconografía vectorial consistente y ligera. |
+| **React** | 18.3 | Component-based reactive UI |
+| **TypeScript** | 5.7 | Static typing between UI and backend |
+| **Vite** | 6.x | Fast bundler and HMR dev server |
+| **Tailwind CSS** | 3.4 | Utility styling and CSS theme variables |
+| **Lucide React** | 0.475 | Vector icon set |
 
-### Backend Nativo y Escritorio
-| Tecnología | Versión | Propósito |
+### Native Backend & Desktop
+| Technology | Version | Purpose |
 | :--- | :--- | :--- |
-| **Rust** | Edition 2024 | Lenguaje de sistemas para el backend nativo, concurrencia y manejo de procesos. |
-| **Tauri** | 2.12 | Framework de escritorio que conecta WebView2 nativo con comandos en Rust. |
-| **Tokio** | 1.x | Runtime asíncrono para ejecutar procesos de descarga, lectura de streams y tareas en segundo plano sin bloquear la UI. |
-| **Axum** | 0.8 | Servidor HTTP embebido (`bin/server.rs`) para modo web/híbrido con Server-Sent Events (SSE). |
-| **Serde / Serde JSON** | 1.0 | Serialización y deserialización de datos entre Rust, `yt-dlp` y React. |
+| **Rust** | Edition 2024 | Native backend, process management, concurrency |
+| **Tauri** | 2.12 | Desktop shell bridging WebView2 and Rust |
+| **Tokio** | 1.x | Async runtime for downloads and background tasks |
+| **Axum** | 0.8 | Embedded HTTP server (`bin/server.rs`) for web/hybrid mode with SSE |
+| **Serde / Serde JSON** | 1.0 | Serialization between Rust, `yt-dlp`, and React |
 
-### Motor Multimedia y Empaquetado
-| Herramienta | Propósito |
+### Media Engine & Packaging
+| Tool | Purpose |
 | :--- | :--- |
-| **yt-dlp** | Extracción de metadatos JSON y descarga multifragmento de streams de video/audio. |
-| **FFmpeg / FFprobe** | Fusión (muxing) de pistas de video + audio en alta definición, conversión a MP3, incrustación de carátulas y extracción de miniaturas en la biblioteca. |
-| **NSIS (makensis)** | Generación del instalador ejecutable para Windows (`Down-Play_0.9.0_x64-setup.exe`). |
-| **WiX Toolset** | Generación del paquete instalador empresarial de Windows (`Down-Play_0.9.0_x64_en-US.msi`). |
+| **yt-dlp** | Metadata extraction and multi-fragment media downloading |
+| **FFmpeg / FFprobe** | Video/audio muxing, MP3 conversion, metadata/cover embedding, thumbnail extraction |
+| **NSIS / WiX Toolset** | Windows `.exe` and `.msi` installers |
 
 ---
 
-## 4. ¿Cómo se utilizó? (Arquitectura y Funcionamiento)
-
-### 4.1 Comunicación Frontend ↔ Backend (Tauri IPC)
-El frontend se comunica con Rust mediante la capa de abstracción [`src/services/platform.ts`](./src/services/platform.ts):
-- **`invoke('get_video_info', { url })`**: Llama a `downloader::fetch_info` en Rust, el cual ejecuta `yt-dlp --dump-single-json --no-playlist`, filtra y normaliza las resoluciones disponibles y devuelve un objeto tipado `VideoMetadata`.
-- **`invoke('start_download', { options })`**: Inicia una tarea asíncrona en Rust que ejecuta `yt-dlp` con bandera `CREATE_NO_WINDOW` (`0x08000000`) para evitar ventanas de consola en Windows.
-- **Eventos en tiempo real (`listen`)**: Mientras `yt-dlp` descarga, Rust lee la salida estándar línea por línea con expresiones regulares (`regex`) y emite eventos `download-progress`, `download-complete` y `download-error` hacia React para actualizar el porcentaje, la velocidad (`MB/s`), el ETA y la barra de progreso en vivo.
-
-### 4.2 Protocolo Personalizado `local-media://`
-Los navegadores y WebViews bloquean por seguridad el acceso directo a rutas `file:///C:/...` desde contextos web. Para solucionarlo sin levantar servidores externos:
-- En [`src-tauri/src/media_protocol.rs`](./src-tauri/src/media_protocol.rs) se registró el esquema nativo **`local-media://localhost/<ruta-codificada>`**.
-- Soporta peticiones **HTTP Range (`206 Partial Content`)**, lo que permite adelantar o retrasar cualquier punto de un video grande de forma instantánea en el reproductor integrado, además de servir las carátulas extraídas en caché para la **Biblioteca**.
-
-### 4.3 Escaneo de Biblioteca y Extracción de Carátulas
-Cuando el usuario abre la pestaña **Biblioteca** (`scan_library_folder`):
-1. Rust recorre de forma recursiva la carpeta de descargas buscando archivos `.mp4`, `.mkv`, `.webm`, `.mp3`, `.m4a`, `.flac` y `.wav`.
-2. Para cada archivo, verifica si ya existe una miniatura en la caché local (`AppData/Local/com.downplay.app/cache/thumbs`).
-3. Si no existe, ejecuta `ffmpeg` en silencio para extraer la carátula incrustada (`-map 0:v:0`) o capturar un fotograma del video, devolviendo la ruta lista para renderizar con `local-media://`.
-
-### 4.4 Transición Gradual de Tema (Claro / Oscuro)
-El cambio entre modo **Oscuro** y **Claro** está sincronizado mediante variables CSS globales (`--bg-app`, `--bg-sidebar`, `--bg-card`, `--text-primary`, `--border-subtle`) con una transición suave (`cubic-bezier`) aplicada de forma simultánea al barra superior, menú lateral, paneles y tarjetas.
-
-### 4.5 Flujo Inteligente de Picture-in-Picture (PiP)
-En [`src/components/MediaModal.tsx`](./src/components/MediaModal.tsx) y [`src/components/CustomVideoPlayer.tsx`](./src/components/CustomVideoPlayer.tsx):
-- Si activas **Picture-in-Picture** y cierras el modal del video en la aplicación, el componente pasa a estado minimizado (`isMinimizedToPip`) sin desmontar el elemento `<video>`, permitiendo seguir viendo el PiP mientras navegas por la app.
-- Si pulsas **"Regresar a la pestaña"** en la ventana PiP, el modal se vuelve a abrir automáticamente con el video en reproducción.
-- Si cierras la ventana PiP (`X`) o abres un video distinto, se detiene el audio/video anterior de forma limpia.
-
----
-
-## 5. Estructura del Proyecto
+## 3. Project Structure
 
 ```text
-Yt Downloader/
-├── bin/                                # Binarios externos empaquetados con la aplicación
-│   ├── yt-dlp.exe                      # Motor de extracción y descarga
-│   ├── ffmpeg.exe                      # Procesamiento, conversión y muxing de audio/video
-│   └── ffprobe.exe                     # Inspector de streams multimedia
-├── build/                              # Iconos y recursos gráficos de compilación
-├── src/                                # Código fuente del Frontend (React + TypeScript)
+Down-Play/
+├── bin/                                # Bundled external binaries (yt-dlp.exe, ffmpeg.exe, ffprobe.exe)
+├── docs/                               # Project documentation
+│   ├── ARCHITECTURE.md                 # Subsystems and implementation notes
+│   └── CHANGELOG.md                    # Detailed change history
+├── tests/                              # Node unit tests (node --test tests/*.test.ts)
+├── src/                                # Frontend source (React + TypeScript)
 │   ├── components/
-│   │   ├── TopNavbar.tsx               # Barra de título personalizada y controles de ventana
-│   │   ├── Sidebar.tsx                 # Menú de navegación lateral e indicador del motor
-│   │   ├── DownloadView.tsx            # Vista principal de pegado automático, búsqueda y formatos
-│   │   ├── QueueView.tsx               # Cola de descargas activas, pausadas y completadas
-│   │   ├── LibraryView.tsx             # Biblioteca multimedia local con buscador y filtros
-│   │   ├── MediaModal.tsx              # Modal de reproducción y gestión de estado PiP
-│   │   ├── CustomVideoPlayer.tsx       # Reproductor de video personalizado con controles propios
-│   │   ├── SettingsView.tsx            # Ajustes de tema, carpeta, concurrencia y actualización de yt-dlp
-│   │   └── AboutView.tsx               # Información de la versión y tecnologías
-│   ├── services/
-│   │   ├── platform.ts                 # Capa de integración con Tauri (IPC, diálogos, protocolo local)
-│   │   └── api.ts                      # Cliente HTTP de respaldo para modo servidor web
-│   ├── App.tsx                         # Estado global, cola de concurrencia y enrutamiento de vistas
-│   ├── types.ts                        # Interfaces TypeScript (DownloadTask, VideoInfo, AppSettings)
-│   ├── index.css                       # Variables de tema, animaciones y utilidades Tailwind
-│   └── main.tsx                        # Punto de entrada de React
-├── src-tauri/                          # Código fuente del Backend Nativo (Rust + Tauri v2)
-│   ├── capabilities/
-│   │   └── default.json                # Permisos de Tauri v2 (ventana, shell, dialog, opener, deep-link)
-│   ├── src/
-│   │   ├── main.rs                     # Punto de entrada del ejecutable de escritorio
-│   │   ├── lib.rs                      # Registro de comandos Tauri, plugins y auto-update al inicio
-│   │   ├── downloader.rs               # Lógica de yt-dlp, FFmpeg, progreso en vivo y escaneo de biblioteca
-│   │   ├── media_protocol.rs           # Servidor del protocolo nativo local-media:// con soporte Range
-│   │   └── bin/
-│   │       └── server.rs               # Servidor HTTP Axum opcional (API REST + SSE)
-│   ├── Cargo.toml                      # Dependencias y configuración del crate de Rust
-│   └── tauri.conf.json                 # Configuración de ventana, recursos (../bin/*) e instaladores
-├── package.json                        # Scripts y dependencias de Node/pnpm
-├── tailwind.config.js                  # Configuración de Tailwind CSS
-├── tsconfig.json                       # Configuración del compilador TypeScript
-└── vite.config.ts                      # Configuración de Vite
+│   │   ├── TopNavbar.tsx               # Custom titlebar and window controls
+│   │   ├── Sidebar.tsx                 # Navigation menu and engine status
+│   │   ├── DownloadView.tsx            # URL analyzer, playlist preview, and format picker
+│   │   ├── QueueView.tsx               # Active, paused, and completed download queue
+│   │   ├── LibraryView.tsx             # Local media library (Grid & List) with search/filters
+│   │   ├── MediaModal.tsx              # Playback modal, set navigation, and PiP state
+│   │   ├── CustomVideoPlayer.tsx       # Custom video player with keyboard shortcuts
+│   │   ├── SettingsView.tsx            # Theme, language, folder, concurrency, and updates
+│   │   └── AboutView.tsx               # Version and stack information
+│   ├── i18n/                           # English / Spanish translations and context
+│   ├── services/                       # Tauri IPC (platform.ts) & web fallback (api.ts)
+│   ├── utils/                          # Navigation, quality, speed EMA, theme, URL helpers
+│   ├── App.tsx                         # Root state, concurrency queue, and routing
+│   └── types.ts                        # Shared TypeScript interfaces
+└── src-tauri/                          # Native backend (Rust + Tauri v2)
+    └── src/
+        ├── lib.rs                      # Tauri command registration and auto-update
+        ├── downloader.rs               # yt-dlp/FFmpeg runner, progress parsing, library scan
+        ├── media_protocol.rs           # local-media:// protocol with HTTP Range support
+        └── bin/server.rs               # Optional Axum HTTP + SSE server
 ```
 
 ---
 
-## 6. Requisitos Previos e Instalación (Desarrollo)
+## 4. Prerequisites & Development
 
-### Requisitos del Sistema
-1. **Node.js** (v18 o superior) y **pnpm**.
-2. **Rust y Cargo** instalados mediante [rustup](https://rustup.rs/).
-3. **Microsoft Visual Studio C++ Build Tools** (Desktop development with C++) y **WebView2 Runtime** (incluido por defecto en Windows 10/11).
-4. Los binarios `yt-dlp.exe`, `ffmpeg.exe` y `ffprobe.exe` ubicados dentro de la carpeta `bin/` en la raíz del proyecto.
+### System Requirements
+1. **Node.js** (v18+) and **pnpm**
+2. **Rust & Cargo** via [rustup](https://rustup.rs/)
+3. **Microsoft Visual Studio C++ Build Tools** and **WebView2 Runtime**
+4. `yt-dlp.exe`, `ffmpeg.exe`, and `ffprobe.exe` inside `bin/`
 
-### Pasos para ejecutar en modo desarrollo
+### Running in Development
 
-1. **Instalar dependencias del frontend:**
-   ```powershell
-   pnpm install
-   ```
+```powershell
+pnpm install
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+pnpm tauri:dev
+```
 
-2. **Asegurar que `cargo` esté en el `PATH` (en PowerShell):**
-   ```powershell
-   $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-   ```
+### Running Tests & Verification
 
-3. **Iniciar la aplicación en modo desarrollo (con recarga en caliente):**
-   ```powershell
-   pnpm tauri:dev
-   ```
+```powershell
+node --test tests/*.test.ts
+pnpm build
+cargo check --manifest-path src-tauri/Cargo.toml
+```
 
 ---
 
-## 7. Compilación y Generación de Instaladores (Producción)
-
-Para compilar el frontend optimizado, el binario de Rust en modo `release` y empaquetar los instaladores de Windows:
+## 5. Production Build
 
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 pnpm tauri:build
 ```
 
-Una vez finalizado el proceso, encontrarás los artefactos generados en:
-- **Instalador NSIS (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_0.9.0_x64-setup.exe`
-- **Instalador MSI (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_0.9.0_x64_en-US.msi`
-- **Ejecutable directo:** `src-tauri/target/release/app.exe`
+Generated Windows installers and binaries:
+- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.0.1_x64-setup.exe`
+- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.0.1_x64_en-US.msi`
+- **Standalone Executable:** `src-tauri/target/release/app.exe`

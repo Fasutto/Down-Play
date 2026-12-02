@@ -1,13 +1,16 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader as StdBufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command;
+use tokio::sync::RwLock as AsyncRwLock;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoFormat {
     pub format_id: String,
@@ -16,6 +19,21 @@ pub struct VideoFormat {
     pub has_video: bool,
     pub has_audio: bool,
     pub filesize_approx: Option<u64>,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub fps: Option<f64>,
+    pub format_note: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistEntry {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub duration: Option<f64>,
+    pub thumbnail: Option<String>,
+    pub uploader: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -29,6 +47,8 @@ pub struct VideoMetadata {
     pub channel_avatar: Option<String>,
     pub upload_date: Option<String>,
     pub formats: Vec<VideoFormat>,
+    pub is_playlist: Option<bool>,
+    pub entries: Option<Vec<PlaylistEntry>>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -41,8 +61,8 @@ pub struct DownloadOptions {
     pub quality: String,
     pub codec: Option<String>,
     pub speed_limit: Option<String>,
-    pub auto_organize: Option<bool>,
     pub embed_metadata: Option<bool>,
+    pub custom_title: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -52,6 +72,10 @@ pub struct DownloadProgressPayload {
     pub progress: f64,
     pub speed: String,
     pub eta: String,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bytes: Option<f64>,
+    pub stage: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -68,13 +92,221 @@ pub struct DownloadErrorPayload {
     pub error: String,
 }
 
-/// Resolves the path to a bundled binary (yt-dlp, ffmpeg) in prod or dev, falling back to PATH.
-pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> PathBuf {
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadCancelledPayload {
+    pub task_id: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub yt_dlp_version: Option<String>,
+    pub ffmpeg_ready: bool,
+}
+
+static YT_DLP_LOCK: OnceLock<Arc<AsyncRwLock<()>>> = OnceLock::new();
+static ACTIVE_PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+static CANCELLED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
+    YT_DLP_LOCK.get_or_init(|| Arc::new(AsyncRwLock::new(())))
+}
+
+fn active_pids() -> &'static Mutex<HashMap<String, u32>> {
+    ACTIVE_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cancelled_tasks() -> &'static Mutex<HashSet<String>> {
+    CANCELLED_TASKS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn sanitize_filename(name: &str) -> Option<String> {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_end_matches(['.', ' '])
+        .chars()
+        .take(140)
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+pub fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = StdCommand::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = StdCommand::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+pub fn cancel_download_task(task_id: &str) -> bool {
+    if let Ok(mut set) = cancelled_tasks().lock() {
+        set.insert(task_id.to_string());
+    }
+    let pid_opt = active_pids()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(task_id));
+    if let Some(pid) = pid_opt {
+        kill_process_tree(pid);
+        true
+    } else {
+        false
+    }
+}
+
+pub async fn get_engine_status(app: &AppHandle) -> EngineStatus {
+    let ffmpeg_ready = resolve_binary_path(app, "ffmpeg").is_some();
+    let yt_dlp_version = if let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") {
+        new_command(&yt_dlp)
+            .args(["--version"])
+            .output()
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    EngineStatus {
+        yt_dlp_version,
+        ffmpeg_ready,
+    }
+}
+
+pub fn extract_or_get_cached_thumbnail(
+    ffmpeg: Option<&Path>,
+    media_path: &Path,
+    cache_dir: &Path,
+    is_video: bool,
+    size_bytes: u64,
+    created_at: u64,
+) -> Option<PathBuf> {
+    let mut hasher = DefaultHasher::new();
+    media_path.to_string_lossy().hash(&mut hasher);
+    size_bytes.hash(&mut hasher);
+    created_at.hash(&mut hasher);
+    let key = format!("thumb_{:016x}", hasher.finish());
+
+    let jpg_path = cache_dir.join(format!("{key}.jpg"));
+    if jpg_path.is_file() {
+        if let Ok(meta) = jpg_path.metadata() {
+            if meta.len() > 0 {
+                return Some(jpg_path);
+            }
+        }
+    }
+
+    let miss_marker = cache_dir.join(format!("{key}.miss"));
+    if miss_marker.exists() {
+        return None;
+    }
+
+    let ffmpeg_bin = ffmpeg?;
+    let mut cmd = new_std_command(ffmpeg_bin);
+    cmd.arg("-y").arg("-loglevel").arg("error");
+    if is_video {
+        cmd.args(["-ss", "1"]);
+    }
+    cmd.arg("-i")
+        .arg(media_path)
+        .args(["-an", "-frames:v", "1", "-vf", "scale='min(480,iw)':-2", "-q:v", "5"])
+        .arg(&jpg_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    if let Ok(status) = cmd.status() {
+        if status.success() && jpg_path.is_file() {
+            if let Ok(meta) = jpg_path.metadata() {
+                if meta.len() > 0 {
+                    return Some(jpg_path);
+                }
+            }
+        }
+    }
+
+    let _ = std::fs::write(miss_marker, b"");
+    None
+}
+
+/// Validates that a URL uses http:// or https://, does not start with '-', and contains no control chars.
+pub fn validate_http_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("La URL es requerida.".to_string());
+    }
+    if trimmed.starts_with('-') || trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL inválida.".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else {
+        return Err("Solo se permiten enlaces http:// o https://.".to_string());
+    };
+    if rest.is_empty() || rest.starts_with('/') {
+        return Err("URL sin host válido.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Searches absolute directories in system PATH (never CWD) for an executable.
+pub fn find_in_system_path(exe_name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Resolves the path to a binary (yt-dlp, ffmpeg) in user app-data, bundled resources, debug bin/, or absolute PATH.
+pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> Option<PathBuf> {
     let exe_name = if cfg!(target_os = "windows") {
         format!("{binary_name}.exe")
     } else {
         binary_name.to_string()
     };
+
+    if let Ok(local_data) = app.path().app_local_data_dir() {
+        let writable_bin = local_data.join("bin").join(&exe_name);
+        if writable_bin.is_file() {
+            return Some(writable_bin);
+        }
+    }
 
     if let Ok(res_dir) = app.path().resource_dir() {
         let candidates = [
@@ -83,23 +315,28 @@ pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> PathBuf {
             res_dir.join(&exe_name),
         ];
         for path in candidates {
-            if path.exists() {
-                return path;
+            if path.is_file() {
+                return Some(path);
             }
         }
     }
 
-    let dev_candidates = [
-        PathBuf::from("bin").join(&exe_name),
-        PathBuf::from("..").join("bin").join(&exe_name),
-    ];
-    for path in dev_candidates {
-        if path.exists() {
-            return path;
+    #[cfg(debug_assertions)]
+    {
+        let dev_candidates = [
+            PathBuf::from("bin").join(&exe_name),
+            PathBuf::from("..").join("bin").join(&exe_name),
+        ];
+        for path in dev_candidates {
+            if let Ok(abs) = std::fs::canonicalize(&path) {
+                if abs.is_file() {
+                    return Some(abs);
+                }
+            }
         }
     }
 
-    PathBuf::from(binary_name)
+    find_in_system_path(&exe_name)
 }
 
 fn new_command(program: &Path) -> Command {
@@ -121,10 +358,37 @@ fn new_std_command(program: &Path) -> StdCommand {
     cmd
 }
 
-/// Updates `yt-dlp` in place using `yt-dlp -U`.
+/// Updates `yt-dlp` inside writable app-local data dir while holding an exclusive lock.
 pub async fn update_yt_dlp(app: &AppHandle) -> Result<String, String> {
-    let yt_dlp = resolve_binary_path(app, "yt-dlp");
-    let output = new_command(&yt_dlp)
+    let _write_guard = yt_dlp_lock().write().await;
+
+    let current_yt_dlp = resolve_binary_path(app, "yt-dlp")
+        .ok_or_else(|| "No se encontró el binario yt-dlp.".to_string())?;
+
+    let exe_name = if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    };
+
+    let target_yt_dlp = if let Ok(local_data) = app.path().app_local_data_dir() {
+        let bin_dir = local_data.join("bin");
+        let dest = bin_dir.join(exe_name);
+        if current_yt_dlp != dest {
+            if std::fs::create_dir_all(&bin_dir).is_ok() {
+                let _ = std::fs::copy(&current_yt_dlp, &dest);
+            }
+        }
+        if dest.is_file() {
+            dest
+        } else {
+            current_yt_dlp
+        }
+    } else {
+        current_yt_dlp
+    };
+
+    let output = new_command(&target_yt_dlp)
         .args(["-U"])
         .output()
         .await
@@ -154,11 +418,156 @@ pub async fn update_yt_dlp(app: &AppHandle) -> Result<String, String> {
     }
 }
 
-/// Fetches video metadata using `yt-dlp --dump-single-json`.
-pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, String> {
-    let yt_dlp = resolve_binary_path(app, "yt-dlp");
+fn extract_entry_thumbnail(val: &serde_json::Value) -> Option<String> {
+    val["thumbnail"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            val["thumbnails"]
+                .as_array()
+                .and_then(|arr| arr.last())
+                .and_then(|t| t["url"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+        })
+}
+
+pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
+    let is_playlist = raw["_type"].as_str() == Some("playlist") && raw["entries"].is_array();
+
+    if is_playlist {
+        let extractor = raw["extractor_key"]
+            .as_str()
+            .or_else(|| raw["extractor"].as_str())
+            .unwrap_or_default()
+            .to_lowercase();
+
+        let mut seen_keys = std::collections::HashSet::new();
+        let entries: Vec<PlaylistEntry> = raw["entries"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        if e.is_null() {
+                            return None;
+                        }
+                        let title = e["title"].as_str().unwrap_or_default().trim().to_string();
+                        if title.is_empty()
+                            || title == "[Deleted video]"
+                            || title == "[Private video]"
+                        {
+                            return None;
+                        }
+                        let id = e["id"].as_str().unwrap_or_default().to_string();
+                        let raw_url = e["url"]
+                            .as_str()
+                            .or_else(|| e["webpage_url"].as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                if !id.is_empty() && extractor.contains("youtube") {
+                                    Some(format!("https://www.youtube.com/watch?v={id}"))
+                                } else {
+                                    None
+                                }
+                            })?;
+                        let url = validate_http_url(&raw_url).ok()?;
+
+                        // YouTube Mixes (RD...) return overlapping pages: skip repeated videos
+                        let dedupe_key = if id.is_empty() { url.clone() } else { id.clone() };
+                        if !seen_keys.insert(dedupe_key) {
+                            return None;
+                        }
+
+                        Some(PlaylistEntry {
+                            id,
+                            title,
+                            url,
+                            duration: e["duration"].as_f64(),
+                            thumbnail: extract_entry_thumbnail(e),
+                            uploader: e["uploader"]
+                                .as_str()
+                                .or_else(|| e["channel"].as_str())
+                                .map(|s| s.to_string()),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let playlist_thumb = extract_entry_thumbnail(raw)
+            .or_else(|| entries.first().and_then(|e| e.thumbnail.clone()))
+            .unwrap_or_default();
+
+        return VideoMetadata {
+            id: raw["id"].as_str().unwrap_or_default().to_string(),
+            title: raw["title"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Playlist")
+                .to_string(),
+            thumbnail: playlist_thumb,
+            duration: entries.iter().filter_map(|e| e.duration).sum(),
+            uploader: raw["uploader"]
+                .as_str()
+                .or_else(|| raw["channel"].as_str())
+                .unwrap_or("YouTube")
+                .to_string(),
+            channel_avatar: None,
+            upload_date: None,
+            formats: Vec::new(),
+            is_playlist: Some(true),
+            entries: Some(entries),
+        };
+    }
+
+    let formats = parse_formats(raw);
+
+    let upload_date = raw["upload_date"].as_str().map(|d| {
+        if d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()) {
+            format!("{}/{}/{}", &d[6..8], &d[4..6], &d[0..4])
+        } else {
+            d.to_string()
+        }
+    });
+
+    let channel_avatar = raw["channel_thumbnail"]
+        .as_str()
+        .or_else(|| raw["uploader_thumbnail"].as_str())
+        .map(|s| s.to_string());
+
+    VideoMetadata {
+        id: raw["id"].as_str().unwrap_or_default().to_string(),
+        title: raw["title"].as_str().unwrap_or_default().to_string(),
+        thumbnail: raw["thumbnail"].as_str().unwrap_or_default().to_string(),
+        duration: raw["duration"].as_f64().unwrap_or(0.0),
+        uploader: raw["uploader"].as_str().unwrap_or("YouTube").to_string(),
+        channel_avatar,
+        upload_date,
+        formats,
+        is_playlist: Some(false),
+        entries: None,
+    }
+}
+
+/// Fetches video or playlist metadata using `yt-dlp --dump-single-json`.
+pub async fn fetch_info(
+    app: &AppHandle,
+    url: &str,
+    no_playlist: bool,
+) -> Result<VideoMetadata, String> {
+    let clean_url = validate_http_url(url)?;
+    let _read_guard = yt_dlp_lock().read().await;
+    let yt_dlp = resolve_binary_path(app, "yt-dlp")
+        .ok_or_else(|| "No se encontró el binario yt-dlp.".to_string())?;
+    let playlist_flag = if no_playlist {
+        "--no-playlist"
+    } else {
+        "--flat-playlist"
+    };
     let output = new_command(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", "--no-playlist", url])
+        .args(["--dump-single-json", "--no-warnings", playlist_flag, "--", &clean_url])
         .output()
         .await
         .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
@@ -179,11 +588,18 @@ pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, Str
     let raw: serde_json::Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("Error al procesar metadatos del video: {e}"))?;
 
-    let formats = raw["formats"]
+    Ok(parse_metadata(&raw))
+}
+
+pub fn parse_formats(raw: &serde_json::Value) -> Vec<VideoFormat> {
+    raw["formats"]
         .as_array()
         .map(|arr| {
             arr.iter()
                 .map(|f| {
+                    let ext = f["ext"].as_str().unwrap_or_default().to_string();
+                    let vcodec = f["vcodec"].as_str().unwrap_or("none");
+                    let acodec = f["acodec"].as_str().unwrap_or("none");
                     let resolution = f["resolution"]
                         .as_str()
                         .map(|s| s.to_string())
@@ -193,78 +609,120 @@ pub async fn fetch_info(app: &AppHandle, url: &str) -> Result<VideoMetadata, Str
                     VideoFormat {
                         format_id: f["format_id"].as_str().unwrap_or_default().to_string(),
                         resolution,
-                        ext: f["ext"].as_str().unwrap_or_default().to_string(),
-                        has_video: f["vcodec"].as_str().unwrap_or("none") != "none",
-                        has_audio: f["acodec"].as_str().unwrap_or("none") != "none",
+                        has_video: vcodec != "none" && vcodec != "images" && ext != "mhtml",
+                        has_audio: acodec != "none",
+                        ext,
                         filesize_approx: f["filesize"]
                             .as_u64()
                             .or_else(|| f["filesize_approx"].as_u64()),
+                        width: f["width"].as_u64(),
+                        height: f["height"].as_u64(),
+                        fps: f["fps"].as_f64(),
+                        format_note: f["format_note"].as_str().map(|s| s.to_string()),
                     }
                 })
                 .collect()
         })
-        .unwrap_or_default();
-
-    let upload_date = raw["upload_date"].as_str().map(|d| {
-        if d.len() == 8 {
-            format!("{}/{}/{}", &d[6..8], &d[4..6], &d[0..4])
-        } else {
-            d.to_string()
-        }
-    });
-
-    let channel_avatar = raw["channel_thumbnail"]
-        .as_str()
-        .or_else(|| raw["uploader_thumbnail"].as_str())
-        .map(|s| s.to_string());
-
-    Ok(VideoMetadata {
-        id: raw["id"].as_str().unwrap_or_default().to_string(),
-        title: raw["title"].as_str().unwrap_or_default().to_string(),
-        thumbnail: raw["thumbnail"].as_str().unwrap_or_default().to_string(),
-        duration: raw["duration"].as_f64().unwrap_or(0.0),
-        uploader: raw["uploader"].as_str().unwrap_or("YouTube").to_string(),
-        channel_avatar,
-        upload_date,
-        formats,
-    })
+        .unwrap_or_default()
 }
 
-fn build_format_filter(quality: &str, codec: &str) -> String {
-    let codec_prefix = match codec {
-        "H264" => Some("avc1"),
-        "VP9" => Some("vp9"),
-        "AV1" => Some("av01"),
-        _ => None,
-    };
-
+pub fn build_format_filter(quality: &str, _codec: &str) -> String {
     if quality == "best" {
-        return match codec_prefix {
-            Some(c) => format!("bestvideo[vcodec^={c}]+bestaudio/bestvideo+bestaudio/best"),
-            None => "bestvideo+bestaudio/best".to_string(),
-        };
+        return "bestvideo+bestaudio/best".to_string();
     }
 
     let h: u32 = quality.parse().unwrap_or(720);
-    match codec_prefix {
-        Some(c) => format!(
-            "bestvideo[vcodec^={c}][height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
-        ),
-        None => format!(
-            "bestvideo[height<={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
-        ),
+    format!(
+        "bestvideo[height={h}]+bestaudio/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
+    )
+}
+
+pub fn build_format_sort(codec: &str) -> Option<&'static str> {
+    match codec {
+        "H264" => Some("res,fps,vcodec:h264"),
+        "VP9" => Some("res,fps,vcodec:vp9"),
+        "AV1" => Some("res,fps,vcodec:av01"),
+        _ => None,
     }
 }
 
-fn normalize_speed_limit(limit: &str) -> String {
+pub fn normalize_speed_limit(limit: &str) -> String {
     let trimmed = limit.trim();
     let lower = trimmed.to_lowercase();
     if lower.ends_with("mb") {
-        format!("{}M", &trimmed[..trimmed.len() - 2])
+        format!("{}M", trimmed[..trimmed.len() - 2].trim())
     } else if lower.ends_with("kb") {
-        format!("{}K", &trimmed[..trimmed.len() - 2])
+        format!("{}K", trimmed[..trimmed.len() - 2].trim())
     } else {
         trimmed.to_string()
+    }
+}
+
+pub fn validate_speed_limit(limit: &str) -> Option<String> {
+    let trimmed = limit.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unlimited") {
+        return None;
+    }
+    let normalized = normalize_speed_limit(trimmed);
+    static RATE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = RATE_RE.get_or_init(|| Regex::new(r"^(?i)\d+(?:\.\d+)?[KMG]?$").expect("valid rate regex"));
+    if re.is_match(&normalized) {
+        Some(normalized)
+    } else {
+        None
+    }
+}
+
+pub const PROGRESS_TEMPLATE: &str =
+    "download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s";
+
+#[derive(Debug, PartialEq)]
+pub struct ParsedProgress {
+    pub progress: f64,
+    pub speed: String,
+    pub eta: String,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bytes: Option<f64>,
+}
+
+fn parse_opt_u64(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("na") || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+fn parse_opt_f64(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("na") || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let val = trimmed.parse::<f64>().ok()?;
+    if val.is_finite() && val > 0.0 { Some(val) } else { None }
+}
+
+fn format_speed_bps(bps: f64) -> String {
+    if bps >= 1_000_000_000.0 {
+        format!("{:.2} GB/s", bps / 1_000_000_000.0)
+    } else if bps >= 1_000_000.0 {
+        format!("{:.1} MB/s", bps / 1_000_000.0)
+    } else if bps >= 1_000.0 {
+        format!("{:.0} KB/s", bps / 1_000.0)
+    } else {
+        format!("{bps:.0} B/s")
+    }
+}
+
+fn format_eta_secs(secs: u64) -> String {
+    let hrs = secs / 3600;
+    let mins = (secs % 3600) / 60;
+    let rem = secs % 60;
+    if hrs > 0 {
+        format!("{hrs}:{mins:02}:{rem:02}")
+    } else {
+        format!("{mins:02}:{rem:02}")
     }
 }
 
@@ -276,6 +734,56 @@ fn progress_regex() -> &'static Regex {
         )
         .expect("valid progress regex")
     })
+}
+
+pub fn parse_progress_line(line: &str) -> Option<ParsedProgress> {
+    if let Some(rest) = line.strip_prefix("DOWNPLAY_PROGRESS|") {
+        let parts: Vec<&str> = rest.split('|').collect();
+        if parts.len() >= 6 {
+            let downloaded_bytes = parse_opt_u64(parts[0]);
+            let total_bytes = parse_opt_u64(parts[1]).or_else(|| parse_opt_u64(parts[2]));
+            let speed_bytes = parse_opt_f64(parts[3]);
+            let eta_secs = parse_opt_u64(parts[4]);
+
+            let progress = match (downloaded_bytes, total_bytes) {
+                (Some(d), Some(t)) if t > 0 => ((d as f64 / t as f64) * 100.0).clamp(0.0, 100.0),
+                _ => parts[5]
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .parse::<f64>()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 100.0),
+            };
+
+            let speed = speed_bytes.map(format_speed_bps).unwrap_or_default();
+            let eta = eta_secs.map(format_eta_secs).unwrap_or_default();
+
+            return Some(ParsedProgress {
+                progress,
+                speed,
+                eta,
+                downloaded_bytes,
+                total_bytes,
+                speed_bytes,
+            });
+        }
+    }
+
+    if let Some(caps) = progress_regex().captures(line) {
+        if let Ok(progress) = caps[1].parse::<f64>() {
+            return Some(ParsedProgress {
+                progress: progress.clamp(0.0, 100.0),
+                speed: caps[2].to_string(),
+                eta: caps[3].to_string(),
+                downloaded_bytes: None,
+                total_bytes: None,
+                speed_bytes: None,
+            });
+        }
+    }
+
+    None
 }
 
 fn parse_destination_path(line: &str) -> Option<String> {
@@ -349,7 +857,7 @@ fn resolve_unique_output_template(
     if is_audio {
         probe_args.extend(["-x", "--audio-format", "mp3"]);
     }
-    probe_args.push(url);
+    probe_args.extend(["--", url]);
 
     let Ok(out) = new_std_command(yt_dlp)
         .args(&probe_args)
@@ -402,10 +910,35 @@ fn resolve_unique_output_template(
 /// Spawns `yt-dlp` in the background and streams progress/completion/error events to the frontend.
 pub fn start_download(app: AppHandle, options: DownloadOptions) {
     tauri::async_runtime::spawn(async move {
-        let yt_dlp = resolve_binary_path(&app, "yt-dlp");
+        let clean_url = match validate_http_url(&options.url) {
+            Ok(u) => u,
+            Err(err) => {
+                let _ = app.emit(
+                    "download-error",
+                    DownloadErrorPayload {
+                        task_id: options.task_id,
+                        error: err,
+                    },
+                );
+                return;
+            }
+        };
+
+        let read_guard = yt_dlp_lock().clone().read_owned().await;
+
+        let Some(yt_dlp) = resolve_binary_path(&app, "yt-dlp") else {
+            let _ = app.emit(
+                "download-error",
+                DownloadErrorPayload {
+                    task_id: options.task_id,
+                    error: "No se encontró el binario yt-dlp.".to_string(),
+                },
+            );
+            return;
+        };
         let ffmpeg = resolve_binary_path(&app, "ffmpeg");
 
-        let output_dir = if options.output_dir.trim().is_empty() {
+        let raw_output_dir = if options.output_dir.trim().is_empty() {
             app.path()
                 .download_dir()
                 .map(|p| p.to_string_lossy().to_string())
@@ -413,46 +946,81 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         } else {
             options.output_dir.clone()
         };
-        let _ = std::fs::create_dir_all(&output_dir);
 
-        let raw_template = if options.auto_organize.unwrap_or(false) {
-            Path::new(&output_dir)
-                .join("%(uploader)s")
-                .join("%(title)s.%(ext)s")
-        } else {
-            Path::new(&output_dir).join("%(title)s.%(ext)s")
-        };
+        if let Err(err) = crate::media_protocol::ensure_and_register_root(Path::new(&raw_output_dir)) {
+            let _ = app.emit(
+                "download-error",
+                DownloadErrorPayload {
+                    task_id: options.task_id,
+                    error: err,
+                },
+            );
+            return;
+        }
+        let output_dir = raw_output_dir;
 
+        let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
-        let unique_template = resolve_unique_output_template(
-            &yt_dlp,
-            &raw_template.to_string_lossy(),
-            &options.url,
-            is_audio,
-        );
+
+        let unique_template = if let Some(ref stem) = custom_stem {
+            let parent = Path::new(&output_dir);
+            let ext = if is_audio { "mp3" } else { "mp4" };
+            let initial = parent.join(format!("{stem}.{ext}"));
+            if !initial.exists() {
+                parent.join(format!("{stem}.%(ext)s")).to_string_lossy().to_string()
+            } else {
+                let mut chosen = parent.join(format!("{stem}.%(ext)s")).to_string_lossy().to_string();
+                for n in 1..=999 {
+                    let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
+                    let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
+                    if !cand_mp4.exists() && !cand_mp3.exists() {
+                        chosen = parent.join(format!("{stem} ({n}).%(ext)s")).to_string_lossy().to_string();
+                        break;
+                    }
+                }
+                chosen
+            }
+        } else {
+            let raw_template = Path::new(&output_dir).join("%(title)s.%(ext)s");
+            resolve_unique_output_template(
+                &yt_dlp,
+                &raw_template.to_string_lossy(),
+                &clean_url,
+                is_audio,
+            )
+        };
 
         let mut args: Vec<String> = vec![
             "--no-warnings".into(),
             "--newline".into(),
             "--progress".into(),
+            "--progress-delta".into(),
+            "0.5".into(),
+            "--progress-template".into(),
+            PROGRESS_TEMPLATE.into(),
             "--no-playlist".into(),
             "--concurrent-fragments".into(),
             "4".into(),
             "--windows-filenames".into(),
-            "--restrict-filenames".into(),
+        ];
+        if custom_stem.is_none() {
+            args.push("--restrict-filenames".into());
+        }
+        args.extend([
             "--trim-filenames".into(),
             "150".into(),
             "--output".into(),
             unique_template,
-            "--ffmpeg-location".into(),
-            ffmpeg.to_string_lossy().to_string(),
-        ];
+        ]);
 
-        if let Some(limit) = options.speed_limit.as_deref() {
-            if !limit.is_empty() && limit != "unlimited" {
-                args.push("--limit-rate".into());
-                args.push(normalize_speed_limit(limit));
-            }
+        if let Some(ffmpeg_path) = ffmpeg {
+            args.push("--ffmpeg-location".into());
+            args.push(ffmpeg_path.to_string_lossy().to_string());
+        }
+
+        if let Some(valid_limit) = options.speed_limit.as_deref().and_then(validate_speed_limit) {
+            args.push("--limit-rate".into());
+            args.push(valid_limit);
         }
 
         if options.embed_metadata.unwrap_or(false) {
@@ -477,15 +1045,33 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 "--merge-output-format".into(),
                 "mp4".into(),
             ]);
+            if let Some(sort_order) = build_format_sort(codec) {
+                args.extend(["-S".into(), sort_order.into()]);
+            }
         }
 
-        args.push(options.url.clone());
+        args.push("--".into());
+        args.push(clean_url);
 
         let app_clone = app.clone();
         let task_id = options.task_id.clone();
         let output_dir_clone = output_dir.clone();
 
         let _ = tokio::task::spawn_blocking(move || {
+            let _hold_lock = read_guard;
+
+            if cancelled_tasks()
+                .lock()
+                .map(|mut set| set.remove(&task_id))
+                .unwrap_or(false)
+            {
+                let _ = app_clone.emit(
+                    "download-cancelled",
+                    DownloadCancelledPayload { task_id },
+                );
+                return;
+            }
+
             let mut child = match new_std_command(&yt_dlp)
                 .args(&args)
                 .stdin(Stdio::null())
@@ -506,6 +1092,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 }
             };
 
+            let pid = child.id();
+            if let Ok(mut map) = active_pids().lock() {
+                map.insert(task_id.clone(), pid);
+            }
+            if cancelled_tasks()
+                .lock()
+                .map(|set| set.contains(&task_id))
+                .unwrap_or(false)
+            {
+                kill_process_tree(pid);
+            }
+
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
 
@@ -523,21 +1121,55 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             });
 
             let mut last_file_path = String::new();
+            let mut stream_pass: u32 = 0;
+            let mut max_progress: f64 = 0.0;
             if let Some(so) = stdout {
-                let re = progress_regex();
                 for line in StdBufReader::new(so).lines().map_while(Result::ok) {
-                    if let Some(caps) = re.captures(&line) {
-                        if let Ok(progress) = caps[1].parse::<f64>() {
-                            let _ = app_clone.emit(
-                                "download-progress",
-                                DownloadProgressPayload {
-                                    task_id: task_id.clone(),
-                                    progress,
-                                    speed: caps[2].to_string(),
-                                    eta: caps[3].to_string(),
-                                },
-                            );
-                        }
+                    if line.starts_with("[download] Destination: ") {
+                        stream_pass = stream_pass.saturating_add(1);
+                    }
+                    if line.starts_with("[Merger]")
+                        || line.starts_with("[ExtractAudio]")
+                        || line.starts_with("[EmbedThumbnail]")
+                        || line.starts_with("[Metadata]")
+                    {
+                        max_progress = max_progress.max(99.0);
+                        let _ = app_clone.emit(
+                            "download-progress",
+                            DownloadProgressPayload {
+                                task_id: task_id.clone(),
+                                progress: max_progress,
+                                speed: String::new(),
+                                eta: String::new(),
+                                downloaded_bytes: None,
+                                total_bytes: None,
+                                speed_bytes: None,
+                                stage: Some("merging".to_string()),
+                            },
+                        );
+                    }
+                    if let Some(parsed) = parse_progress_line(&line) {
+                        let scaled = if is_audio {
+                            parsed.progress * 0.98
+                        } else if stream_pass <= 1 {
+                            parsed.progress * 0.90
+                        } else {
+                            90.0 + parsed.progress * 0.09
+                        };
+                        max_progress = max_progress.max(scaled.min(99.0));
+                        let _ = app_clone.emit(
+                            "download-progress",
+                            DownloadProgressPayload {
+                                task_id: task_id.clone(),
+                                progress: max_progress,
+                                speed: parsed.speed,
+                                eta: parsed.eta,
+                                downloaded_bytes: parsed.downloaded_bytes,
+                                total_bytes: parsed.total_bytes,
+                                speed_bytes: parsed.speed_bytes,
+                                stage: Some("downloading".to_string()),
+                            },
+                        );
                     }
                     if let Some(dest) = parse_destination_path(&line) {
                         last_file_path = dest;
@@ -546,7 +1178,26 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             }
 
             let status = child.wait();
+            if let Ok(mut map) = active_pids().lock() {
+                map.remove(&task_id);
+            }
+            let was_cancelled = cancelled_tasks()
+                .lock()
+                .map(|mut set| set.remove(&task_id))
+                .unwrap_or(false);
             let stderr_text = stderr_handle.join().unwrap_or_default();
+
+            if was_cancelled {
+                if !last_file_path.is_empty() {
+                    let _ = std::fs::remove_file(format!("{last_file_path}.part"));
+                    let _ = std::fs::remove_file(format!("{last_file_path}.ytdl"));
+                }
+                let _ = app_clone.emit(
+                    "download-cancelled",
+                    DownloadCancelledPayload { task_id },
+                );
+                return;
+            }
 
             match status {
                 Ok(s) if s.success() => {
@@ -594,4 +1245,176 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         })
         .await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_formats_filters_storyboards_and_extracts_dimensions() {
+        let raw = json!({
+            "formats": [
+                {
+                    "format_id": "sb0",
+                    "resolution": "160x90",
+                    "ext": "mhtml",
+                    "vcodec": "images",
+                    "acodec": "none",
+                    "width": 160,
+                    "height": 90
+                },
+                {
+                    "format_id": "251",
+                    "ext": "webm",
+                    "vcodec": "none",
+                    "acodec": "opus"
+                },
+                {
+                    "format_id": "313",
+                    "resolution": "3840x2160",
+                    "format_note": "2160p",
+                    "ext": "webm",
+                    "vcodec": "vp9",
+                    "acodec": "none",
+                    "width": 3840,
+                    "height": 2160,
+                    "fps": 60.0
+                }
+            ]
+        });
+
+        let formats = parse_formats(&raw);
+        assert_eq!(formats.len(), 3);
+        assert!(!formats[0].has_video);
+        assert!(!formats[1].has_video);
+        assert!(formats[1].has_audio);
+        assert!(formats[2].has_video);
+        assert_eq!(formats[2].width, Some(3840));
+        assert_eq!(formats[2].height, Some(2160));
+        assert_eq!(formats[2].fps, Some(60.0));
+        assert_eq!(formats[2].format_note.as_deref(), Some("2160p"));
+    }
+
+    #[test]
+    fn build_format_filter_and_sort_prioritize_resolution_before_codec() {
+        assert_eq!(build_format_filter("best", "H264"), "bestvideo+bestaudio/best");
+        assert_eq!(
+            build_format_filter("2160", "H264"),
+            "bestvideo[height=2160]+bestaudio/bestvideo[height<=2160]+bestaudio/best[height<=2160]/best"
+        );
+        assert_eq!(build_format_sort("H264"), Some("res,fps,vcodec:h264"));
+        assert_eq!(build_format_sort("VP9"), Some("res,fps,vcodec:vp9"));
+        assert_eq!(build_format_sort("AV1"), Some("res,fps,vcodec:av01"));
+        assert_eq!(build_format_sort("unknown"), None);
+    }
+
+    #[test]
+    fn parse_progress_line_parses_template_with_exact_and_estimated_totals() {
+        let exact = parse_progress_line("DOWNPLAY_PROGRESS|5000000|25000000|NA|5000000.0|4| 20.0%")
+            .expect("exact progress");
+        assert!((exact.progress - 20.0).abs() < 0.01);
+        assert_eq!(exact.downloaded_bytes, Some(5_000_000));
+        assert_eq!(exact.total_bytes, Some(25_000_000));
+        assert_eq!(exact.speed_bytes, Some(5_000_000.0));
+        assert_eq!(exact.speed, "5.0 MB/s");
+        assert_eq!(exact.eta, "00:04");
+
+        let estimated = parse_progress_line("DOWNPLAY_PROGRESS|1000|NA|4000|NA|NA| 25.0%")
+            .expect("estimated progress");
+        assert!((estimated.progress - 25.0).abs() < 0.01);
+        assert_eq!(estimated.total_bytes, Some(4_000));
+        assert_eq!(estimated.speed_bytes, None);
+    }
+
+    #[test]
+    fn parse_progress_line_falls_back_to_default_regex_and_ignores_other_lines() {
+        let fallback = parse_progress_line(
+            "[download]  42.5% of ~10.00MiB at  2.50MiB/s ETA 00:03",
+        )
+        .expect("fallback regex");
+        assert!((fallback.progress - 42.5).abs() < 0.01);
+        assert_eq!(fallback.speed, "2.50MiB/s");
+        assert_eq!(fallback.eta, "00:03");
+        assert_eq!(fallback.downloaded_bytes, None);
+
+        assert!(parse_progress_line("[Merger] Merging formats into video.mp4").is_none());
+    }
+
+    #[test]
+    fn normalize_speed_limit_formats_mb_kb_and_short_suffixes() {
+        assert_eq!(normalize_speed_limit("5mb"), "5M");
+        assert_eq!(normalize_speed_limit(" 12.5mb "), "12.5M");
+        assert_eq!(normalize_speed_limit("500kb"), "500K");
+        assert_eq!(normalize_speed_limit("10M"), "10M");
+        assert_eq!(normalize_speed_limit("250K"), "250K");
+    }
+
+    #[test]
+    fn parse_metadata_extracts_playlist_entries_and_filters_deleted() {
+        let raw = json!({
+            "_type": "playlist",
+            "id": "PL123",
+            "title": "My Mix",
+            "extractor_key": "YoutubeTab",
+            "entries": [
+                {
+                    "id": "vid1",
+                    "title": "Track One",
+                    "url": "https://www.youtube.com/watch?v=vid1",
+                    "duration": 180.0,
+                    "thumbnails": [{"url": "https://i.ytimg.com/vi/vid1/hqdefault.jpg"}]
+                },
+                {
+                    "id": "del1",
+                    "title": "[Deleted video]",
+                    "url": "https://www.youtube.com/watch?v=del1"
+                },
+                {
+                    "id": "vid2",
+                    "title": "Track Two",
+                    "duration": 200.0
+                },
+                {
+                    "id": "vid1",
+                    "title": "Track One (Duplicate)",
+                    "url": "https://www.youtube.com/watch?v=vid1",
+                    "duration": 180.0
+                }
+            ]
+        });
+
+        let meta = parse_metadata(&raw);
+        assert_eq!(meta.is_playlist, Some(true));
+        assert_eq!(meta.title, "My Mix");
+        let entries = meta.entries.expect("playlist entries");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].title, "Track One");
+        assert_eq!(entries[1].url, "https://www.youtube.com/watch?v=vid2");
+    }
+
+    #[test]
+    fn validate_http_url_and_speed_limit_reject_flag_injection() {
+        assert!(validate_http_url("https://www.youtube.com/watch?v=abc").is_ok());
+        assert!(validate_http_url("--exec=calc").is_err());
+        assert!(validate_http_url("-o /tmp/x").is_err());
+        assert!(validate_http_url("file:///etc/passwd").is_err());
+
+        assert_eq!(validate_speed_limit("5mb"), Some("5M".to_string()));
+        assert_eq!(validate_speed_limit("500K"), Some("500K".to_string()));
+        assert_eq!(validate_speed_limit("unlimited"), None);
+        assert_eq!(validate_speed_limit("--exec calc"), None);
+    }
+
+    #[test]
+    fn parse_metadata_handles_non_ascii_8_byte_upload_date_without_panic() {
+        let raw = json!({
+            "id": "v1",
+            "title": "Test",
+            "upload_date": "202\u{00e9}012"
+        });
+        let meta = parse_metadata(&raw);
+        assert_eq!(meta.upload_date.as_deref(), Some("202\u{00e9}012"));
+    }
 }

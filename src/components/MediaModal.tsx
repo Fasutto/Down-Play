@@ -1,11 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { X, Play, FolderOpen, Film, Music, ExternalLink } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { X, FolderOpen, Film, Music, ChevronLeft, ChevronRight } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
 import { PlatformService } from '../services/platform';
+import { useLanguage } from '../i18n/LanguageContext';
+import { getAdjacentTask } from '../utils/playerNavigation';
+import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+import { TitleTooltip } from './TitleTooltip';
 
 interface MediaModalProps {
   task: DownloadTask | null;
+  playlist?: DownloadTask[];
+  onSelectTask?: (task: DownloadTask) => void;
   onClose: () => void;
   onPlayInSystem: (filePath?: string) => void;
   onOpenLocation: (filePath?: string) => void;
@@ -13,11 +19,33 @@ interface MediaModalProps {
 
 export const MediaModal: React.FC<MediaModalProps> = ({
   task,
+  playlist = [],
+  onSelectTask,
   onClose,
   onPlayInSystem,
   onOpenLocation
 }) => {
+  const { t } = useLanguage();
   const [isMinimizedToPip, setIsMinimizedToPip] = useState(false);
+
+  const hasNavigation = playlist.length > 1 && Boolean(onSelectTask);
+  const currentIndex = task
+    ? playlist.findIndex(
+        (item) => item.id === task.id || (task.filePath && item.filePath === task.filePath)
+      )
+    : -1;
+
+  const handlePrevious = useCallback(() => {
+    if (!onSelectTask) return;
+    const prevTask = getAdjacentTask(playlist, task, -1);
+    if (prevTask) onSelectTask(prevTask);
+  }, [playlist, task, onSelectTask]);
+
+  const handleNext = useCallback(() => {
+    if (!onSelectTask) return;
+    const nextTask = getAdjacentTask(playlist, task, 1);
+    if (nextTask) onSelectTask(nextTask);
+  }, [playlist, task, onSelectTask]);
 
   const stopAllMedia = () => {
     if (document.pictureInPictureElement) {
@@ -53,13 +81,30 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isMinimizedToPip) handleClose();
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === 'Escape' && !isMinimizedToPip) {
+        handleClose();
+        return;
+      }
+      if (hasNavigation && e.shiftKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'p') {
+          e.preventDefault();
+          handlePrevious();
+        } else if (key === 'n') {
+          e.preventDefault();
+          handleNext();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [task, isMinimizedToPip]);
+  }, [task, isMinimizedToPip, hasNavigation, handlePrevious, handleNext]);
 
   useEffect(() => {
     if (!isMinimizedToPip) return;
@@ -101,11 +146,27 @@ export const MediaModal: React.FC<MediaModalProps> = ({
       className={
         isMinimizedToPip
           ? 'hidden'
-          : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in'
+          : 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 animate-fade-in'
       }
     >
+      <div className="relative w-full sm:w-[80vw] flex items-center justify-center">
+        {hasNavigation && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handlePrevious();
+            }}
+            title={t.player.previousTitle}
+            aria-label={t.player.previousTitle}
+            className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] hover:bg-rose-500 text-white border border-white/15 shadow-xl backdrop-blur-md transition-all active:scale-95 mr-3 flex-shrink-0 sm:absolute sm:right-full"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+        )}
+
       <div
-        className="w-full max-w-4xl bg-[var(--bg-sidebar)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full bg-[var(--bg-sidebar)] text-[var(--text-primary)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -116,12 +177,21 @@ export const MediaModal: React.FC<MediaModalProps> = ({
             ) : (
               <Music className="w-4 h-4 text-sky-400 flex-shrink-0" />
             )}
-            <h3 className="text-sm font-semibold truncate">{task.title}</h3>
+            <TitleTooltip
+              as="h3"
+              text={task.title}
+              className="text-sm font-semibold truncate"
+            />
+            {hasNavigation && currentIndex >= 0 && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-400 flex-shrink-0">
+                {currentIndex + 1} / {playlist.length}
+              </span>
+            )}
           </div>
           <button
             type="button"
             onClick={handleClose}
-            title="Cerrar (Esc)"
+            title={t.mediaModal.closeTitle}
             className="w-7 h-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
@@ -129,15 +199,17 @@ export const MediaModal: React.FC<MediaModalProps> = ({
         </div>
 
         {/* Reproductor */}
-        <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
+        <div className="relative w-full aspect-video max-h-[calc(92vh-7rem)] bg-black flex items-center justify-center overflow-hidden">
           {task.filePath ? (
             task.format === 'video' ? (
               <CustomVideoPlayer
-                key={task.filePath}
                 src={PlatformService.getStreamUrl(task.filePath)}
                 title={task.title}
                 poster={task.thumbnail}
                 autoPlay
+                onEnded={hasNavigation ? handleNext : undefined}
+                onPrevious={hasNavigation ? handlePrevious : undefined}
+                onNext={hasNavigation ? handleNext : undefined}
                 onOpenExternal={() => onPlayInSystem(task.filePath)}
               />
             ) : (
@@ -146,13 +218,33 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   <Music className="w-9 h-9 text-sky-400" />
                 </div>
                 <div className="text-center max-w-md px-4">
-                  <p className="text-sm font-semibold text-white truncate">{task.title}</p>
-                  <p className="text-xs text-slate-400 mt-1">Reproducción de audio local</p>
+                  <TitleTooltip
+                    as="p"
+                    text={task.title}
+                    className="text-sm font-semibold truncate"
+                    style={{ color: '#f8fafc' }}
+                  />
+                  <p className="text-xs mt-1" style={{ color: '#94a3b8' }}>{t.mediaModal.localAudioPlayback}</p>
                 </div>
                 <audio
                   key={task.filePath}
                   controls
                   autoPlay
+                  onLoadedMetadata={(e) => {
+                    const saved = loadSavedPlayerVolume();
+                    e.currentTarget.volume = saved.volume;
+                    e.currentTarget.muted = saved.muted;
+                  }}
+                  onVolumeChange={(e) => {
+                    const el = e.currentTarget;
+                    const prev = loadSavedPlayerVolume();
+                    savePlayerVolume({
+                      volume: el.muted ? 0 : el.volume,
+                      muted: el.muted || el.volume === 0,
+                      lastVolume: el.volume > 0 ? el.volume : prev.lastVolume,
+                    });
+                  }}
+                  onEnded={hasNavigation ? handleNext : undefined}
                   src={PlatformService.getStreamUrl(task.filePath)}
                   className="w-full max-w-md mt-2"
                 />
@@ -169,21 +261,11 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           ) : task.thumbnail ? (
             <div className="relative w-full h-full">
               <img src={task.thumbnail} alt={task.title} className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => onPlayInSystem(task.filePath)}
-                  className="btn-action-primary px-5 py-2.5 text-xs gap-2"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Abrir en Reproductor</span>
-                </button>
-              </div>
             </div>
           ) : (
             <div className="text-center p-8 text-slate-500">
               <Film className="w-12 h-12 mx-auto mb-2 opacity-50" />
-              <p className="text-xs">No hay previsualización disponible</p>
+              <p className="text-xs">{t.mediaModal.noPreview}</p>
             </div>
           )}
         </div>
@@ -200,34 +282,40 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
           <div className="flex items-center gap-2">
             {task.filePath && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onPlayInSystem(task.filePath)}
-                  className="btn-action-primary px-3.5 py-1.5 text-xs gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Abrir con Reproductor</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenLocation(task.filePath)}
-                  className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1.5 transition-colors"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Abrir Carpeta</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => onOpenLocation(task.filePath)}
+                className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1.5 transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span>{t.mediaModal.openFolder}</span>
+              </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium transition-colors"
             >
-              Cerrar
+              {t.mediaModal.close}
             </button>
           </div>
         </div>
+      </div>
+
+        {hasNavigation && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleNext();
+            }}
+            title={t.player.nextTitle}
+            aria-label={t.player.nextTitle}
+            className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] hover:bg-rose-500 text-white border border-white/15 shadow-xl backdrop-blur-md transition-all active:scale-95 ml-3 flex-shrink-0 sm:absolute sm:left-full"
+          >
+            <ChevronRight className="w-6 h-6" />
+          </button>
+        )}
       </div>
     </div>
   );

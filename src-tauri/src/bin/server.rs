@@ -1,36 +1,56 @@
+use app_lib::downloader::{
+    PROGRESS_TEMPLATE, build_format_filter, build_format_sort, find_in_system_path, parse_metadata,
+    parse_progress_line, sanitize_filename, validate_http_url, validate_speed_limit,
+};
+use app_lib::media_protocol::{
+    canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
+    is_safe_user_dir, mime_type_for, register_existing_root,
+};
 use axum::{
     Router,
     body::Body,
-    extract::Query,
-    http::{HeaderMap, StatusCode, header},
+    extract::{Query, Request},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
     response::{
         IntoResponse, Json, Response,
         sse::{Event, KeepAlive, Sse},
     },
     routing::{get, post},
 };
-use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     convert::Infallible,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Stdio,
-    sync::OnceLock,
     time::UNIX_EPOCH,
 };
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
+const STREAM_BUF_SIZE: usize = 64 * 1024;
+
+const ALLOWED_LOCAL_ORIGINS: &[&str] = &[
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4000",
+    "http://127.0.0.1:4000",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+];
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct InfoQuery {
     url: Option<String>,
+    no_playlist: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -52,47 +72,54 @@ struct DownloadRequest {
     codec: Option<String>,
     output_dir: Option<String>,
     speed_limit: Option<String>,
-    auto_organize: Option<bool>,
     embed_metadata: Option<bool>,
+    custom_title: Option<String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VideoFormat {
-    format_id: String,
-    resolution: String,
-    ext: String,
-    has_video: bool,
-    has_audio: bool,
-    filesize_approx: Option<u64>,
+fn default_downloads_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("DOWNPLAY_MEDIA_DIR") {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        return PathBuf::from(home).join("Downloads");
+    }
+    PathBuf::from(".")
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VideoMetadata {
-    id: String,
-    title: String,
-    thumbnail: String,
-    duration: f64,
-    uploader: String,
-    formats: Vec<VideoFormat>,
-}
-
-fn resolve_bin(name: &str) -> PathBuf {
+fn resolve_bin(name: &str) -> Option<PathBuf> {
     let exe = if cfg!(target_os = "windows") {
         format!("{name}.exe")
     } else {
         name.to_string()
     };
-    for candidate in [
-        PathBuf::from("bin").join(&exe),
-        PathBuf::from("..").join("bin").join(&exe),
-    ] {
-        if candidate.exists() {
-            return candidate;
+
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(parent) = cur_exe.parent() {
+            for candidate in [parent.join("bin").join(&exe), parent.join(&exe)] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
         }
     }
-    PathBuf::from(name)
+
+    #[cfg(debug_assertions)]
+    {
+        for candidate in [
+            PathBuf::from("bin").join(&exe),
+            PathBuf::from("..").join("bin").join(&exe),
+        ] {
+            if let Ok(abs) = std::fs::canonicalize(&candidate) {
+                if abs.is_file() {
+                    return Some(abs);
+                }
+            }
+        }
+    }
+
+    find_in_system_path(&exe)
 }
 
 fn new_cmd(program: &Path) -> Command {
@@ -101,12 +128,56 @@ fn new_cmd(program: &Path) -> Command {
     cmd
 }
 
+async fn security_guard(req: Request, next: Next) -> Response {
+    if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !ALLOWED_LOCAL_ORIGINS.contains(&origin) {
+            return (StatusCode::FORBIDDEN, "Forbidden origin").into_response();
+        }
+    }
+
+    if let Ok(expected_token) = std::env::var("DOWNPLAY_API_TOKEN") {
+        if !expected_token.trim().is_empty() && req.method() != Method::OPTIONS {
+            let provided = req
+                .headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .unwrap_or_default();
+            if provided != expected_token.trim() {
+                return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+            }
+        }
+    }
+
+    next.run(req).await
+}
+
 async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
 }
 
+async fn engine_status() -> impl IntoResponse {
+    let ffmpeg_ready = resolve_bin("ffmpeg").is_some();
+    let yt_dlp_version = if let Some(yt_dlp) = resolve_bin("yt-dlp") {
+        new_cmd(&yt_dlp)
+            .args(["--version"])
+            .output()
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    Json(serde_json::json!({
+        "ytDlpVersion": yt_dlp_version,
+        "ffmpegReady": ffmpeg_ready
+    }))
+}
+
 async fn info(Query(q): Query<InfoQuery>) -> Response {
-    let Some(url) = q.url.filter(|u| !u.trim().is_empty()) else {
+    let Some(raw_url) = q.url.filter(|u| !u.trim().is_empty()) else {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "URL is required" })),
@@ -114,9 +185,32 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
             .into_response();
     };
 
-    let yt_dlp = resolve_bin("yt-dlp");
+    let clean_url = match validate_http_url(&raw_url) {
+        Ok(u) => u,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response();
+        }
+    };
+
+    let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "No se encontró el binario yt-dlp" })),
+        )
+            .into_response();
+    };
+
+    let playlist_flag = if q.no_playlist.unwrap_or(false) {
+        "--no-playlist"
+    } else {
+        "--flat-playlist"
+    };
     let output = match new_cmd(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", "--no-playlist", &url])
+        .args(["--dump-single-json", "--no-warnings", playlist_flag, "--", &clean_url])
         .output()
         .await
     {
@@ -147,86 +241,80 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
             .into_response();
     };
 
-    let formats = raw["formats"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .map(|f| VideoFormat {
-                    format_id: f["format_id"].as_str().unwrap_or_default().to_string(),
-                    resolution: f["resolution"]
-                        .as_str()
-                        .map(|s| s.to_string())
-                        .or_else(|| f["height"].as_u64().map(|h| format!("{h}p")))
-                        .unwrap_or_else(|| "audio".to_string()),
-                    ext: f["ext"].as_str().unwrap_or_default().to_string(),
-                    has_video: f["vcodec"].as_str().unwrap_or("none") != "none",
-                    has_audio: f["acodec"].as_str().unwrap_or("none") != "none",
-                    filesize_approx: f["filesize"]
-                        .as_u64()
-                        .or_else(|| f["filesize_approx"].as_u64()),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    Json(VideoMetadata {
-        id: raw["id"].as_str().unwrap_or_default().to_string(),
-        title: raw["title"].as_str().unwrap_or_default().to_string(),
-        thumbnail: raw["thumbnail"].as_str().unwrap_or_default().to_string(),
-        duration: raw["duration"].as_f64().unwrap_or(0.0),
-        uploader: raw["uploader"].as_str().unwrap_or("YouTube").to_string(),
-        formats,
-    })
-    .into_response()
-}
-
-fn progress_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"\[download\]\s+([\d.]+)%\s+of\s+~?[\d.]+\w+\s+at\s+([\d.]+\w+/s)\s+ETA\s+([\d:]+)",
-        )
-        .expect("valid regex")
-    })
+    Json(parse_metadata(&raw)).into_response()
 }
 
 async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(32);
 
     tokio::spawn(async move {
-        let yt_dlp = resolve_bin("yt-dlp");
-        let ffmpeg = resolve_bin("ffmpeg");
-        let target_dir = req
-            .output_dir
-            .filter(|d| !d.is_empty() && Path::new(d).exists())
-            .unwrap_or_else(|| ".".to_string());
+        let clean_url = match validate_http_url(&req.url) {
+            Ok(u) => u,
+            Err(err) => {
+                let payload = serde_json::json!({ "type": "error", "error": err });
+                let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+                return;
+            }
+        };
 
-        let template = if req.auto_organize.unwrap_or(false) {
-            Path::new(&target_dir)
-                .join("%(uploader)s")
-                .join("%(title)s.%(ext)s")
-        } else {
-            Path::new(&target_dir).join("%(title)s.%(ext)s")
+        let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+            let _ = tx
+                .send(Ok(Event::default().data(
+                    r#"{"type":"error","error":"No se encontró el binario yt-dlp"}"#,
+                )))
+                .await;
+            return;
+        };
+        let ffmpeg = resolve_bin("ffmpeg");
+
+        let raw_target_dir = req
+            .output_dir
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or_else(|| default_downloads_dir().to_string_lossy().to_string());
+
+        if let Err(err) = ensure_and_register_root(Path::new(&raw_target_dir)) {
+            let payload = serde_json::json!({ "type": "error", "error": err });
+            let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+            return;
+        }
+        let target_dir = raw_target_dir;
+
+        let custom_stem = req.custom_title.as_deref().and_then(sanitize_filename);
+        let template = match custom_stem {
+            Some(ref stem) => Path::new(&target_dir).join(format!("{stem}.%(ext)s")),
+            None => Path::new(&target_dir).join("%(title)s.%(ext)s"),
         };
 
         let mut args = vec![
             "--newline".to_string(),
             "--progress".to_string(),
+            "--progress-delta".to_string(),
+            "0.5".to_string(),
+            "--progress-template".to_string(),
+            PROGRESS_TEMPLATE.to_string(),
             "--no-playlist".to_string(),
             "--windows-filenames".to_string(),
-            "--restrict-filenames".to_string(),
+        ];
+        if custom_stem.is_none() {
+            args.push("--restrict-filenames".to_string());
+        }
+        args.extend([
+            "--trim-filenames".to_string(),
+            "150".to_string(),
             "--output".to_string(),
             template.to_string_lossy().to_string(),
-            "--ffmpeg-location".to_string(),
-            ffmpeg.to_string_lossy().to_string(),
-        ];
+        ]);
 
-        if let Some(limit) = req.speed_limit.as_deref() {
-            if !limit.is_empty() && limit != "unlimited" {
-                args.push("--limit-rate".to_string());
-                args.push(limit.to_string());
-            }
+        if let Some(ffmpeg_path) = ffmpeg {
+            args.push("--ffmpeg-location".to_string());
+            args.push(ffmpeg_path.to_string_lossy().to_string());
         }
+
+        if let Some(valid_limit) = req.speed_limit.as_deref().and_then(validate_speed_limit) {
+            args.push("--limit-rate".to_string());
+            args.push(valid_limit);
+        }
+
         if req.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".to_string());
             args.push("--embed-thumbnail".to_string());
@@ -241,20 +329,21 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                 "0".into(),
             ]);
         } else {
-            let quality = req.quality.as_deref().unwrap_or("720");
-            let filter = if quality == "best" {
-                "bestvideo+bestaudio/best".to_string()
-            } else {
-                format!("bestvideo[height<={quality}]+bestaudio/best[height<={quality}]")
-            };
+            let quality = req.quality.as_deref().unwrap_or("best");
+            let codec = req.codec.as_deref().unwrap_or("H264");
+            let filter = build_format_filter(quality, codec);
             args.extend([
                 "-f".into(),
                 filter,
                 "--merge-output-format".into(),
                 "mp4".into(),
             ]);
+            if let Some(sort_order) = build_format_sort(codec) {
+                args.extend(["-S".into(), sort_order.into()]);
+            }
         }
-        args.push(req.url);
+        args.push("--".to_string());
+        args.push(clean_url);
 
         let Ok(mut child) = new_cmd(&yt_dlp)
             .args(&args)
@@ -271,23 +360,53 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             return;
         };
 
+        let is_audio = req.format.as_deref() == Some("audio");
         let mut last_path = String::new();
+        let mut stream_pass: u32 = 0;
+        let mut max_progress: f64 = 0.0;
         if let Some(so) = child.stdout.take() {
             let mut lines = BufReader::new(so).lines();
-            let re = progress_re();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(caps) = re.captures(&line) {
-                    if let Ok(progress) = caps[1].parse::<f64>() {
-                        let payload = serde_json::json!({
-                            "type": "progress",
-                            "progress": progress,
-                            "speed": &caps[2],
-                            "eta": &caps[3],
-                        });
-                        let _ = tx
-                            .send(Ok(Event::default().data(payload.to_string())))
-                            .await;
-                    }
+                if line.starts_with("[download] Destination: ") {
+                    stream_pass = stream_pass.saturating_add(1);
+                }
+                if line.starts_with("[Merger]")
+                    || line.starts_with("[ExtractAudio]")
+                    || line.starts_with("[EmbedThumbnail]")
+                    || line.starts_with("[Metadata]")
+                {
+                    max_progress = max_progress.max(99.0);
+                    let payload = serde_json::json!({
+                        "type": "progress",
+                        "progress": max_progress,
+                        "speed": "",
+                        "eta": "",
+                        "stage": "merging",
+                    });
+                    let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+                }
+                if let Some(parsed) = parse_progress_line(&line) {
+                    let scaled = if is_audio {
+                        parsed.progress * 0.98
+                    } else if stream_pass <= 1 {
+                        parsed.progress * 0.90
+                    } else {
+                        90.0 + parsed.progress * 0.09
+                    };
+                    max_progress = max_progress.max(scaled.min(99.0));
+                    let payload = serde_json::json!({
+                        "type": "progress",
+                        "progress": max_progress,
+                        "speed": parsed.speed,
+                        "eta": parsed.eta,
+                        "downloadedBytes": parsed.downloaded_bytes,
+                        "totalBytes": parsed.total_bytes,
+                        "speedBytes": parsed.speed_bytes,
+                        "stage": "downloading",
+                    });
+                    let _ = tx
+                        .send(Ok(Event::default().data(payload.to_string())))
+                        .await;
                 }
                 if let Some(dest) = line
                     .strip_prefix("[download] Destination: ")
@@ -322,18 +441,29 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
     Sse::new(ReceiverStream::new(rx)).keep_alive(KeepAlive::default())
 }
 
-async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
-    let Some(dir_path) = q.dir.filter(|d| !d.is_empty()) else {
-        return Json(Vec::<serde_json::Value>::new());
+fn scan_server_dir(
+    dir: &Path,
+    items: &mut Vec<serde_json::Value>,
+    recurse_subdirs: bool,
+    folder_name: Option<&str>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    let Ok(entries) = std::fs::read_dir(&dir_path) else {
-        return Json(Vec::<serde_json::Value>::new());
-    };
-
-    let mut items = Vec::new();
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if !path.is_file() {
+        if ft.is_dir() && recurse_subdirs {
+            if is_safe_user_dir(&path) {
+                let sub = path.file_name().and_then(|s| s.to_str()).map(|s| s.to_string());
+                scan_server_dir(&path, items, false, sub.as_deref());
+            }
+            continue;
+        }
+        if !ft.is_file() {
             continue;
         }
         let ext = path
@@ -362,8 +492,23 @@ async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
             "ext": ext.to_uppercase(),
             "sizeBytes": meta.len(),
             "createdAt": created_at,
+            "folderName": folder_name,
         }));
     }
+}
+
+async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
+    let dir_path = q
+        .dir
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| default_downloads_dir().to_string_lossy().to_string());
+
+    let Ok(canonical_dir) = register_existing_root(Path::new(&dir_path)) else {
+        return Json(Vec::<serde_json::Value>::new());
+    };
+
+    let mut items = Vec::new();
+    scan_server_dir(&canonical_dir, &mut items, true, None);
     Json(items)
 }
 
@@ -371,44 +516,28 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
     let Some(path_str) = q.path else {
         return (StatusCode::BAD_REQUEST, "Missing path").into_response();
     };
-    let path = Path::new(&path_str);
-    let is_media = matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .as_deref(),
-        Some(
-            "mp4"
-                | "m4v"
-                | "webm"
-                | "mkv"
-                | "mov"
-                | "avi"
-                | "mp3"
-                | "m4a"
-                | "aac"
-                | "wav"
-                | "flac"
-                | "ogg"
-                | "opus"
-                | "jpg"
-                | "jpeg"
-                | "png"
-                | "webp"
-        )
-    );
-    if !is_media {
+    let raw_path = Path::new(&path_str);
+    if !is_allowed_media_ext(raw_path) {
         return (StatusCode::FORBIDDEN, "Forbidden file type").into_response();
     }
-    let Ok(mut file) = File::open(path) else {
-        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    let Some(path) = canonicalize_within_allowed_roots(raw_path) else {
+        return (StatusCode::FORBIDDEN, "Path outside allowed media directories").into_response();
     };
-    let Ok(meta) = file.metadata() else {
-        return (StatusCode::NOT_FOUND, "Not found").into_response();
-    };
-    let total = meta.len();
+
+    let content_type = mime_type_for(&path);
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        let Ok(mut file) = File::open(&path) else {
+            return (StatusCode::NOT_FOUND, "Not found").into_response();
+        };
+        let Ok(meta) = file.metadata() else {
+            return (StatusCode::NOT_FOUND, "Not found").into_response();
+        };
+        if !meta.is_file() {
+            return (StatusCode::NOT_FOUND, "Not a file").into_response();
+        }
+        let total = meta.len();
+
         if let Some((s_str, e_str)) = range_val
             .strip_prefix("bytes=")
             .and_then(|s| s.split_once('-'))
@@ -427,6 +556,7 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
                     {
                         return Response::builder()
                             .status(StatusCode::PARTIAL_CONTENT)
+                            .header(header::CONTENT_TYPE, content_type)
                             .header(header::CONTENT_LENGTH, len.to_string())
                             .header(
                                 header::CONTENT_RANGE,
@@ -439,36 +569,83 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
                 }
             }
         }
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .body(Body::empty())
+            .unwrap_or_default();
     }
 
-    let mut buf = Vec::with_capacity(total as usize);
-    if file.read_to_end(&mut buf).is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Read error").into_response();
+    let Ok(mut async_file) = tokio::fs::File::open(&path).await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let Ok(meta) = async_file.metadata().await else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    if !meta.is_file() {
+        return (StatusCode::NOT_FOUND, "Not a file").into_response();
     }
+    let total = meta.len();
+
+    let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; STREAM_BUF_SIZE];
+        loop {
+            match async_file.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    break;
+                }
+            }
+        }
+    });
+
     Response::builder()
         .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, total.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
-        .body(Body::from(buf))
+        .body(Body::from_stream(ReceiverStream::new(rx)))
         .unwrap_or_default()
 }
 
 #[tokio::main]
 async fn main() {
+    let dl_dir = default_downloads_dir();
+    let _ = register_existing_root(&dl_dir);
+
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("PORT").unwrap_or_else(|_| "4000".to_string());
-    let addr = format!("0.0.0.0:{port}");
+    let addr = format!("{host}:{port}");
+
+    let allowed_origins: Vec<HeaderValue> = ALLOWED_LOCAL_ORIGINS
+        .iter()
+        .filter_map(|o| o.parse::<HeaderValue>().ok())
+        .collect();
+
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list(allowed_origins))
+        .allow_methods([Method::GET, Method::POST, Method::HEAD, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::RANGE, header::AUTHORIZATION]);
 
     let app = Router::new()
         .route("/api/health", get(health))
+        .route("/api/engine-status", get(engine_status))
         .route("/api/info", get(info))
         .route("/api/download", post(download))
         .route("/api/library", get(library))
         .route("/api/stream", get(stream))
-        .layer(CorsLayer::permissive());
+        .layer(middleware::from_fn(security_guard))
+        .layer(cors);
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("bind port");
-    println!("YouTube Downloader Rust Server corriendo en http://{addr}");
+    println!("Down-Play Rust Server listening on http://{addr}");
     axum::serve(listener, app).await.expect("serve");
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Down-Play",
-  "version": "0.9.0",
+  "version": "1.0.1",
   "identifier": "com.downplay.app",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Down-Play v0.9.0",
+        "title": "Down-Play v1.0.1",
         "width": 1200,
         "height": 800,
         "minWidth": 900,
@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' asset: http://asset.localhost local-media: http://local-media.localhost https: data: blob:; media-src 'self' asset: http://asset.localhost local-media: http://local-media.localhost blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' ipc: http://ipc.localhost local-media: http://local-media.localhost http://localhost:5173 http://127.0.0.1:5173 http://localhost:4000 http://127.0.0.1:4000; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

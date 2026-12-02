@@ -1,5 +1,14 @@
-export type PlatformType = 'electron' | 'tauri' | 'capacitor' | 'web';
+export type PlatformType = 'tauri' | 'web';
 export type ActiveTab = 'analyzer' | 'queue' | 'library' | 'settings' | 'about';
+
+export interface PlaylistEntry {
+  id: string;
+  title: string;
+  url: string;
+  duration?: number;
+  thumbnail?: string;
+  uploader?: string;
+}
 
 export interface VideoMetadata {
   id: string;
@@ -15,17 +24,23 @@ export interface VideoMetadata {
   audioInfo?: string;
   contentId?: string;
   tags?: string[];
+  isPlaylist?: boolean;
+  entries?: PlaylistEntry[];
   formats?: {
     formatId: string;
     resolution: string;
     ext: string;
     hasVideo: boolean;
     hasAudio: boolean;
+    width?: number;
+    height?: number;
+    fps?: number;
+    formatNote?: string;
   }[];
 }
 
 export type DownloadFormat = 'video' | 'audio';
-export type VideoQuality = 'best' | '1080' | '720' | '480' | '360';
+export type VideoQuality = string;
 export type VideoCodec = 'AV1' | 'VP9' | 'H264';
 
 export interface DownloadTask {
@@ -35,13 +50,23 @@ export interface DownloadTask {
   thumbnail: string;
   format: DownloadFormat;
   quality: VideoQuality;
+  qualityLabel?: string;
   codec?: VideoCodec;
-  status: 'pending' | 'downloading' | 'completed' | 'error';
+  outputSubdir?: string;
+  customTitle?: string;
+  folderName?: string;
+  duration?: number;
+  stage?: 'downloading' | 'merging';
+  status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
   progress: number;
   totalSize?: string;
   downloadedSize?: string;
   speed?: string;
   eta?: string;
+  emaSpeedBps?: number;
+  remainingBytes?: number;
+  totalBytes?: number;
+  etaSeconds?: number | null;
   filePath?: string;
   error?: string;
   channel?: string;
@@ -64,17 +89,12 @@ export interface LibraryItem {
   url?: string;
 }
 
-export type ThemeMode = 'dark' | 'light' | 'custom';
-
-export interface CustomThemeColors {
-  bg: string;
-  card: string;
-  accent: string;
-}
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type Language = 'es' | 'en';
 
 export interface AppSettings {
   theme?: ThemeMode;
-  customTheme?: CustomThemeColors;
+  language?: Language;
   downloadPath: string;
   serverUrl: string; // Used for Capacitor / mobile remote backend
   autoOpenFolder: boolean;
@@ -84,7 +104,6 @@ export interface AppSettings {
   defaultProfile?: 'ask' | 'best' | 'audio';
   maxConcurrentDownloads: number;
   speedLimit: string;
-  autoOrganizeByChannel: boolean;
   embedMetadata: boolean;
   embedThumbnails: boolean;
 }

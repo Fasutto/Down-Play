@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { DownloadTask } from '../types';
+import { computeQueueMetrics } from '../utils/downloadEma';
+import { useLanguage } from '../i18n/LanguageContext';
+import { TitleTooltip } from './TitleTooltip';
 import {
   Zap,
   Clock,
@@ -9,51 +12,74 @@ import {
   Trash2,
   FolderOpen,
   Play,
-  Plus
+  Plus,
+  X,
+  RotateCw
 } from 'lucide-react';
 
 interface QueueViewProps {
   tasks: DownloadTask[];
+  queueSpeed?: string;
+  queueEta?: string;
   maxConcurrentDownloads?: number;
   onClearCompleted: () => void;
+  onCancelTask: (taskId: string) => void;
+  onRetryTask: (taskId: string) => void;
+  onRemoveTask: (taskId: string) => void;
   onOpenLocation: (filePath?: string) => void;
-  onPlayMedia: (task: DownloadTask) => void;
+  onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
 }
 
 export const QueueView: React.FC<QueueViewProps> = ({
   tasks,
-  maxConcurrentDownloads = 3,
+  queueSpeed,
+  queueEta,
+  maxConcurrentDownloads = 5,
   onClearCompleted,
+  onCancelTask,
+  onRetryTask,
+  onRemoveTask,
   onOpenLocation,
   onPlayMedia,
   onGoToAnalyzer
 }) => {
+  const { t } = useLanguage();
   const [filter, setFilter] = useState<'all' | 'active' | 'pending' | 'completed' | 'error'>('all');
 
   const activeTasks = tasks.filter((t) => t.status === 'downloading');
   const countActive = activeTasks.length;
   const countPending = tasks.filter((t) => t.status === 'pending').length;
   const countCompleted = tasks.filter((t) => t.status === 'completed').length;
-  const countError = tasks.filter((t) => t.status === 'error').length;
+  const countError = tasks.filter((t) => t.status === 'error' || t.status === 'cancelled').length;
 
   const filteredTasks = tasks.filter((t) => {
     if (filter === 'active') return t.status === 'downloading';
     if (filter === 'pending') return t.status === 'pending';
     if (filter === 'completed') return t.status === 'completed';
-    if (filter === 'error') return t.status === 'error';
+    if (filter === 'error') return t.status === 'error' || t.status === 'cancelled';
     return true;
   });
 
-  const currentSpeed = activeTasks.find((t) => t.speed)?.speed || (countActive > 0 ? 'Descargando...' : '0.0 MB/s');
-  const currentEta = activeTasks.find((t) => t.eta)?.eta || (countActive > 0 ? 'Calculando...' : '--:--');
+  const fallbackMetrics =
+    !queueSpeed || !queueEta ? computeQueueMetrics(activeTasks, countPending) : null;
+  const currentSpeed =
+    queueSpeed ||
+    fallbackMetrics?.formattedSpeed ||
+    activeTasks.find((task) => task.speed)?.speed ||
+    (countActive > 0 ? t.common.downloading : '0.0 MB/s');
+  const currentEta =
+    queueEta ||
+    fallbackMetrics?.formattedEta ||
+    activeTasks.find((task) => task.eta)?.eta ||
+    (countActive > 0 ? t.common.calculating : '--:--');
 
   const filters: { id: typeof filter; label: string; count: number }[] = [
-    { id: 'all', label: 'Todas', count: tasks.length },
-    { id: 'active', label: 'Descargando', count: countActive },
-    { id: 'pending', label: 'En espera', count: countPending },
-    { id: 'completed', label: 'Listas', count: countCompleted },
-    { id: 'error', label: 'Con error', count: countError }
+    { id: 'all', label: t.queue.filterAll, count: tasks.length },
+    { id: 'active', label: t.queue.filterActive, count: countActive },
+    { id: 'pending', label: t.queue.filterPending, count: countPending },
+    { id: 'completed', label: t.queue.filterCompleted, count: countCompleted },
+    { id: 'error', label: t.queue.filterError, count: countError }
   ];
 
   return (
@@ -62,7 +88,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="ws-panel p-4 flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-medium text-slate-400 block mb-1">Velocidad</span>
+            <span className="text-[11px] font-medium text-slate-400 block mb-1">{t.queue.speedLabel}</span>
             <div className="text-lg font-bold font-mono">{currentSpeed}</div>
           </div>
           <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
@@ -72,7 +98,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
         <div className="ws-panel p-4 flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-medium text-slate-400 block mb-1">Tiempo restante</span>
+            <span className="text-[11px] font-medium text-slate-400 block mb-1">{t.queue.remainingTimeLabel}</span>
             <div className="text-lg font-bold font-mono">{currentEta}</div>
           </div>
           <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
@@ -82,9 +108,12 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
         <div className="ws-panel p-4 flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-medium text-slate-400 block mb-1">En curso</span>
+            <span className="text-[11px] font-medium text-slate-400 block mb-1">{t.queue.inProgressLabel}</span>
             <div className="text-lg font-bold font-mono">
-              {countActive} <span className="text-xs text-slate-400 font-normal">/ {maxConcurrentDownloads}</span>
+              {countActive}{' '}
+              <span className="text-xs text-slate-400 font-normal">
+                / {maxConcurrentDownloads === 0 ? '∞' : maxConcurrentDownloads}
+              </span>
             </div>
           </div>
           <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
@@ -94,7 +123,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
         <div className="ws-panel p-4 flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-medium text-slate-400 block mb-1">Completadas</span>
+            <span className="text-[11px] font-medium text-slate-400 block mb-1">{t.queue.completedLabel}</span>
             <div className="text-lg font-bold font-mono">{countCompleted}</div>
           </div>
           <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
@@ -130,7 +159,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
             className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 flex items-center gap-1.5 transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-            <span>Limpiar completadas</span>
+            <span>{t.queue.clearCompleted}</span>
           </button>
         )}
       </div>
@@ -141,7 +170,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
           <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center">
             <Download className="w-5 h-5 text-slate-400" />
           </div>
-          <p className="text-sm font-medium text-slate-300">No hay descargas en esta vista</p>
+          <p className="text-sm font-medium text-slate-300">{t.queue.emptyMessage}</p>
           {onGoToAnalyzer && (
             <button
               type="button"
@@ -149,7 +178,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
               className="btn-action-primary px-4 py-2 text-xs gap-1.5 mx-auto"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Nueva descarga</span>
+              <span>{t.queue.newDownload}</span>
             </button>
           )}
         </div>
@@ -158,37 +187,63 @@ export const QueueView: React.FC<QueueViewProps> = ({
           {filteredTasks.map((task) => (
             <div key={task.id} className="ws-panel p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                <img
-                  src={task.thumbnail}
-                  alt={task.title}
-                  className="w-20 h-12 rounded-lg object-cover bg-black/40 flex-shrink-0"
-                />
+                {task.thumbnail ? (
+                  <img
+                    src={task.thumbnail}
+                    alt={task.title}
+                    loading="lazy"
+                    className="w-20 h-12 rounded-lg object-cover bg-black/40 flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-12 rounded-lg bg-black/40 border border-white/[0.06] flex items-center justify-center flex-shrink-0">
+                    <Download className="w-4 h-4 text-rose-400/70" />
+                  </div>
+                )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-sm font-semibold truncate">{task.title}</div>
+                  <TitleTooltip
+                    as="div"
+                    text={task.title}
+                    className="text-sm font-semibold truncate"
+                  />
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span className="uppercase font-medium text-slate-300">
-                      {task.format === 'audio' ? 'Audio MP3' : `Video ${task.quality === 'best' ? 'Máxima' : `${task.quality}p`}`}
+                      {task.format === 'audio'
+                        ? t.queue.audioMp3
+                        : `${t.queue.videoPrefix} ${task.qualityLabel || (task.quality === 'best' ? t.analyzer.qualityBest : `${task.quality}p`)}`}
                     </span>
                     {task.status === 'downloading' && (
                       <>
                         <span>•</span>
-                        <span className="text-sky-400 font-mono">{task.speed || 'Descargando...'}</span>
-                        {task.eta && (
+                        {task.stage === 'merging' ? (
+                          <span className="text-amber-400 font-medium">{t.queue.mergingStatus}</span>
+                        ) : (
                           <>
-                            <span>•</span>
-                            <span className="font-mono">Falta {task.eta}</span>
+                            <span className="text-sky-400 font-mono">{task.speed || t.common.downloading}</span>
+                            {task.eta && (
+                              <>
+                                <span>•</span>
+                                <span className="font-mono">{t.queue.remainingPrefix(task.eta)}</span>
+                              </>
+                            )}
                           </>
                         )}
                       </>
                     )}
-                    {task.status === 'pending' && <span>• En espera...</span>}
+                    {task.status === 'pending' && <span>• {t.queue.waiting}</span>}
                     {task.status === 'completed' && (
-                      <span className="text-emerald-400 font-medium">• Completado</span>
+                      <span className="text-emerald-400 font-medium">• {t.queue.completed}</span>
+                    )}
+                    {task.status === 'cancelled' && (
+                      <span className="text-slate-400 font-medium">• {t.queue.cancelledStatus}</span>
                     )}
                     {task.status === 'error' && (
                       <span className="text-rose-400 flex items-center gap-1 truncate">
                         <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                        <span className="truncate">{task.error || 'Error al descargar'}</span>
+                        <TitleTooltip
+                          as="span"
+                          text={task.error || t.queue.downloadErrorFallback}
+                          className="truncate"
+                        />
                       </span>
                     )}
                   </div>
@@ -196,19 +251,57 @@ export const QueueView: React.FC<QueueViewProps> = ({
               </div>
 
               {/* Progreso o acciones */}
-              <div className="flex items-center gap-3 sm:w-56 justify-end flex-shrink-0">
+              <div className="flex items-center gap-2.5 sm:w-64 justify-end flex-shrink-0">
                 {(task.status === 'downloading' || task.status === 'pending') && (
-                  <div className="w-full space-y-1">
-                    <div className="flex justify-between text-[11px] font-mono text-slate-300">
-                      <span>{task.status === 'pending' ? 'En cola' : 'Descargando'}</span>
-                      <span>{Math.round(task.progress)}%</span>
+                  <>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex justify-between text-[11px] font-mono text-slate-300">
+                        <span>
+                          {task.status === 'pending'
+                            ? t.queue.queuedStatus
+                            : task.stage === 'merging'
+                              ? t.queue.mergingStatus
+                              : t.queue.downloadingStatus}
+                        </span>
+                        <span>{Math.round(task.progress)}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full bg-rose-500 transition-all duration-300"
+                          style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                      <div
-                        className="h-full bg-rose-500 transition-all duration-300"
-                        style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onCancelTask(task.id)}
+                      title={t.queue.cancelTitle}
+                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors flex-shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+
+                {(task.status === 'error' || task.status === 'cancelled') && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onRetryTask(task.id)}
+                      title={t.queue.retryTitle}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    >
+                      <RotateCw className="w-3.5 h-3.5 text-rose-400" />
+                      <span>{t.queue.retryTitle}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveTask(task.id)}
+                      title={t.queue.removeTitle}
+                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
 
@@ -216,19 +309,32 @@ export const QueueView: React.FC<QueueViewProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onPlayMedia(task)}
+                      onClick={() =>
+                        onPlayMedia(
+                          task,
+                          filteredTasks.filter((item) => item.status === 'completed')
+                        )
+                      }
                       className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>Reproducir</span>
+                      <span>{t.common.play}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenLocation(task.filePath)}
-                      title="Abrir carpeta"
+                      title={t.common.openFolder}
                       className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveTask(task.id)}
+                      title={t.queue.removeTitle}
+                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 )}

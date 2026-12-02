@@ -13,8 +13,13 @@ import {
   Loader2,
   Gauge,
   AlertCircle,
-  ExternalLink
+  ExternalLink,
+  SkipBack,
+  SkipForward
 } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
+import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+import { TitleTooltip } from './TitleTooltip';
 
 interface CustomVideoPlayerProps {
   src: string;
@@ -22,11 +27,16 @@ interface CustomVideoPlayerProps {
   poster?: string;
   autoPlay?: boolean;
   onEnded?: () => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
   onOpenExternal?: () => void;
   className?: string;
 }
 
 
+
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+const FRAME_STEP_SECONDS = 1 / 30;
 
 export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
@@ -34,28 +44,41 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   poster,
   autoPlay = true,
   onEnded,
+  onPrevious,
+  onNext,
   onOpenExternal,
   className = ''
 }) => {
+  const { t } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastVolumeRef = useRef<number>(1);
+  const initialVolumeState = useRef(loadSavedPlayerVolume());
+  const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
 
   // Estados de reproducción
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
   const [bufferedEnd, setBufferedEnd] = useState<number>(0);
-  const [volume, setVolume] = useState<number>(1);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [volume, setVolume] = useState<number>(initialVolumeState.current.volume);
+  const [isMuted, setIsMuted] = useState<boolean>(initialVolumeState.current.muted);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
 
   useEffect(() => {
     setHasError(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setBufferedEnd(0);
+    setIsBuffering(false);
+    setIsPlaying(false);
+    if (videoRef.current) {
+      videoRef.current.volume = volume;
+      videoRef.current.muted = isMuted;
+    }
   }, [src]);
 
   // Estados de interfaz y visualización
@@ -170,6 +193,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (clamped > 0) {
       lastVolumeRef.current = clamped;
     }
+    savePlayerVolume({
+      volume: clamped,
+      muted: clamped === 0,
+      lastVolume: lastVolumeRef.current,
+    });
     triggerFeedback('volume', `${Math.round(clamped * 100)}%`);
     resetHideTimer();
   };
@@ -184,6 +212,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       video.volume = restored;
       setVolume(restored);
       setIsMuted(false);
+      savePlayerVolume({
+        volume: restored,
+        muted: false,
+        lastVolume: restored,
+      });
       triggerFeedback('volume', `${Math.round(restored * 100)}%`);
     } else {
       lastVolumeRef.current = volume;
@@ -191,7 +224,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       video.volume = 0;
       setVolume(0);
       setIsMuted(true);
-      triggerFeedback('volume', 'Silenciado');
+      savePlayerVolume({
+        volume: 0,
+        muted: true,
+        lastVolume: lastVolumeRef.current,
+      });
+      triggerFeedback('volume', t.player.muted);
     }
     resetHideTimer();
   };
@@ -210,7 +248,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       } else if (video.requestPictureInPicture) {
         await video.requestPictureInPicture();
         setIsPipActive(true);
-        triggerFeedback('pip', 'Picture in Picture');
+        triggerFeedback('pip', t.player.pipLabel);
       }
     } catch (err) {
       console.warn('Picture-in-Picture error:', err);
@@ -234,14 +272,39 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   };
 
   // Cambio de velocidad
-  const changeSpeed = (rate: number) => {
+  const changeSpeed = useCallback((rate: number) => {
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = rate;
     setPlaybackRate(rate);
     setShowSpeedMenu(false);
     resetHideTimer();
-  };
+  }, [resetHideTimer]);
+
+  const seekToPercent = useCallback((percent: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const total = video.duration || duration;
+    if (!total || isNaN(total)) return;
+    const newTime = Math.max(0, Math.min(percent * total, total));
+    video.currentTime = newTime;
+    setCurrentTime(newTime);
+    resetHideTimer();
+  }, [duration, resetHideTimer]);
+
+  const stepFrame = useCallback((direction: -1 | 1) => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (!video.paused) {
+      video.pause();
+      setIsPlaying(false);
+    }
+    const total = video.duration || Infinity;
+    const newTime = Math.max(0, Math.min(video.currentTime + direction * FRAME_STEP_SECONDS, total));
+    video.currentTime = newTime;
+    setCurrentTime(newTime);
+    resetHideTimer();
+  }, [resetHideTimer]);
 
   // Eventos del video element
   const handleTimeUpdate = () => {
@@ -263,9 +326,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
+    video.playbackRate = playbackRate;
+    video.volume = volume;
+    video.muted = isMuted;
     setDuration(video.duration || 0);
-    setVolume(video.volume);
-    setIsMuted(video.muted);
+    if (autoPlay && video.paused) {
+      video.play().catch(() => {});
+    }
   };
 
   // Barra de progreso (Scrubber)
@@ -325,22 +392,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     togglePlay();
   };
 
-  const handleVideoDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const width = rect.width;
-
-    if (x < width * 0.35) {
-      // Izquierda -> Atrasar 10s
-      seekRelative(-10);
-    } else if (x > width * 0.65) {
-      // Derecha -> Adelantar 10s
-      seekRelative(10);
-    } else {
-      toggleFullscreen();
-    }
+  const handleVideoDoubleClick = () => {
+    toggleFullscreen();
   };
 
   // Atajos de teclado
@@ -352,6 +405,36 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         return;
       }
 
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (!e.shiftKey && /^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        seekToPercent(Number(e.key) / 10);
+        return;
+      }
+
+      if (e.code === 'Comma' || e.key === ',' || e.key === '<') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const prevRate = [...SPEED_OPTIONS].reverse().find((r) => r < playbackRate) ?? SPEED_OPTIONS[0];
+          changeSpeed(prevRate);
+        } else {
+          stepFrame(-1);
+        }
+        return;
+      }
+
+      if (e.code === 'Period' || e.key === '.' || e.key === '>') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const nextRate = SPEED_OPTIONS.find((r) => r > playbackRate) ?? SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
+          changeSpeed(nextRate);
+        } else {
+          stepFrame(1);
+        }
+        return;
+      }
+
       switch (e.key.toLowerCase()) {
         case ' ':
         case 'k':
@@ -359,11 +442,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           togglePlay();
           break;
         case 'arrowleft':
+          e.preventDefault();
+          seekRelative(-5);
+          break;
         case 'j':
           e.preventDefault();
           seekRelative(-10);
           break;
         case 'arrowright':
+          e.preventDefault();
+          seekRelative(5);
+          break;
         case 'l':
           e.preventDefault();
           seekRelative(10);
@@ -381,6 +470,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           toggleMute();
           break;
         case 'p':
+          if (e.shiftKey) break;
           e.preventDefault();
           if (isPipSupported) togglePictureInPicture();
           break;
@@ -393,7 +483,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekRelative, volume, isMuted, isPipSupported]);
+  }, [togglePlay, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported]);
 
   // Sincronizar Picture-in-Picture events del elemento video
   useEffect(() => {
@@ -470,9 +560,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="max-w-md">
-            <h4 className="text-sm font-bold text-white">No se pudo reproducir en el visor integrado</h4>
+            <h4 className="text-sm font-bold text-white">{t.player.unsupportedTitle}</h4>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              El archivo tiene un códec o formato no decodificable por el motor interno. Puedes reproducirlo sin problemas con el reproductor multimedia de tu equipo (VLC, Windows Media Player, etc.).
+              {t.player.unsupportedDesc}
             </p>
           </div>
           {onOpenExternal && (
@@ -481,7 +571,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs flex items-center gap-2 shadow-lg transition cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Abrir con Reproductor del Sistema</span>
+              <span>{t.player.openWithSystemPlayer}</span>
             </button>
           )}
         </div>
@@ -543,15 +633,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       >
         <div className="min-w-0 pr-4">
           {title && (
-            <p className="text-sm font-semibold text-white/90 truncate drop-shadow-md">
-              {title}
-            </p>
+            <TitleTooltip
+              as="p"
+              text={title}
+              className="text-sm font-semibold text-white/90 truncate drop-shadow-md"
+            />
           )}
         </div>
         {isPipActive && (
           <div className="px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-400 text-xs font-semibold flex items-center gap-1.5 shadow-lg backdrop-blur-md animate-pulse">
             <PictureInPicture2 className="w-3.5 h-3.5" />
-            <span>Ventana Flotante Activa</span>
+            <span>{t.player.pipActiveBadge}</span>
           </div>
         )}
       </div>
@@ -604,14 +696,26 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
         {/* Fila de Botones y Controles Principales */}
         <div className="flex items-center justify-between gap-2 text-white">
-          {/* Grupo Izquierdo: Play/Pause, Atrasar, Adelantar, Volumen, Tiempo */}
+          {/* Grupo Izquierdo: Anterior, Play/Pause, Siguiente, Atrasar, Adelantar, Volumen, Tiempo */}
           <div className="flex items-center gap-1.5 sm:gap-2.5">
+            {onPrevious && (
+              <button
+                type="button"
+                onClick={onPrevious}
+                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
+                title={t.player.previousTitle}
+                aria-label={t.player.previousTitle}
+              >
+                <SkipBack className="w-4 h-4 fill-current" />
+              </button>
+            )}
+
             {/* Botón Play / Pause */}
             <button
               type="button"
               onClick={togglePlay}
               className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all shadow-sm border border-white/5"
-              title={isPlaying ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'}
+              title={isPlaying ? t.player.pauseTitle : t.player.playTitle}
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-current" />
@@ -620,12 +724,24 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               )}
             </button>
 
+            {onNext && (
+              <button
+                type="button"
+                onClick={onNext}
+                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
+                title={t.player.nextTitle}
+                aria-label={t.player.nextTitle}
+              >
+                <SkipForward className="w-4 h-4 fill-current" />
+              </button>
+            )}
+
             {/* Botón Atrasar 10s */}
             <button
               type="button"
               onClick={() => seekRelative(-10)}
               className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/rew"
-              title="Atrasar 10 segundos (Flecha Izquierda / J)"
+              title={t.player.rewind10Title}
             >
               <RotateCcw className="w-4 h-4 transition-transform group-hover/rew:-rotate-45" />
               <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
@@ -636,7 +752,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => seekRelative(10)}
               className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/fwd"
-              title="Adelantar 10 segundos (Flecha Derecha / L)"
+              title={t.player.forward10Title}
             >
               <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
               <RotateCw className="w-4 h-4 transition-transform group-hover/fwd:rotate-45" />
@@ -648,7 +764,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                 type="button"
                 onClick={toggleMute}
                 className="w-8 h-8 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors"
-                title={isMuted ? 'Activar sonido (M)' : 'Silenciar (M)'}
+                title={isMuted ? t.player.unmuteTitle : t.player.muteTitle}
               >
                 {isMuted || volume === 0 ? (
                   <VolumeX className="w-4 h-4 text-rose-400" />
@@ -669,7 +785,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                   value={isMuted ? 0 : volume}
                   onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
                   className="w-full h-1.5 bg-white/25 hover:bg-white/35 rounded-lg appearance-none cursor-pointer accent-rose-500 transition-all"
-                  title={`Volumen: ${Math.round((isMuted ? 0 : volume) * 100)}%`}
+                  title={t.player.volumeTitle(Math.round((isMuted ? 0 : volume) * 100))}
                 />
               </div>
             </div>
@@ -694,7 +810,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                     : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
                 }`}
-                title="Velocidad de reproducción"
+                title={t.player.speedTitle}
               >
                 <Gauge className="w-3.5 h-3.5" />
                 <span>{playbackRate}x</span>
@@ -703,7 +819,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               {/* Menú de Opciones de Velocidad */}
               {showSpeedMenu && (
                 <div className="absolute bottom-10 right-0 py-1.5 px-1 bg-[#101726]/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-xl z-50 flex flex-col gap-0.5 min-w-[90px]">
-                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                  {SPEED_OPTIONS.map((rate) => (
                     <button
                       key={rate}
                       type="button"
@@ -714,7 +830,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                           : 'text-slate-300 hover:bg-white/10 hover:text-white'
                       }`}
                     >
-                      {rate === 1 ? 'Normal (1x)' : `${rate}x`}
+                      {rate === 1 ? t.player.normalSpeed : `${rate}x`}
                     </button>
                   ))}
                 </div>
@@ -731,7 +847,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                     ? 'bg-rose-600 text-white border-rose-400 shadow-md shadow-rose-600/30'
                     : 'bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white border-white/5'
                 }`}
-                title="Picture in Picture (P) - Ventana flotante"
+                title={t.player.pipTitle}
               >
                 <PictureInPicture2 className="w-4 h-4" />
               </button>
@@ -742,7 +858,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={toggleFullscreen}
               className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
-              title={isFullscreen ? 'Salir de pantalla completa (F)' : 'Pantalla completa (F)'}
+              title={isFullscreen ? t.player.exitFullscreenTitle : t.player.fullscreenTitle}
             >
               {isFullscreen ? (
                 <Minimize className="w-4 h-4" />

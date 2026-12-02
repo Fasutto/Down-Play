@@ -1,0 +1,628 @@
+import type { Language } from '../types';
+
+export interface TranslationSchema {
+  common: {
+    downloading: string;
+    calculating: string;
+    openFolder: string;
+    play: string;
+    close: string;
+    pickFolderTitle: string;
+  };
+  app: {
+    downloadComplete: string;
+    downloadCompleteNamed: (title: string) => string;
+    downloadError: (error: string) => string;
+    downloadErrorNamed: (title: string, error: string) => string;
+    downloadStartError: string;
+    analyzeSuccess: string;
+    analyzeError: string;
+    addedToQueue: string;
+    clearedCompleted: string;
+  };
+  navbar: {
+    minimize: string;
+    maximize: string;
+    close: string;
+    switchLanguageTitle: string;
+  };
+  sidebar: {
+    navigation: string;
+    download: string;
+    queue: string;
+    library: string;
+    settings: string;
+    about: string;
+    engineTitle: string;
+    engineReady: string;
+    engineName: string;
+    engineQuality: string;
+    ffmpegReady: string;
+  };
+  analyzer: {
+    inputPlaceholder: string;
+    clearTitle: string;
+    pasteTitle: string;
+    searching: string;
+    search: string;
+    validationEmpty: string;
+    validationProtocol: string;
+    emptyTitle: string;
+    emptyDescription: string;
+    loadingInfo: string;
+    fileNameLabel: string;
+    restoreOriginal: string;
+    uploadedOn: (date: string) => string;
+    whatToDownload: string;
+    videoMp4: string;
+    audioMp3: string;
+    videoQuality: string;
+    qualityBest: string;
+    compatibility: string;
+    codecH264: string;
+    codecVp9: string;
+    codecAv1: string;
+    saveTo: string;
+    downloadsFolderFallback: string;
+    change: string;
+    downloadNow: string;
+    playlistBadge: (count: number) => string;
+    playlistAnalyzeSuccess: (count: number) => string;
+    playlistAddedToQueue: (count: number) => string;
+    playlistSubfolderLabel: string;
+    playlistOnlyThisVideo: string;
+    playlistLoadFull: string;
+    playlistSelectAll: string;
+    playlistDeselectAll: string;
+    playlistSelectedCount: (selected: number, total: number) => string;
+    playlistDownloadSelected: (count: number) => string;
+  };
+  queue: {
+    speedLabel: string;
+    remainingTimeLabel: string;
+    inProgressLabel: string;
+    completedLabel: string;
+    filterAll: string;
+    filterActive: string;
+    filterPending: string;
+    filterCompleted: string;
+    filterError: string;
+    clearCompleted: string;
+    emptyMessage: string;
+    newDownload: string;
+    audioMp3: string;
+    videoPrefix: string;
+    remainingPrefix: (eta: string) => string;
+    waiting: string;
+    completed: string;
+    downloadErrorFallback: string;
+    queuedStatus: string;
+    downloadingStatus: string;
+    mergingStatus: string;
+    cancelledStatus: string;
+    cancelTitle: string;
+    retryTitle: string;
+    removeTitle: string;
+  };
+  library: {
+    searchPlaceholder: string;
+    filterAll: string;
+    filterVideos: string;
+    filterAudio: string;
+    groupFlatten: string;
+    groupByPlaylist: string;
+    singleDownloadsFolder: string;
+    allPlaylistsBack: string;
+    itemsCount: (count: number) => string;
+    playPlaylist: string;
+    gridViewTitle: string;
+    listViewTitle: string;
+    refreshTitle: string;
+    folderButton: string;
+    emptySearch: string;
+    emptyLibrary: string;
+    currentFolder: string;
+    downloadsFallback: string;
+    downloadSomething: string;
+    typeAudio: string;
+    typeVideo: string;
+  };
+  mediaModal: {
+    closeTitle: string;
+    localAudioPlayback: string;
+    noPreview: string;
+    openFolder: string;
+    close: string;
+  };
+  player: {
+    muted: string;
+    pipLabel: string;
+    unsupportedTitle: string;
+    unsupportedDesc: string;
+    openWithSystemPlayer: string;
+    pipActiveBadge: string;
+    pauseTitle: string;
+    playTitle: string;
+    previousTitle: string;
+    nextTitle: string;
+    rewind10Title: string;
+    forward10Title: string;
+    unmuteTitle: string;
+    muteTitle: string;
+    volumeTitle: (pct: number) => string;
+    speedTitle: string;
+    normalSpeed: string;
+    pipTitle: string;
+    exitFullscreenTitle: string;
+    fullscreenTitle: string;
+  };
+  settings: {
+    appearanceTitle: string;
+    appearanceLightActive: string;
+    appearanceDarkActive: string;
+    appearanceSystemActive: (resolvedLabel: string) => string;
+    themeTooltip: (label: string) => string;
+    themeSwitchAria: (label: string) => string;
+    darkLabel: string;
+    lightLabel: string;
+    systemLabel: string;
+    languageTitle: string;
+    languageSubtitle: string;
+    languageSpanish: string;
+    languageEnglish: string;
+    folderSectionTitle: string;
+    systemDownloadsFallback: string;
+    changeFolder: string;
+    preferencesTitle: string;
+    concurrentLabel: string;
+    unlimited: string;
+    concurrentOption: (n: number) => string;
+    speedLimitLabel: string;
+    speedLimitPlaceholder: string;
+    embedMetadataTitle: string;
+    embedMetadataDesc: string;
+    engineTitle: string;
+    engineDesc: string;
+    updatingEngine: string;
+    updateEngine: string;
+    engineUpdatedToast: string;
+    engineUpdateErrorToast: string;
+    saveChanges: string;
+    savedToast: string;
+    autoSavedHint: string;
+  };
+  about: {
+    version: string;
+    descriptionPrefix: string;
+    descriptionSuffix: string;
+    technologies: string;
+    techDescriptions: {
+      rust: string;
+      tauri: string;
+      react: string;
+      typescript: string;
+      tailwind: string;
+    };
+  };
+}
+
+export const translations: Record<Language, TranslationSchema> = {
+  es: {
+    common: {
+      downloading: 'Descargando...',
+      calculating: 'Calculando...',
+      openFolder: 'Abrir carpeta',
+      play: 'Reproducir',
+      close: 'Cerrar',
+      pickFolderTitle: 'Seleccionar carpeta de descargas',
+    },
+    app: {
+      downloadComplete: '¡Descarga completada y guardada con éxito!',
+      downloadCompleteNamed: (title) => `¡Descarga completada con éxito: ${title}!`,
+      downloadError: (error) => `Error en la descarga: ${error}`,
+      downloadErrorNamed: (title, error) => `Error en ${title}: ${error}`,
+      downloadStartError: 'Error al iniciar la descarga',
+      analyzeSuccess: 'Video analizado y metadatos extraídos con éxito.',
+      analyzeError: 'No se pudo obtener información del enlace. Revisa la URL.',
+      addedToQueue: 'Añadido a la cola de descargas.',
+      clearedCompleted: 'Descargas completadas eliminadas de la lista.',
+    },
+    navbar: {
+      minimize: 'Minimizar',
+      maximize: 'Maximizar',
+      close: 'Cerrar',
+      switchLanguageTitle: 'Cambiar idioma (ES / EN)',
+    },
+    sidebar: {
+      navigation: 'Navegación',
+      download: 'Descargar',
+      queue: 'Cola',
+      library: 'Biblioteca',
+      settings: 'Ajustes',
+      about: 'Acerca de',
+      engineTitle: 'Motor de descarga',
+      engineReady: 'Listo',
+      engineName: 'yt-dlp Engine',
+      engineQuality: 'Hasta 4K UHD',
+      ffmpegReady: 'FFmpeg listo',
+    },
+    analyzer: {
+      inputPlaceholder: 'Pega aquí el enlace del video o música...',
+      clearTitle: 'Limpiar',
+      pasteTitle: 'Pegar enlace',
+      searching: 'Buscando...',
+      search: 'Buscar',
+      validationEmpty: 'Pega un enlace para comenzar.',
+      validationProtocol: 'El enlace debe empezar por http:// o https://',
+      emptyTitle: 'Listo para descargar',
+      emptyDescription:
+        'Pega el enlace de YouTube, TikTok, Instagram, Facebook o cualquier sitio compatible y presiona Buscar.',
+      loadingInfo: 'Obteniendo información del video...',
+      fileNameLabel: 'Nombre del archivo',
+      restoreOriginal: 'Restaurar original',
+      uploadedOn: (date) => `Subido el ${date}`,
+      whatToDownload: '¿Qué deseas descargar?',
+      videoMp4: 'Video (MP4)',
+      audioMp3: 'Solo Audio (MP3)',
+      videoQuality: 'Calidad del video',
+      qualityBest: 'Máxima',
+      compatibility: 'Compatibilidad',
+      codecH264: 'Estándar (Compatible con todo)',
+      codecVp9: 'Alta calidad',
+      codecAv1: 'Máxima compresión',
+      saveTo: 'Guardar en',
+      downloadsFolderFallback: 'Carpeta de Descargas',
+      change: 'Cambiar',
+      downloadNow: 'Descargar ahora',
+      playlistBadge: (count) => `Lista (${count} videos)`,
+      playlistAnalyzeSuccess: (count) => `Lista detectada con ${count} videos.`,
+      playlistAddedToQueue: (count) => `${count} videos de la lista añadidos a la cola.`,
+      playlistSubfolderLabel: 'Subcarpeta de la lista',
+      playlistOnlyThisVideo: 'Descargar solo este video',
+      playlistLoadFull: 'Cargar lista completa',
+      playlistSelectAll: 'Seleccionar todo',
+      playlistDeselectAll: 'Deseleccionar todo',
+      playlistSelectedCount: (selected, total) => `${selected} de ${total} seleccionados`,
+      playlistDownloadSelected: (count) => `Descargar seleccionados (${count})`,
+    },
+    queue: {
+      speedLabel: 'Velocidad',
+      remainingTimeLabel: 'Tiempo restante',
+      inProgressLabel: 'En curso',
+      completedLabel: 'Completadas',
+      filterAll: 'Todas',
+      filterActive: 'Descargando',
+      filterPending: 'En espera',
+      filterCompleted: 'Finalizadas',
+      filterError: 'Con error',
+      clearCompleted: 'Limpiar completadas',
+      emptyMessage: 'No hay descargas en esta vista',
+      newDownload: 'Nueva descarga',
+      audioMp3: 'Audio MP3',
+      videoPrefix: 'Video',
+      remainingPrefix: (eta) => `Falta ${eta}`,
+      waiting: 'En espera...',
+      completed: 'Completado',
+      downloadErrorFallback: 'Error al descargar',
+      queuedStatus: 'En cola',
+      downloadingStatus: 'Descargando',
+      mergingStatus: 'Procesando...',
+      cancelledStatus: 'Cancelado',
+      cancelTitle: 'Cancelar descarga',
+      retryTitle: 'Reintentar descarga',
+      removeTitle: 'Quitar de la lista',
+    },
+    library: {
+      searchPlaceholder: 'Buscar en tu biblioteca...',
+      filterAll: 'Todos',
+      filterVideos: 'Videos',
+      filterAudio: 'Audio',
+      groupFlatten: 'Todo junto',
+      groupByPlaylist: 'Por lista',
+      singleDownloadsFolder: 'Descargas sueltas',
+      allPlaylistsBack: 'Todas las listas',
+      itemsCount: (count) => `${count} ${count === 1 ? 'elemento' : 'elementos'}`,
+      playPlaylist: 'Reproducir lista',
+      gridViewTitle: 'Vista de cuadrícula',
+      listViewTitle: 'Vista de lista',
+      refreshTitle: 'Actualizar',
+      folderButton: 'Carpeta',
+      emptySearch: 'No se encontraron archivos con ese nombre',
+      emptyLibrary: 'Tu biblioteca está vacía',
+      currentFolder: 'Carpeta actual:',
+      downloadsFallback: 'Descargas',
+      downloadSomething: 'Descargar algo',
+      typeAudio: 'Audio',
+      typeVideo: 'Video',
+    },
+    mediaModal: {
+      closeTitle: 'Cerrar (Esc)',
+      localAudioPlayback: 'Reproducción de audio local',
+      noPreview: 'No hay previsualización disponible',
+      openFolder: 'Abrir Carpeta',
+      close: 'Cerrar',
+    },
+    player: {
+      muted: 'Silenciado',
+      pipLabel: 'Picture in Picture',
+      unsupportedTitle: 'No se pudo reproducir en el visor integrado',
+      unsupportedDesc:
+        'El archivo tiene un códec o formato no decodificable por el motor interno. Puedes reproducirlo sin problemas con el reproductor multimedia de tu equipo (VLC, Windows Media Player, etc.).',
+      openWithSystemPlayer: 'Abrir con Reproductor del Sistema',
+      pipActiveBadge: 'Ventana Flotante Activa',
+      pauseTitle: 'Pausar (Espacio)',
+      playTitle: 'Reproducir (Espacio)',
+      previousTitle: 'Anterior (Shift+P)',
+      nextTitle: 'Siguiente (Shift+N)',
+      rewind10Title: 'Atrasar 10 segundos (J)',
+      forward10Title: 'Adelantar 10 segundos (L)',
+      unmuteTitle: 'Activar sonido (M)',
+      muteTitle: 'Silenciar (M)',
+      volumeTitle: (pct) => `Volumen: ${pct}%`,
+      speedTitle: 'Velocidad de reproducción',
+      normalSpeed: 'Normal (1x)',
+      pipTitle: 'Picture in Picture (P) - Ventana flotante',
+      exitFullscreenTitle: 'Salir de pantalla completa (F)',
+      fullscreenTitle: 'Pantalla completa (F)',
+    },
+    settings: {
+      appearanceTitle: 'Apariencia',
+      appearanceLightActive: 'Modo Claro activo',
+      appearanceDarkActive: 'Modo Oscuro activo',
+      appearanceSystemActive: (resolvedLabel) => `Modo Sistema activo (${resolvedLabel})`,
+      themeTooltip: (label) => `Tema: ${label}`,
+      themeSwitchAria: (label) => `Cambiar tema (actual: ${label})`,
+      darkLabel: 'Oscuro',
+      lightLabel: 'Claro',
+      systemLabel: 'Sistema',
+      languageTitle: 'Idioma',
+      languageSubtitle: 'Elige el idioma de la interfaz',
+      languageSpanish: 'Español',
+      languageEnglish: 'English',
+      folderSectionTitle: 'Carpeta donde se guardan tus descargas',
+      systemDownloadsFallback: 'Carpeta de Descargas del sistema',
+      changeFolder: 'Cambiar carpeta',
+      preferencesTitle: 'Preferencias de descarga',
+      concurrentLabel: 'Descargas al mismo tiempo',
+      unlimited: 'Sin límite',
+      concurrentOption: (n) => `${n} ${n === 1 ? 'descarga a la vez' : 'descargas a la vez'}`,
+      speedLimitLabel: 'Límite de velocidad',
+      speedLimitPlaceholder: 'Ej. 10',
+      embedMetadataTitle: 'Guardar portada e información en el archivo',
+      embedMetadataDesc: 'Incluye la miniatura y título dentro del video o canción',
+      engineTitle: 'Motor de descarga (yt-dlp)',
+      engineDesc:
+        'Se actualiza automáticamente al iniciar, o puedes buscar actualizaciones manualmente.',
+      updatingEngine: 'Actualizando...',
+      updateEngine: 'Actualizar motor',
+      engineUpdatedToast: 'Motor actualizado.',
+      engineUpdateErrorToast: 'No se pudo actualizar yt-dlp.',
+      saveChanges: 'Guardar cambios',
+      savedToast: 'Ajustes guardados correctamente',
+      autoSavedHint: 'Los cambios se guardan automáticamente',
+    },
+    about: {
+      version: 'Versión 1.0.1',
+      descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
+      descriptionSuffix:
+        'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
+      technologies: 'Tecnologías',
+      techDescriptions: {
+        rust: 'Motor interno para descargas rápidas, seguras y eficientes.',
+        tauri: 'Empaquetado ligero de la aplicación de escritorio sin consumir mucha memoria.',
+        react: 'Construcción de toda la interfaz interactiva y sus vistas.',
+        typescript: 'Lógica ordenada y segura para evitar errores en la interfaz.',
+        tailwind: 'Estilos visuales, temas claro/oscuro y acentos modernos.',
+      },
+    },
+  },
+  en: {
+    common: {
+      downloading: 'Downloading...',
+      calculating: 'Calculating...',
+      openFolder: 'Open folder',
+      play: 'Play',
+      close: 'Close',
+      pickFolderTitle: 'Select downloads folder',
+    },
+    app: {
+      downloadComplete: 'Download completed and saved successfully!',
+      downloadCompleteNamed: (title) => `Download completed: ${title}!`,
+      downloadError: (error) => `Download error: ${error}`,
+      downloadErrorNamed: (title, error) => `Error in ${title}: ${error}`,
+      downloadStartError: 'Failed to start download',
+      analyzeSuccess: 'Video analyzed and metadata extracted successfully.',
+      analyzeError: 'Could not retrieve link info. Check the URL.',
+      addedToQueue: 'Added to download queue.',
+      clearedCompleted: 'Completed downloads removed from the list.',
+    },
+    navbar: {
+      minimize: 'Minimize',
+      maximize: 'Maximize',
+      close: 'Close',
+      switchLanguageTitle: 'Switch language (ES / EN)',
+    },
+    sidebar: {
+      navigation: 'Navigation',
+      download: 'Download',
+      queue: 'Queue',
+      library: 'Library',
+      settings: 'Settings',
+      about: 'About',
+      engineTitle: 'Download engine',
+      engineReady: 'Ready',
+      engineName: 'yt-dlp Engine',
+      engineQuality: 'Up to 4K UHD',
+      ffmpegReady: 'FFmpeg ready',
+    },
+    analyzer: {
+      inputPlaceholder: 'Paste video or music link here...',
+      clearTitle: 'Clear',
+      pasteTitle: 'Paste link',
+      searching: 'Searching...',
+      search: 'Search',
+      validationEmpty: 'Paste a link to get started.',
+      validationProtocol: 'The link must start with http:// or https://',
+      emptyTitle: 'Ready to download',
+      emptyDescription:
+        'Paste a link from YouTube, TikTok, Instagram, Facebook, or any supported site and press Search.',
+      loadingInfo: 'Fetching video information...',
+      fileNameLabel: 'File name',
+      restoreOriginal: 'Restore original',
+      uploadedOn: (date) => `Uploaded on ${date}`,
+      whatToDownload: 'What would you like to download?',
+      videoMp4: 'Video (MP4)',
+      audioMp3: 'Audio Only (MP3)',
+      videoQuality: 'Video quality',
+      qualityBest: 'Best',
+      compatibility: 'Compatibility',
+      codecH264: 'Standard (Most compatible)',
+      codecVp9: 'High quality',
+      codecAv1: 'Maximum compression',
+      saveTo: 'Save to',
+      downloadsFolderFallback: 'Downloads Folder',
+      change: 'Change',
+      downloadNow: 'Download now',
+      playlistBadge: (count) => `Playlist (${count} videos)`,
+      playlistAnalyzeSuccess: (count) => `Playlist loaded with ${count} videos.`,
+      playlistAddedToQueue: (count) => `${count} playlist videos added to queue.`,
+      playlistSubfolderLabel: 'Playlist subfolder',
+      playlistOnlyThisVideo: 'Download only this video',
+      playlistLoadFull: 'Load full playlist',
+      playlistSelectAll: 'Select all',
+      playlistDeselectAll: 'Deselect all',
+      playlistSelectedCount: (selected, total) => `${selected} of ${total} selected`,
+      playlistDownloadSelected: (count) => `Download selected (${count})`,
+    },
+    queue: {
+      speedLabel: 'Speed',
+      remainingTimeLabel: 'Time remaining',
+      inProgressLabel: 'In progress',
+      completedLabel: 'Completed',
+      filterAll: 'All',
+      filterActive: 'Downloading',
+      filterPending: 'Waiting',
+      filterCompleted: 'Done',
+      filterError: 'Errors',
+      clearCompleted: 'Clear completed',
+      emptyMessage: 'No downloads in this view',
+      newDownload: 'New download',
+      audioMp3: 'MP3 Audio',
+      videoPrefix: 'Video',
+      remainingPrefix: (eta) => `${eta} left`,
+      waiting: 'Waiting...',
+      completed: 'Completed',
+      downloadErrorFallback: 'Download error',
+      queuedStatus: 'Queued',
+      downloadingStatus: 'Downloading',
+      mergingStatus: 'Merging...',
+      cancelledStatus: 'Cancelled',
+      cancelTitle: 'Cancel download',
+      retryTitle: 'Retry download',
+      removeTitle: 'Remove from list',
+    },
+    library: {
+      searchPlaceholder: 'Search your library...',
+      filterAll: 'All',
+      filterVideos: 'Videos',
+      filterAudio: 'Audio',
+      groupFlatten: 'Flatten',
+      groupByPlaylist: 'By playlist',
+      singleDownloadsFolder: 'Single downloads',
+      allPlaylistsBack: 'All playlists',
+      itemsCount: (count) => `${count} ${count === 1 ? 'item' : 'items'}`,
+      playPlaylist: 'Play playlist',
+      gridViewTitle: 'Grid view',
+      listViewTitle: 'List view',
+      refreshTitle: 'Refresh',
+      folderButton: 'Folder',
+      emptySearch: 'No files found with that name',
+      emptyLibrary: 'Your library is empty',
+      currentFolder: 'Current folder:',
+      downloadsFallback: 'Downloads',
+      downloadSomething: 'Download something',
+      typeAudio: 'Audio',
+      typeVideo: 'Video',
+    },
+    mediaModal: {
+      closeTitle: 'Close (Esc)',
+      localAudioPlayback: 'Local audio playback',
+      noPreview: 'No preview available',
+      openFolder: 'Open Folder',
+      close: 'Close',
+    },
+    player: {
+      muted: 'Muted',
+      pipLabel: 'Picture in Picture',
+      unsupportedTitle: 'Unable to play in the built-in viewer',
+      unsupportedDesc:
+        'This file uses a codec or format not supported by the built-in engine. You can still play it with your system media player (VLC, Windows Media Player, etc.).',
+      openWithSystemPlayer: 'Open with System Player',
+      pipActiveBadge: 'Floating Window Active',
+      pauseTitle: 'Pause (Space)',
+      playTitle: 'Play (Space)',
+      previousTitle: 'Previous (Shift+P)',
+      nextTitle: 'Next (Shift+N)',
+      rewind10Title: 'Rewind 10 seconds (J)',
+      forward10Title: 'Forward 10 seconds (L)',
+      unmuteTitle: 'Unmute (M)',
+      muteTitle: 'Mute (M)',
+      volumeTitle: (pct) => `Volume: ${pct}%`,
+      speedTitle: 'Playback speed',
+      normalSpeed: 'Normal (1x)',
+      pipTitle: 'Picture in Picture (P) - Floating window',
+      exitFullscreenTitle: 'Exit fullscreen (F)',
+      fullscreenTitle: 'Fullscreen (F)',
+    },
+    settings: {
+      appearanceTitle: 'Appearance',
+      appearanceLightActive: 'Light Mode active',
+      appearanceDarkActive: 'Dark Mode active',
+      appearanceSystemActive: (resolvedLabel) => `System Mode active (${resolvedLabel})`,
+      themeTooltip: (label) => `Theme: ${label}`,
+      themeSwitchAria: (label) => `Switch theme (current: ${label})`,
+      darkLabel: 'Dark',
+      lightLabel: 'Light',
+      systemLabel: 'System',
+      languageTitle: 'Language',
+      languageSubtitle: 'Choose the interface language',
+      languageSpanish: 'Español',
+      languageEnglish: 'English',
+      folderSectionTitle: 'Folder where your downloads are saved',
+      systemDownloadsFallback: 'System Downloads folder',
+      changeFolder: 'Change folder',
+      preferencesTitle: 'Download preferences',
+      concurrentLabel: 'Simultaneous downloads',
+      unlimited: 'Unlimited',
+      concurrentOption: (n) => `${n} ${n === 1 ? 'download at a time' : 'downloads at a time'}`,
+      speedLimitLabel: 'Speed limit',
+      speedLimitPlaceholder: 'e.g. 10',
+      embedMetadataTitle: 'Embed cover art and info in file',
+      embedMetadataDesc: 'Includes the thumbnail and title inside the video or audio file',
+      engineTitle: 'Download engine (yt-dlp)',
+      engineDesc:
+        'Updates automatically on startup, or you can check for updates manually.',
+      updatingEngine: 'Updating...',
+      updateEngine: 'Update engine',
+      engineUpdatedToast: 'Engine updated.',
+      engineUpdateErrorToast: 'Could not update yt-dlp.',
+      saveChanges: 'Save changes',
+      savedToast: 'Settings saved successfully',
+      autoSavedHint: 'Changes are saved automatically',
+    },
+    about: {
+      version: 'Version 1.0.1',
+      descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
+      descriptionSuffix:
+        'and hundreds of other sites, organize them in your library, and play them effortlessly.',
+      technologies: 'Technologies',
+      techDescriptions: {
+        rust: 'Internal engine for fast, safe, and efficient downloads.',
+        tauri: 'Lightweight desktop packaging with low memory usage.',
+        react: 'Interactive user interface and all application views.',
+        typescript: 'Structured and type-safe logic to prevent UI bugs.',
+        tailwind: 'Visual styling, light/dark themes, and modern accents.',
+      },
+    },
+  },
+};

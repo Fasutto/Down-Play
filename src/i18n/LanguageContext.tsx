@@ -1,0 +1,37 @@
+import React, { createContext, useContext } from 'react';
+import { Language } from '../types';
+import { translations, TranslationSchema } from './translations';
+
+interface LanguageContextValue {
+  language: Language;
+  setLanguage: (lang: Language) => void;
+  t: TranslationSchema;
+}
+
+const LanguageContext = createContext<LanguageContextValue>({
+  language: 'es',
+  setLanguage: () => {},
+  t: translations.es,
+});
+
+export const LanguageProvider: React.FC<{
+  language: Language;
+  onChangeLanguage: (lang: Language) => void;
+  children: React.ReactNode;
+}> = ({ language, onChangeLanguage, children }) => {
+  const value: LanguageContextValue = {
+    language,
+    setLanguage: onChangeLanguage,
+    t: translations[language] || translations.es,
+  };
+
+  return (
+    <LanguageContext.Provider value={value}>
+      {children}
+    </LanguageContext.Provider>
+  );
+};
+
+export function useLanguage(): LanguageContextValue {
+  return useContext(LanguageContext);
+}
