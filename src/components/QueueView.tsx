@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { DownloadTask } from '../types';
 import { computeQueueMetrics } from '../utils/downloadEma';
 import { useLanguage } from '../i18n/LanguageContext';
+import { TitleTooltip } from './TitleTooltip';
 import {
   Zap,
   Clock,
@@ -18,6 +19,8 @@ import {
 
 interface QueueViewProps {
   tasks: DownloadTask[];
+  queueSpeed?: string;
+  queueEta?: string;
   maxConcurrentDownloads?: number;
   onClearCompleted: () => void;
   onCancelTask: (taskId: string) => void;
@@ -30,6 +33,8 @@ interface QueueViewProps {
 
 export const QueueView: React.FC<QueueViewProps> = ({
   tasks,
+  queueSpeed,
+  queueEta,
   maxConcurrentDownloads = 5,
   onClearCompleted,
   onCancelTask,
@@ -56,13 +61,16 @@ export const QueueView: React.FC<QueueViewProps> = ({
     return true;
   });
 
-  const queueMetrics = computeQueueMetrics(activeTasks, countPending);
+  const fallbackMetrics =
+    !queueSpeed || !queueEta ? computeQueueMetrics(activeTasks, countPending) : null;
   const currentSpeed =
-    queueMetrics.formattedSpeed ||
+    queueSpeed ||
+    fallbackMetrics?.formattedSpeed ||
     activeTasks.find((task) => task.speed)?.speed ||
     (countActive > 0 ? t.common.downloading : '0.0 MB/s');
   const currentEta =
-    queueMetrics.formattedEta ||
+    queueEta ||
+    fallbackMetrics?.formattedEta ||
     activeTasks.find((task) => task.eta)?.eta ||
     (countActive > 0 ? t.common.calculating : '--:--');
 
@@ -192,7 +200,11 @@ export const QueueView: React.FC<QueueViewProps> = ({
                   </div>
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-sm font-semibold truncate">{task.title}</div>
+                  <TitleTooltip
+                    as="div"
+                    text={task.title}
+                    className="text-sm font-semibold truncate"
+                  />
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     <span className="uppercase font-medium text-slate-300">
                       {task.format === 'audio'
@@ -227,7 +239,11 @@ export const QueueView: React.FC<QueueViewProps> = ({
                     {task.status === 'error' && (
                       <span className="text-rose-400 flex items-center gap-1 truncate">
                         <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                        <span className="truncate">{task.error || t.queue.downloadErrorFallback}</span>
+                        <TitleTooltip
+                          as="span"
+                          text={task.error || t.queue.downloadErrorFallback}
+                          className="truncate"
+                        />
                       </span>
                     )}
                   </div>

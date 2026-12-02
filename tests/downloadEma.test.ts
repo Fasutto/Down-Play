@@ -185,3 +185,139 @@ test('removes task state cleanly', () => {
   });
   assert.equal(next.emaSpeedBps, 2_000_000);
 });
+
+test('Point 2: preserves cumulative totalBytes across video->audio switch and excludes merging from network speed', () => {
+  const tracker = new DownloadEmaTracker();
+  tracker.update({
+    taskId: 'v1',
+    downloadedBytes: 300_000_000,
+    totalBytes: 300_000_000,
+    speedBytes: 10_000_000,
+    format: 'video',
+    duration: 240,
+    nowMs: 1000,
+  });
+
+  // Switch to 8 MB audio stream -> totalBytes must be 308 MB (not drop to 8 MB!)
+  const audioPass = tracker.update({
+    taskId: 'v1',
+    downloadedBytes: 2_000_000,
+    totalBytes: 8_000_000,
+    speedBytes: 10_000_000,
+    format: 'video',
+    duration: 240,
+    nowMs: 2000,
+  });
+  assert.equal(audioPass.totalBytes, 308_000_000);
+  assert.equal(audioPass.remainingBytes, 6_000_000);
+
+  // Entering merging stage sets remainingBytes to 0 and does not inflate active network speed
+  const mergingPass = tracker.update({
+    taskId: 'v1',
+    stage: 'merging',
+    nowMs: 3000,
+  });
+  assert.equal(mergingPass.remainingBytes, 0);
+  assert.equal(mergingPass.totalBytes, 308_000_000);
+
+  const rawMetrics = computeQueueMetrics([
+    { stage: 'merging', emaSpeedBps: 10_000_000, remainingBytes: 0, totalBytes: 308_000_000 },
+    { stage: 'downloading', emaSpeedBps: 5_000_000, remainingBytes: 25_000_000, totalBytes: 50_000_000 },
+  ]);
+  assert.equal(rawMetrics.totalSpeedBps, 5_000_000);
+  assert.equal(rawMetrics.etaSeconds, 5);
+});
+
+test('Point 3: estimates pending tasks using session history and duration proportionality', () => {
+  const tracker = new DownloadEmaTracker();
+
+  // Completed 100s video of 100 MB (1 MB/s of media duration)
+  tracker.update({
+    taskId: 'done1',
+    downloadedBytes: 100_000_000,
+    totalBytes: 100_000_000,
+    speedBytes: 10_000_000,
+    format: 'video',
+    duration: 100,
+    nowMs: 1000,
+  });
+  tracker.completeTask('done1');
+
+  // Active 50s video (50 MB total, 10 MB left) + Pending 300s video (should estimate ~300 MB!)
+  const activeSnap = tracker.update({
+    taskId: 'act1',
+    downloadedBytes: 40_000_000,
+    totalBytes: 50_000_000,
+    speedBytes: 10_000_000,
+    format: 'video',
+    duration: 50,
+    nowMs: 2000,
+  });
+
+  const q = tracker.getStabilizedQueueMetrics(
+    [
+      {
+        id: 'act1',
+        status: 'downloading',
+        format: 'video',
+        duration: 50,
+        emaSpeedBps: activeSnap.emaSpeedBps,
+        remainingBytes: activeSnap.remainingBytes,
+        totalBytes: activeSnap.totalBytes,
+      },
+      {
+        id: 'pend_long',
+        status: 'pending',
+        format: 'video',
+        duration: 300,
+      },
+    ],
+    2000
+  );
+
+  // Remaining = ~10 MB (+3 MB audio allowance) + 300 MB pending = 313 MB @ 10 MB/s => ~31.3s
+  assert.ok(q.etaSeconds !== null && q.etaSeconds >= 30 && q.etaSeconds <= 33);
+});
+
+test('Points 1 & 4: holds queue speed steady during slot warm-up and suppresses global ETA jitter within 1.2s buckets', () => {
+  const tracker = new DownloadEmaTracker();
+
+  // TCP slow-start warm-up: 200 KB/s initial tick quickly ramps to 10 MB/s within 2.5s
+  tracker.update({
+    taskId: 'slowstart',
+    downloadedBytes: 100_000,
+    totalBytes: 100_000_000,
+    speedBytes: 200_000,
+    nowMs: 1000,
+  });
+  const ramped = tracker.update({
+    taskId: 'slowstart',
+    downloadedBytes: 6_000_000,
+    totalBytes: 100_000_000,
+    speedBytes: 10_000_000,
+    nowMs: 1800,
+  });
+  assert.ok((ramped.emaSpeedBps ?? 0) > 6_000_000);
+
+  // Global queue: 2 tasks @ 5 MB/s each = 10 MB/s, 200 MB remaining => 20s
+  const q1 = tracker.getStabilizedQueueMetrics(
+    [
+      { id: 'a', status: 'downloading', emaSpeedBps: 5_000_000, remainingBytes: 100_000_000, totalBytes: 100_000_000 },
+      { id: 'b', status: 'downloading', emaSpeedBps: 5_000_000, remainingBytes: 100_000_000, totalBytes: 100_000_000 },
+    ],
+    2400
+  );
+  assert.equal(q1.formattedEta, '00:20');
+
+  // 400ms later (same 1200ms display bucket), task 'b' finishes & task 'c' starts warming up (no speed/size yet)
+  const q2 = tracker.getStabilizedQueueMetrics(
+    [
+      { id: 'a', status: 'downloading', emaSpeedBps: 5_000_000, remainingBytes: 98_000_000, totalBytes: 100_000_000 },
+      { id: 'c', status: 'downloading', emaSpeedBps: undefined, remainingBytes: undefined, totalBytes: undefined },
+    ],
+    2800
+  );
+  // Display stays steady inside bucket, and smoothed speed doesn't collapse by 50% during warm-up
+  assert.equal(q2.formattedEta, '00:20');
+  assert.ok(q2.totalSpeedBps > 9_500_000);
+});

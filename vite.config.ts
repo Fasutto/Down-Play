@@ -334,7 +334,14 @@ function ytDownloaderApiPlugin(): Plugin {
                       uploader: e.uploader || e.channel || undefined
                     };
                   })
-                  .filter((e: any) => isValidHttpUrl(e.url));
+                  .filter((e: any) => isValidHttpUrl(e.url))
+                  .filter(function (this: Set<string>, e: any) {
+                    // YouTube Mixes (RD...) return overlapping pages: skip repeated videos
+                    const key = e.id || e.url;
+                    if (this.has(key)) return false;
+                    this.add(key);
+                    return true;
+                  }, new Set<string>());
 
                 const playlistThumb =
                   data.thumbnail ||

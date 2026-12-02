@@ -293,7 +293,7 @@ export const translations: Record<Language, TranslationSchema> = {
       filterAll: 'Todas',
       filterActive: 'Descargando',
       filterPending: 'En espera',
-      filterCompleted: 'Listas',
+      filterCompleted: 'Finalizadas',
       filterError: 'Con error',
       clearCompleted: 'Limpiar completadas',
       emptyMessage: 'No hay descargas en esta vista',

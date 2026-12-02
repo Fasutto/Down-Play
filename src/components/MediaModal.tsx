@@ -6,6 +6,7 @@ import { PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
 import { getAdjacentTask } from '../utils/playerNavigation';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+import { TitleTooltip } from './TitleTooltip';
 
 interface MediaModalProps {
   task: DownloadTask | null;
@@ -176,7 +177,11 @@ export const MediaModal: React.FC<MediaModalProps> = ({
             ) : (
               <Music className="w-4 h-4 text-sky-400 flex-shrink-0" />
             )}
-            <h3 className="text-sm font-semibold truncate">{task.title}</h3>
+            <TitleTooltip
+              as="h3"
+              text={task.title}
+              className="text-sm font-semibold truncate"
+            />
             {hasNavigation && currentIndex >= 0 && (
               <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-slate-400 flex-shrink-0">
                 {currentIndex + 1} / {playlist.length}
@@ -213,7 +218,12 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                   <Music className="w-9 h-9 text-sky-400" />
                 </div>
                 <div className="text-center max-w-md px-4">
-                  <p className="text-sm font-semibold truncate" style={{ color: '#f8fafc' }}>{task.title}</p>
+                  <TitleTooltip
+                    as="p"
+                    text={task.title}
+                    className="text-sm font-semibold truncate"
+                    style={{ color: '#f8fafc' }}
+                  />
                   <p className="text-xs mt-1" style={{ color: '#94a3b8' }}>{t.mediaModal.localAudioPlayback}</p>
                 </div>
                 <audio

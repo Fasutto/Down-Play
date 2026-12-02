@@ -55,6 +55,7 @@ export interface DownloadTask {
   outputSubdir?: string;
   customTitle?: string;
   folderName?: string;
+  duration?: number;
   stage?: 'downloading' | 'merging';
   status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
   progress: number;

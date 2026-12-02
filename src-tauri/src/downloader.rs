@@ -443,6 +443,7 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
             .unwrap_or_default()
             .to_lowercase();
 
+        let mut seen_keys = std::collections::HashSet::new();
         let entries: Vec<PlaylistEntry> = raw["entries"]
             .as_array()
             .map(|arr| {
@@ -472,6 +473,12 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
                                 }
                             })?;
                         let url = validate_http_url(&raw_url).ok()?;
+
+                        // YouTube Mixes (RD...) return overlapping pages: skip repeated videos
+                        let dedupe_key = if id.is_empty() { url.clone() } else { id.clone() };
+                        if !seen_keys.insert(dedupe_key) {
+                            return None;
+                        }
 
                         Some(PlaylistEntry {
                             id,
@@ -1368,6 +1375,12 @@ mod tests {
                     "id": "vid2",
                     "title": "Track Two",
                     "duration": 200.0
+                },
+                {
+                    "id": "vid1",
+                    "title": "Track One (Duplicate)",
+                    "url": "https://www.youtube.com/watch?v=vid1",
+                    "duration": 180.0
                 }
             ]
         });

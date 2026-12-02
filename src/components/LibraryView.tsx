@@ -16,6 +16,7 @@ import {
 import { DownloadTask } from '../types';
 import { PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+import { TitleTooltip } from './TitleTooltip';
 
 const LIBRARY_GROUP_KEY = 'downplay_library_grouping';
 const SINGLE_GROUP_KEY = '__single__';
@@ -124,7 +125,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
-  const scanFolder = async () => {
+  const scanFolder = React.useCallback(async () => {
     if (!downloadPath) return;
     setIsScanning(true);
     try {
@@ -133,7 +134,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     } finally {
       setIsScanning(false);
     }
-  };
+  }, [downloadPath]);
 
   useEffect(() => {
     setSelectedPlaylistFolder(null);
@@ -141,7 +142,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   useEffect(() => {
     scanFolder();
-  }, [downloadPath, completedTasks.length]);
+  }, [scanFolder, completedTasks.length]);
+
+  useEffect(() => {
+    const handleFocus = () => {
+      scanFolder();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        scanFolder();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [scanFolder]);
 
   const handlePickFolder = async () => {
     const picked = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
@@ -151,39 +169,35 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   const items: DownloadTask[] = useMemo(() => {
+    const normalizeKey = (p: string) => p.replace(/\\/g, '/').toLowerCase();
     const sessionThumbMap = new Map<string, string>();
     const sessionFolderMap = new Map<string, string>();
     for (const task of completedTasks) {
       if (task.filePath) {
-        if (task.thumbnail) sessionThumbMap.set(task.filePath, task.thumbnail);
+        const key = normalizeKey(task.filePath);
+        if (task.thumbnail) sessionThumbMap.set(key, task.thumbnail);
         const folder = task.folderName || task.outputSubdir;
-        if (folder) sessionFolderMap.set(task.filePath, folder);
+        if (folder) sessionFolderMap.set(key, folder);
       }
     }
 
-    const fromDisk: DownloadTask[] = localFiles.map((f) => ({
-      id: f.id,
-      url: '',
-      title: f.title,
-      thumbnail: f.thumbnail || sessionThumbMap.get(f.filePath) || '',
-      format: f.format === 'audio' ? 'audio' : 'video',
-      quality: 'best',
-      folderName: f.folderName || sessionFolderMap.get(f.filePath) || undefined,
-      status: 'completed',
-      progress: 100,
-      filePath: f.filePath,
-      totalSize: formatFileSize(f.sizeBytes),
-      createdAt: f.createdAt || Date.now()
-    }));
-
-    const seenPaths = new Set(fromDisk.map((i) => i.filePath));
-    const extras = completedTasks
-      .filter((task) => task.filePath && !seenPaths.has(task.filePath))
-      .map((task) => ({
-        ...task,
-        folderName: task.folderName || task.outputSubdir
-      }));
-    return [...extras, ...fromDisk];
+    return localFiles.map((f) => {
+      const key = f.filePath ? normalizeKey(f.filePath) : '';
+      return {
+        id: f.id,
+        url: '',
+        title: f.title,
+        thumbnail: f.thumbnail || sessionThumbMap.get(key) || '',
+        format: f.format === 'audio' ? 'audio' : 'video',
+        quality: 'best',
+        folderName: f.folderName || sessionFolderMap.get(key) || undefined,
+        status: 'completed',
+        progress: 100,
+        filePath: f.filePath,
+        totalSize: formatFileSize(f.sizeBytes),
+        createdAt: f.createdAt || Date.now()
+      };
+    });
   }, [localFiles, completedTasks]);
 
   const filtered = useMemo(() => {
@@ -270,7 +284,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
               <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                 <div>
-                  <h3 className="text-xs font-semibold line-clamp-2 leading-snug">{item.title}</h3>
+                  <TitleTooltip
+                    as="h3"
+                    text={item.title}
+                    className="text-xs font-semibold line-clamp-2 leading-snug"
+                  />
                   <p className="text-[11px] text-slate-400 mt-1">
                     {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
                     {item.totalSize ? ` • ${item.totalSize}` : ''}
@@ -314,7 +332,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <MediaThumbnail item={item} mode="list" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-semibold truncate">{item.title}</div>
+                <TitleTooltip
+                  as="div"
+                  text={item.title}
+                  className="text-xs font-semibold truncate"
+                />
                 <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
                   <span>
                     {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
@@ -497,7 +519,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </button>
               <div className="flex items-center gap-2 min-w-0">
                 <Folder className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                <span className="text-sm font-semibold truncate">{activeGroup.label}</span>
+                <TitleTooltip
+                  as="span"
+                  text={activeGroup.label}
+                  className="text-sm font-semibold truncate"
+                />
                 <span className="text-xs text-slate-400 flex-shrink-0">
                   ({t.library.itemsCount(activeGroup.items.length)})
                 </span>
@@ -541,10 +567,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <Folder className="w-3.5 h-3.5 text-amber-400" />
                   <span>{t.library.itemsCount(group.items.length)}</span>
                 </div>
-                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5">
-                    <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{group.label}</span>
+                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-3">
+                  <div className="max-w-full px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5">
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <span className="truncate">{group.label}</span>
                   </div>
                 </div>
               </div>
@@ -556,7 +582,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   <h3 className="text-xs font-semibold line-clamp-2 leading-snug flex items-center gap-1.5">
                     <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <span className="truncate">{group.label}</span>
+                    <TitleTooltip as="span" text={group.label} className="truncate" />
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-1">
                     {t.library.itemsCount(group.items.length)}
@@ -599,7 +625,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate flex items-center gap-1.5">
                     <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <span className="truncate">{group.label}</span>
+                    <TitleTooltip as="span" text={group.label} className="truncate" />
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {t.library.itemsCount(group.items.length)}

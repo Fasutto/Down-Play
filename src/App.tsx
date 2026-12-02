@@ -8,7 +8,7 @@ import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
 import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './services/platform';
-import { DownloadEmaTracker, computeQueueMetrics } from './utils/downloadEma';
+import { DownloadEmaTracker } from './utils/downloadEma';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
@@ -178,6 +178,8 @@ export const App: React.FC = () => {
         outputSubdir: t.outputSubdir,
         customTitle: t.customTitle,
         folderName: t.folderName,
+        duration: t.duration,
+        totalBytes: t.totalBytes,
         status: t.status,
         progress: t.status === 'completed' ? 100 : 0,
         filePath: t.filePath,
@@ -191,13 +193,17 @@ export const App: React.FC = () => {
   }, [queuePersistenceSignature]);
 
   const applyTaskProgress = useCallback((payload: DownloadProgressEvent) => {
+    const existingTask = tasksRef.current.find((t) => t.id === payload.taskId);
     const ema = emaTrackerRef.current.update({
       taskId: payload.taskId,
       downloadedBytes: payload.downloadedBytes,
       totalBytes: payload.totalBytes,
       speedBytes: payload.speedBytes,
       speedText: payload.speed,
-      etaText: payload.eta
+      etaText: payload.eta,
+      stage: payload.stage,
+      format: existingTask?.format,
+      duration: existingTask?.duration
     });
     setTasks((prev) =>
       prev.map((t) =>
@@ -283,7 +289,7 @@ export const App: React.FC = () => {
       },
       onComplete: ({ taskId, filePath }) => {
         runningTaskIdsRef.current.delete(taskId);
-        emaTrackerRef.current.remove(taskId);
+        emaTrackerRef.current.completeTask(taskId);
         const savedName = filePath
           ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
           : undefined;
@@ -386,7 +392,7 @@ export const App: React.FC = () => {
         },
         (filePath) => {
           runningTaskIdsRef.current.delete(task.id);
-          emaTrackerRef.current.remove(task.id);
+          emaTrackerRef.current.completeTask(task.id);
           const savedName = filePath
             ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
             : undefined;
@@ -499,6 +505,7 @@ export const App: React.FC = () => {
     title: string;
     customTitle?: string;
     thumbnail: string;
+    duration?: number;
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -510,6 +517,7 @@ export const App: React.FC = () => {
       title: options.title,
       customTitle: options.customTitle,
       thumbnail: options.thumbnail,
+      duration: options.duration,
       format: options.format,
       quality: options.quality,
       qualityLabel: options.qualityLabel,
@@ -526,7 +534,7 @@ export const App: React.FC = () => {
   };
 
   const handleAddPlaylistDownloads = (options: {
-    entries: { url: string; title: string; thumbnail?: string }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -540,6 +548,7 @@ export const App: React.FC = () => {
       url: entry.url,
       title: entry.title,
       thumbnail: entry.thumbnail || '',
+      duration: entry.duration,
       format: options.format,
       quality: options.quality,
       qualityLabel: options.qualityLabel,
@@ -619,14 +628,27 @@ export const App: React.FC = () => {
     setPreviewPlaylist(playlist && playlist.length > 0 ? playlist : [task]);
   };
 
+  const [, setQueueTick] = useState(0);
+  useEffect(() => {
+    if (activeDownloadCount === 0) return;
+    const id = setInterval(() => {
+      setQueueTick((n) => (n + 1) % 10000);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [activeDownloadCount]);
+
   const activeLanguage: Language = settings.language || 'es';
   const activeT = translations[activeLanguage];
   const activeDownloading = tasks.filter((t) => t.status === 'downloading');
-  const queueMetrics = computeQueueMetrics(activeDownloading);
+  const queueMetrics = emaTrackerRef.current.getStabilizedQueueMetrics(tasks);
   const globalSpeed =
     queueMetrics.formattedSpeed ||
     activeDownloading.find((t) => t.speed)?.speed ||
     (activeDownloading.length > 0 ? activeT.common.downloading : '0.0 MB/s');
+  const globalEta =
+    queueMetrics.formattedEta ||
+    activeDownloading.find((t) => t.eta)?.eta ||
+    (activeDownloading.length > 0 ? activeT.common.calculating : '--:--');
   const pendingCount = tasks.filter((t) => t.status === 'downloading' || t.status === 'pending').length;
   const completedTasks = tasks.filter((t) => t.status === 'completed');
 
@@ -718,6 +740,8 @@ export const App: React.FC = () => {
               {currentTab === 'queue' && (
                 <QueueView
                   tasks={tasks}
+                  queueSpeed={globalSpeed}
+                  queueEta={globalEta}
                   maxConcurrentDownloads={settings.maxConcurrentDownloads}
                   onClearCompleted={handleClearCompleted}
                   onCancelTask={handleCancelTask}

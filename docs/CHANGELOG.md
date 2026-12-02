@@ -13,8 +13,12 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 - **Cached library thumbnails**: generated once with `ffmpeg` (480px JPEG) into the app cache instead of decoding every video on each scan.
 - **Real engine status**: sidebar shows the installed `yt-dlp` version and FFmpeg availability.
 - **Custom file names** for single downloads are now honored by the backend.
+- **Title hover tooltips**: portal-based tooltips (`TitleTooltip`) across playlist entries, queue rows, library cards/folders, and the media player so truncated titles can be read in full.
 
 ### Changed
+- **Stabilized multi-video queue ETA**: added queue-level speed/ETA smoothing (`1.2s` display buckets + deadband), cumulative video+audio `totalBytes` preservation, `Merging...` network exclusion, duration-weighted session-median size estimation for pending items, and TCP slow-start / slot-turnover warm-up handling.
+- **Playlist selection & YouTube Mix deduplication**: playlist selection tracks row indices so *Select all* / *Deselect all* always work on large playlists, and overlapping YouTube Mix (`RD...`) entries are deduplicated by video ID.
+- **Authoritative disk sync in Library**: removed ghost re-injection of deleted files from persisted queue history and added automatic folder rescan on window focus.
 - **Settings auto-save** on every change (manual *Save changes* button removed).
 - Monotonic two-pass progress (video 0–90%, audio 90–99%) so the bar no longer resets mid-download.
 - Library scan runs off the main thread (`spawn_blocking`) and recurses one level into playlist subfolders.

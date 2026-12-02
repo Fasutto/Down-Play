@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+import { TitleTooltip } from './TitleTooltip';
 
 interface CustomVideoPlayerProps {
   src: string;
@@ -632,9 +633,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       >
         <div className="min-w-0 pr-4">
           {title && (
-            <p className="text-sm font-semibold text-white/90 truncate drop-shadow-md">
-              {title}
-            </p>
+            <TitleTooltip
+              as="p"
+              text={title}
+              className="text-sm font-semibold text-white/90 truncate drop-shadow-md"
+            />
           )}
         </div>
         {isPipActive && (

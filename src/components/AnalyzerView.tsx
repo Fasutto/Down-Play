@@ -21,6 +21,7 @@ import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
 import { useLanguage } from '../i18n/LanguageContext';
+import { TitleTooltip } from './TitleTooltip';
 
 function formatDuration(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -43,13 +44,14 @@ interface AnalyzerViewProps {
     title: string;
     customTitle?: string;
     thumbnail: string;
+    duration?: number;
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
   }) => void;
   onAddPlaylistDownloads: (options: {
-    entries: { url: string; title: string; thumbnail?: string }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -91,7 +93,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [copiedRecently, setCopiedRecently] = useState(false);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
+  const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
@@ -113,11 +115,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   useEffect(() => {
     if (isPlaylist) {
-      setSelectedUrls(new Set(playlistEntries.map((e) => e.url)));
+      setSelectedIdx(new Set(playlistEntries.map((_, i) => i)));
     } else {
-      setSelectedUrls(new Set());
+      setSelectedIdx(new Set());
     }
-  }, [metadata?.id, isPlaylist]);
+  }, [metadata?.id, isPlaylist, playlistEntries.length]);
 
   useEffect(() => {
     if (currentUrl) setInputUrl(currentUrl);
@@ -207,7 +209,12 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     const qualityLabel = selectedOpt && selectedOpt.value !== 'best' ? selectedOpt.label : undefined;
 
     if (isPlaylist) {
-      const selectedEntries = playlistEntries.filter((e) => selectedUrls.has(e.url));
+      const seen = new Set<string>();
+      const selectedEntries = playlistEntries.filter((e, i) => {
+        if (!selectedIdx.has(i) || !e.url || seen.has(e.url)) return false;
+        seen.add(e.url);
+        return true;
+      });
       if (selectedEntries.length === 0) return;
       const subdir = sanitizeFolderName(customTitle.trim() || metadata.title);
       onAddPlaylistDownloads({
@@ -227,6 +234,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       title: trimmedCustom || metadata.title,
       customTitle: trimmedCustom && trimmedCustom !== metadata.title ? trimmedCustom : undefined,
       thumbnail: metadata.thumbnail,
+      duration: metadata.duration,
       format: format || 'video',
       quality: chosenQuality,
       qualityLabel,
@@ -234,23 +242,25 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     });
   };
 
-  const togglePlaylistEntry = (url: string) => {
-    setSelectedUrls((prev) => {
+  const togglePlaylistEntry = (idx: number) => {
+    setSelectedIdx((prev) => {
       const next = new Set(prev);
-      if (next.has(url)) {
-        next.delete(url);
+      if (next.has(idx)) {
+        next.delete(idx);
       } else {
-        next.add(url);
+        next.add(idx);
       }
       return next;
     });
   };
 
+  const allPlaylistSelected = playlistEntries.length > 0 && selectedIdx.size >= playlistEntries.length;
+
   const toggleSelectAllPlaylist = () => {
-    if (selectedUrls.size === playlistEntries.length) {
-      setSelectedUrls(new Set());
+    if (allPlaylistSelected) {
+      setSelectedIdx(new Set());
     } else {
-      setSelectedUrls(new Set(playlistEntries.map((e) => e.url)));
+      setSelectedIdx(new Set(playlistEntries.map((_, i) => i)));
     }
   };
 
@@ -441,7 +451,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     </div>
                   )}
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-slate-200 truncate">{metadata.uploader}</div>
+                    <TitleTooltip
+                      as="div"
+                      text={metadata.uploader}
+                      className="text-xs font-medium text-slate-200 truncate"
+                    />
                     {metadata.uploadDate && (
                       <div className="text-[11px] text-slate-400">{t.analyzer.uploadedOn(metadata.uploadDate)}</div>
                     )}
@@ -463,21 +477,32 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               <div className="pt-2 border-t border-white/[0.06] space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-400">
-                    {t.analyzer.playlistSelectedCount(selectedUrls.size, playlistEntries.length)}
+                    {t.analyzer.playlistSelectedCount(selectedIdx.size, playlistEntries.length)}
                   </span>
-                  <button
-                    type="button"
-                    onClick={toggleSelectAllPlaylist}
-                    className="text-rose-400 hover:text-rose-300 font-medium transition-colors"
-                  >
-                    {selectedUrls.size === playlistEntries.length
-                      ? t.analyzer.playlistDeselectAll
-                      : t.analyzer.playlistSelectAll}
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {!allPlaylistSelected && (
+                      <button
+                        type="button"
+                        onClick={toggleSelectAllPlaylist}
+                        className="text-rose-400 hover:text-rose-300 font-medium transition-colors"
+                      >
+                        {t.analyzer.playlistSelectAll}
+                      </button>
+                    )}
+                    {selectedIdx.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIdx(new Set())}
+                        className="text-rose-400 hover:text-rose-300 font-medium transition-colors"
+                      >
+                        {t.analyzer.playlistDeselectAll}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                   {playlistEntries.map((entry, idx) => {
-                    const checked = selectedUrls.has(entry.url);
+                    const checked = selectedIdx.has(idx);
                     return (
                       <label
                         key={`${entry.url}_${idx}`}
@@ -486,10 +511,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         <input
                           type="checkbox"
                           checked={checked}
-                          onChange={() => togglePlaylistEntry(entry.url)}
+                          onChange={() => togglePlaylistEntry(idx)}
                           className="w-3.5 h-3.5 accent-rose-500 flex-shrink-0"
                         />
-                        <span className="text-[10px] font-mono text-slate-500 w-5 text-right flex-shrink-0">
+                        <span className="text-[10px] font-mono text-slate-500 min-w-[1.25rem] text-right flex-shrink-0">
                           {idx + 1}
                         </span>
                         {entry.thumbnail && (
@@ -500,7 +525,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                             className="w-10 h-6 rounded object-cover bg-black/40 flex-shrink-0"
                           />
                         )}
-                        <span className="text-xs truncate flex-1">{entry.title}</span>
+                        <TitleTooltip
+                          as="span"
+                          text={entry.title}
+                          className="text-xs truncate flex-1"
+                        />
                         {typeof entry.duration === 'number' && entry.duration > 0 && (
                           <span className="text-[10px] font-mono text-slate-400 flex-shrink-0">
                             {formatDuration(entry.duration)}
@@ -611,13 +640,13 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadClick}
-              disabled={isPlaylist && selectedUrls.size === 0}
+              disabled={isPlaylist && selectedIdx.size === 0}
               className="btn-action-primary w-full py-3 text-sm gap-2"
             >
               <Download className="w-4 h-4" />
               <span>
                 {isPlaylist
-                  ? t.analyzer.playlistDownloadSelected(selectedUrls.size)
+                  ? t.analyzer.playlistDownloadSelected(selectedIdx.size)
                   : t.analyzer.downloadNow}
               </span>
             </button>
