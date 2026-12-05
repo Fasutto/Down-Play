@@ -1,12 +1,13 @@
 pub mod downloader;
 pub mod lyrics;
 pub mod media_protocol;
+pub mod playlist_import;
 
 use downloader::{DownloadOptions, EngineStatus, VideoMetadata};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Serialize)]
@@ -336,6 +337,61 @@ async fn fetch_lyrics_for_file(
     Ok(saved.map(|path| media_protocol::to_local_media_url(&path)))
 }
 
+#[tauri::command]
+async fn import_external_playlist(url: String) -> Result<playlist_import::ExternalPlaylist, String> {
+    playlist_import::import_external_playlist_url(&url).await
+}
+
+#[tauri::command]
+fn parse_playlist_text(
+    content: String,
+    filename: Option<String>,
+) -> Result<playlist_import::ExternalPlaylist, String> {
+    playlist_import::parse_playlist_text(&content, filename.as_deref())
+}
+
+#[tauri::command]
+async fn match_imported_tracks(
+    app: AppHandle,
+    tracks: Vec<playlist_import::ImportedTrack>,
+    mode: String,
+    session_id: String,
+    cookies_browser: Option<String>,
+) -> Result<Vec<playlist_import::MatchedTrack>, String> {
+    let _read_guard = downloader::yt_dlp_lock().read().await;
+    let yt_dlp = downloader::resolve_binary_path(&app, "yt-dlp")
+        .ok_or_else(|| "No se encontró el binario yt-dlp.".to_string())?;
+    let app_clone = app.clone();
+    let sid_clone = session_id.clone();
+
+    let results = playlist_import::match_tracks_with_yt_dlp(
+        &yt_dlp,
+        tracks,
+        &mode,
+        session_id,
+        cookies_browser,
+        move |completed, total, item| {
+            let _ = app_clone.emit(
+                "import-match-progress",
+                playlist_import::MatchProgressPayload {
+                    session_id: sid_clone.clone(),
+                    completed,
+                    total,
+                    item,
+                },
+            );
+        },
+    )
+    .await;
+
+    Ok(results)
+}
+
+#[tauri::command]
+fn cancel_playlist_import(session_id: String) -> bool {
+    playlist_import::cancel_match_session(&session_id)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -352,7 +408,11 @@ pub fn run() {
             update_yt_dlp,
             open_media_file,
             find_sidecar_media,
-            fetch_lyrics_for_file
+            fetch_lyrics_for_file,
+            import_external_playlist,
+            parse_playlist_text,
+            match_imported_tracks,
+            cancel_playlist_import
         ])
         .setup(|app| {
             if let Ok(dl_dir) = app.path().download_dir() {

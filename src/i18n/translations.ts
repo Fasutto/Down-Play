@@ -89,6 +89,7 @@ export interface TranslationSchema {
     batchClear: string;
     batchDropHint: string;
     batchAddedToast: (count: number) => string;
+    importPlaylistButton: string;
   };
   queue: {
     speedLabel: string;
@@ -255,6 +256,34 @@ export interface TranslationSchema {
       tailwind: string;
     };
   };
+  importModal: {
+    title: string;
+    subtitle: string;
+    tabUrl: string;
+    tabText: string;
+    urlPlaceholder: string;
+    fetchBtn: string;
+    fetching: string;
+    supportedSourcesHint: string;
+    textPlaceholder: string;
+    pickFileBtn: string;
+    parseTextBtn: string;
+    modeLabel: string;
+    modeAudio: string;
+    modeAudioHint: string;
+    modeVideo: string;
+    modeVideoHint: string;
+    matchingProgress: (completed: number, total: number) => string;
+    cancelMatch: string;
+    rematchBtn: string;
+    folderNameLabel: string;
+    matchedBadge: string;
+    unmatchedBadge: string;
+    selectAll: string;
+    deselectAll: string;
+    downloadSelected: (count: number) => string;
+    backToInput: string;
+  };
 }
 
 export const translations: Record<Language, TranslationSchema> = {
@@ -348,6 +377,7 @@ export const translations: Record<Language, TranslationSchema> = {
       batchClear: 'Descartar lote',
       batchDropHint: 'Pega varios enlaces o arrastra un archivo .txt aquí.',
       batchAddedToast: (count) => `${count} enlaces añadidos a la cola de descargas.`,
+      importPlaylistButton: 'Importar lista',
     },
     queue: {
       speedLabel: 'Velocidad',
@@ -504,7 +534,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.4.0',
+      version: 'Versión 1.5.0',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -516,6 +546,34 @@ export const translations: Record<Language, TranslationSchema> = {
         typescript: 'Lógica ordenada y segura para evitar errores en la interfaz.',
         tailwind: 'Estilos visuales, temas claro/oscuro y acentos modernos.',
       },
+    },
+    importModal: {
+      title: 'Importar playlist externa',
+      subtitle: 'Importa canciones desde Spotify, Amazon Music, Apple Music, Deezer o archivos CSV/M3U/TXT.',
+      tabUrl: 'Enlace de streaming',
+      tabText: 'Archivo / Texto',
+      urlPlaceholder: 'https://open.spotify.com/playlist/... o music.amazon.com/playlists/...',
+      fetchBtn: 'Cargar lista',
+      fetching: 'Leyendo lista...',
+      supportedSourcesHint: 'Soporta enlaces públicos de Spotify, Amazon Music, Apple Music y Deezer.',
+      textPlaceholder: 'Pega aquí Exportify CSV, #EXTM3U o líneas tipo:\nThe Weeknd - Blinding Lights\nKavinsky - Nightcall',
+      pickFileBtn: 'Elegir .csv / .m3u / .txt',
+      parseTextBtn: 'Procesar canciones',
+      modeLabel: 'Tipo de descarga y búsqueda',
+      modeAudio: 'Audio (MP3 • YT Music)',
+      modeAudioHint: 'Busca canciones de estudio oficiales ("Artist - Topic") en lugar de videoclips.',
+      modeVideo: 'Video (MP4 • Video Oficial)',
+      modeVideoHint: 'Prioriza videoclips oficiales (M/V, Official Video, VEVO).',
+      matchingProgress: (completed, total) => `Buscando coincidencias (${completed} / ${total})...`,
+      cancelMatch: 'Cancelar búsqueda',
+      rematchBtn: 'Re-buscar',
+      folderNameLabel: 'Subcarpeta de destino',
+      matchedBadge: 'Coincidencia',
+      unmatchedBadge: 'Sin resultado',
+      selectAll: 'Seleccionar todo',
+      deselectAll: 'Deseleccionar todo',
+      downloadSelected: (count) => `Descargar seleccionados (${count})`,
+      backToInput: 'Cambiar fuente',
     },
   },
   en: {
@@ -608,6 +666,7 @@ export const translations: Record<Language, TranslationSchema> = {
       batchClear: 'Clear batch',
       batchDropHint: 'Paste multiple links or drop a .txt URL list here.',
       batchAddedToast: (count) => `${count} links added to the download queue.`,
+      importPlaylistButton: 'Import playlist',
     },
     queue: {
       speedLabel: 'Speed',
@@ -764,7 +823,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.4.0',
+      version: 'Version 1.5.0',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',
@@ -776,6 +835,34 @@ export const translations: Record<Language, TranslationSchema> = {
         typescript: 'Structured and type-safe logic to prevent UI bugs.',
         tailwind: 'Visual styling, light/dark themes, and modern accents.',
       },
+    },
+    importModal: {
+      title: 'Import external playlist',
+      subtitle: 'Import tracks from Spotify, Amazon Music, Apple Music, Deezer, or CSV/M3U/TXT files.',
+      tabUrl: 'Streaming URL',
+      tabText: 'File / Text',
+      urlPlaceholder: 'https://open.spotify.com/playlist/... or music.amazon.com/playlists/...',
+      fetchBtn: 'Load playlist',
+      fetching: 'Fetching playlist...',
+      supportedSourcesHint: 'Supports public playlists from Spotify, Amazon Music, Apple Music, and Deezer.',
+      textPlaceholder: 'Paste Exportify CSV, #EXTM3U, or lines like:\nThe Weeknd - Blinding Lights\nKavinsky - Nightcall',
+      pickFileBtn: 'Choose .csv / .m3u / .txt',
+      parseTextBtn: 'Parse tracks',
+      modeLabel: 'Download & match mode',
+      modeAudio: 'Audio (MP3 • YT Music)',
+      modeAudioHint: 'Matches clean studio audio ("Artist - Topic") instead of music videos.',
+      modeVideo: 'Video (MP4 • Official MV)',
+      modeVideoHint: 'Prefers Official Music Videos (M/V, Official Video, VEVO).',
+      matchingProgress: (completed, total) => `Matching tracks (${completed} / ${total})...`,
+      cancelMatch: 'Cancel matching',
+      rematchBtn: 'Re-match',
+      folderNameLabel: 'Destination subfolder',
+      matchedBadge: 'Matched',
+      unmatchedBadge: 'No match',
+      selectAll: 'Select all',
+      deselectAll: 'Deselect all',
+      downloadSelected: (count) => `Download selected (${count})`,
+      backToInput: 'Change source',
     },
   },
 };

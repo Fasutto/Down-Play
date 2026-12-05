@@ -841,6 +841,7 @@ export const App: React.FC = () => {
                   onAddDownload={handleAddDownload}
                   onAddPlaylistDownloads={handleAddPlaylistDownloads}
                   onAddBatchDownloads={handleAddBatchDownloads}
+                  cookiesBrowser={settings.cookiesBrowser}
                   downloadPath={settings.downloadPath}
                   onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
                   format={persistedFormat}

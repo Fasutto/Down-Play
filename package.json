@@ -1,6 +1,6 @@
 {
   "name": "down-play",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "description": "Cross-platform desktop media downloader and player",
   "scripts": {

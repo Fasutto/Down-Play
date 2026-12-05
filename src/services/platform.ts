@@ -3,7 +3,38 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import { PlatformType, VideoMetadata, DownloadTask } from '../types';
+import { PlatformType, VideoMetadata, DownloadTask, PlaylistEntry } from '../types';
+
+export interface ImportedTrack {
+  title: string;
+  artist: string;
+  album?: string;
+  durationSecs?: number;
+  coverUrl?: string;
+  isrc?: string;
+}
+
+export interface ExternalPlaylist {
+  source: string;
+  title: string;
+  coverUrl?: string;
+  tracks: ImportedTrack[];
+}
+
+export interface MatchedTrack {
+  index: number;
+  source: ImportedTrack;
+  matched?: PlaylistEntry;
+  confidence: number;
+  matchMode: 'audio' | 'video' | string;
+}
+
+export interface MatchProgressEvent {
+  sessionId: string;
+  completed: number;
+  total: number;
+  item: MatchedTrack;
+}
 
 export interface DownloadProgressEvent {
   taskId: string;
@@ -471,6 +502,133 @@ export class PlatformService {
       // ignore
     }
     return null;
+  }
+
+  public static async importExternalPlaylist(url: string): Promise<ExternalPlaylist> {
+    if (this.getPlatform() === 'tauri') {
+      return await invoke<ExternalPlaylist>('import_external_playlist', { url });
+    }
+    const res = await fetch('/api/import-playlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Error importando lista externa' }));
+      throw new Error(err.error || 'Error importando lista externa');
+    }
+    return await res.json();
+  }
+
+  public static async parsePlaylistText(
+    content: string,
+    filename?: string
+  ): Promise<ExternalPlaylist> {
+    if (this.getPlatform() === 'tauri') {
+      return await invoke<ExternalPlaylist>('parse_playlist_text', { content, filename });
+    }
+    const res = await fetch('/api/parse-playlist-text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, filename })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Error leyendo el archivo de playlist' }));
+      throw new Error(err.error || 'Error leyendo el archivo de playlist');
+    }
+    return await res.json();
+  }
+
+  public static async matchImportedTracks(
+    tracks: ImportedTrack[],
+    mode: 'audio' | 'video',
+    sessionId: string,
+    onProgress: (ev: MatchProgressEvent) => void,
+    options?: { cookiesBrowser?: string; signal?: AbortSignal }
+  ): Promise<MatchedTrack[]> {
+    if (this.getPlatform() === 'tauri') {
+      const unlisten = await listen<MatchProgressEvent>('import-match-progress', (e) => {
+        if (e.payload?.sessionId === sessionId) {
+          onProgress(e.payload);
+        }
+      });
+      try {
+        return await invoke<MatchedTrack[]>('match_imported_tracks', {
+          tracks,
+          mode,
+          sessionId,
+          cookiesBrowser: options?.cookiesBrowser
+        });
+      } finally {
+        unlisten();
+      }
+    }
+
+    const res = await fetch('/api/match-tracks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: options?.signal,
+      body: JSON.stringify({
+        tracks,
+        mode,
+        sessionId,
+        cookiesBrowser: options?.cookiesBrowser
+      })
+    });
+    if (!res.ok || !res.body) {
+      const err = await res.json().catch(() => ({ error: 'Error buscando coincidencias' }));
+      throw new Error(err.error || 'Error buscando coincidencias');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalMatches: MatchedTrack[] = [];
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        const line = part.trim();
+        if (!line.startsWith('data: ')) continue;
+        try {
+          const data = JSON.parse(line.slice(6));
+          if (data.type === 'progress' && data.item) {
+            onProgress({
+              sessionId,
+              completed: data.completed,
+              total: data.total,
+              item: data.item
+            });
+          } else if (data.type === 'complete' && Array.isArray(data.matches)) {
+            finalMatches = data.matches;
+          } else if (data.type === 'error') {
+            throw new Error(data.error || 'Error buscando coincidencias');
+          }
+        } catch (err: any) {
+          if (err?.message && !String(err.message).includes('JSON')) {
+            throw err;
+          }
+        }
+      }
+    }
+    return finalMatches;
+  }
+
+  public static async cancelPlaylistImport(sessionId: string): Promise<void> {
+    if (!sessionId) return;
+    if (this.getPlatform() === 'tauri') {
+      await invoke('cancel_playlist_import', { sessionId }).catch(() => {});
+      return;
+    }
+    await fetch('/api/cancel-match', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId })
+    }).catch(() => {});
   }
 
   public static getStreamUrl(filePath: string): string {

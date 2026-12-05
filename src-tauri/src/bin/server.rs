@@ -8,6 +8,10 @@ use app_lib::lyrics::{
     discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
     save_auto_lyrics_for_file,
 };
+use app_lib::playlist_import::{
+    ImportedTrack, MatchProgressPayload, cancel_match_session, import_external_playlist_url,
+    match_tracks_with_yt_dlp, parse_playlist_text as parse_playlist_text_impl,
+};
 use app_lib::media_protocol::{
     canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
     is_safe_user_dir, mime_type_for, register_existing_root,
@@ -836,6 +840,103 @@ async fn lyrics_for_file(Query(q): Query<LyricsQuery>) -> Response {
     Json(serde_json::json!({ "lrcUrl": saved.map(|p| stream_url_for_path(&p)) })).into_response()
 }
 
+#[derive(Deserialize)]
+struct ImportPlaylistReq {
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ParsePlaylistTextReq {
+    content: String,
+    filename: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchTracksReq {
+    tracks: Vec<ImportedTrack>,
+    mode: Option<String>,
+    session_id: Option<String>,
+    cookies_browser: Option<String>,
+}
+
+async fn import_playlist_handler(Json(req): Json<ImportPlaylistReq>) -> Response {
+    match import_external_playlist_url(&req.url).await {
+        Ok(pl) => Json(pl).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn parse_playlist_text_handler(Json(req): Json<ParsePlaylistTextReq>) -> Response {
+    match parse_playlist_text_impl(&req.content, req.filename.as_deref()) {
+        Ok(pl) => Json(pl).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn match_tracks_handler(Json(req): Json<MatchTracksReq>) -> impl IntoResponse {
+    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+    tokio::spawn(async move {
+        let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+            let _ = tx
+                .send(Ok(Event::default().data(
+                    r#"{"type":"error","error":"No se encontró el binario yt-dlp"}"#,
+                )))
+                .await;
+            return;
+        };
+        let session_id = req.session_id.unwrap_or_else(|| format!("web_{}", std::process::id()));
+        let sid_progress = session_id.clone();
+        let tx_progress = tx.clone();
+        let mode = req.mode.unwrap_or_else(|| "audio".to_string());
+        let matches = match_tracks_with_yt_dlp(
+            &yt_dlp,
+            req.tracks,
+            &mode,
+            session_id,
+            req.cookies_browser,
+            move |completed, total, item| {
+                let payload = MatchProgressPayload {
+                    session_id: sid_progress.clone(),
+                    completed,
+                    total,
+                    item,
+                };
+                if let Ok(json_str) = serde_json::to_string(&serde_json::json!({
+                    "type": "progress",
+                    "completed": payload.completed,
+                    "total": payload.total,
+                    "item": payload.item,
+                })) {
+                    let _ = tx_progress.try_send(Ok(Event::default().data(json_str)));
+                }
+            },
+        )
+        .await;
+
+        let done_payload = serde_json::json!({
+            "type": "complete",
+            "matches": matches,
+        });
+        let _ = tx
+            .send(Ok(Event::default().data(done_payload.to_string())))
+            .await;
+    });
+    Sse::new(ReceiverStream::new(rx)).keep_alive(KeepAlive::default())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CancelMatchReq {
+    session_id: String,
+}
+
+async fn cancel_match_handler(Json(req): Json<CancelMatchReq>) -> impl IntoResponse {
+    let cancelled = cancel_match_session(&req.session_id);
+    Json(serde_json::json!({ "cancelled": cancelled }))
+}
+
 #[tokio::main]
 async fn main() {
     let dl_dir = default_downloads_dir();
@@ -864,6 +965,10 @@ async fn main() {
         .route("/api/stream", get(stream))
         .route("/api/sidecars", get(sidecars))
         .route("/api/lyrics", get(lyrics_for_file))
+        .route("/api/import-playlist", post(import_playlist_handler))
+        .route("/api/parse-playlist-text", post(parse_playlist_text_handler))
+        .route("/api/match-tracks", post(match_tracks_handler))
+        .route("/api/cancel-match", post(cancel_match_handler))
         .layer(middleware::from_fn(security_guard))
         .layer(cors);
 

@@ -126,7 +126,7 @@ static YT_DLP_LOCK: OnceLock<Arc<AsyncRwLock<()>>> = OnceLock::new();
 static ACTIVE_PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
 static CANCELLED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
+pub fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
     YT_DLP_LOCK.get_or_init(|| Arc::new(AsyncRwLock::new(())))
 }
 
@@ -356,7 +356,7 @@ pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> Option<PathBuf
     find_in_system_path(&exe_name)
 }
 
-fn new_command(program: &Path) -> Command {
+pub fn new_command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     #[cfg(target_os = "windows")]

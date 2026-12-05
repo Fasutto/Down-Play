@@ -16,7 +16,8 @@ import {
   RotateCcw,
   Scissors,
   ListTree,
-  Layers
+  Layers,
+  ListMusic
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../types';
 import { PlatformService } from '../services/platform';
@@ -25,8 +26,10 @@ import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/vi
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
 import { formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange';
 import { extractBatchUrls } from '../utils/batchUrls';
+import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 import { useLanguage } from '../i18n/LanguageContext';
 import { TitleTooltip } from './TitleTooltip';
+import { PlaylistImportModal } from './PlaylistImportModal';
 
 function formatDuration(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -74,6 +77,7 @@ interface AnalyzerViewProps {
     quality: VideoQuality;
     codec: VideoCodec;
   }) => void;
+  cookiesBrowser?: string;
   downloadPath: string;
   onUpdatePath: (path: string) => void;
   format: DownloadFormat | null;
@@ -94,6 +98,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   onAddDownload,
   onAddPlaylistDownloads,
   onAddBatchDownloads,
+  cookiesBrowser,
   downloadPath,
   onUpdatePath,
   format,
@@ -119,6 +124,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [subtitleLang, setSubtitleLang] = useState<string>('');
   const [batchUrls, setBatchUrls] = useState<string[]>([]);
   const [isDragOverBatch, setIsDragOverBatch] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importInitialUrl, setImportInitialUrl] = useState('');
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
@@ -209,6 +216,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       return;
     }
     setValidationError(null);
+    if (detectExternalPlaylistSource(trimmed)) {
+      setImportInitialUrl(trimmed);
+      setShowImportModal(true);
+      return;
+    }
     onSearch(trimmed);
   };
 
@@ -229,6 +241,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         setValidationError(null);
         setCopiedRecently(true);
         setTimeout(() => setCopiedRecently(false), 1500);
+        if (detectExternalPlaylistSource(trimmed)) {
+          setImportInitialUrl(trimmed);
+          setShowImportModal(true);
+          return;
+        }
         if (/^https?:\/\//i.test(trimmed)) {
           onSearch(trimmed);
         }
@@ -411,6 +428,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   setBatchUrls([]);
                   setInputUrl(pasted);
                   setValidationError(null);
+                  if (detectExternalPlaylistSource(pasted)) {
+                    setImportInitialUrl(pasted);
+                    setShowImportModal(true);
+                    return;
+                  }
                   onSearch(pasted);
                 }
               }}
@@ -462,6 +484,19 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 <span>{t.analyzer.search}</span>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportInitialUrl('');
+              setShowImportModal(true);
+            }}
+            className="px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors flex-shrink-0"
+            title={t.analyzer.importPlaylistButton}
+          >
+            <ListMusic className="w-4 h-4 text-rose-400" />
+            <span>{t.analyzer.importPlaylistButton}</span>
           </button>
         </div>
 
@@ -974,6 +1009,19 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           </div>
         </div>
       )}
+
+      <PlaylistImportModal
+        isOpen={showImportModal}
+        initialUrl={importInitialUrl}
+        cookiesBrowser={cookiesBrowser}
+        defaultQuality={activeQuality}
+        defaultCodec={codec || 'H264'}
+        onClose={() => {
+          setShowImportModal(false);
+          setImportInitialUrl('');
+        }}
+        onConfirmDownload={(opts) => onAddPlaylistDownloads(opts)}
+      />
     </div>
   );
 };

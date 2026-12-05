@@ -4,6 +4,16 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.5.0]` — `chang_dev` Branch
+
+### Added
+- **Streaming Playlist Import ("Tune My Music" style)** across Tauri (`src-tauri/src/playlist_import.rs`), Axum server, and Vite dev middleware:
+  - Supports public **Spotify**, **Amazon Music** (including regional domains `.com`, `.es`, `.com.mx`, `.co.uk`, `.de`, `.fr`, `.it`, `.co.jp`, `.ca`, `.com.br`, `.in`, `.com.au`), **Apple Music**, and **Deezer** playlist/album URLs under strict SSRF host/redirect validation, plus **CSV** (Exportify, Tune My Music, Tidal, Amazon exports), **M3U/M3U8**, and **TXT** tracklists.
+  - **Format-aware YouTube matcher** (`4`-worker bounded concurrency with live progress & cancel support): **Audio (MP3)** prioritizes clean YouTube Music studio tracks (`Artist - Topic`, Auto-generated audio within `±3s`) over music videos/live covers, while **Video (MP4)** prioritizes Official Music Videos (`M/V`, `Official Video`, `VEVO`).
+  - Adds **Import playlist** button and automatic streaming URL detection in `AnalyzerView` opening `PlaylistImportModal`.
+
+---
+
 ## `[1.4.0]` — `chang_dev` Branch
 
 ### Added
