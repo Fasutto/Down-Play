@@ -7,8 +7,12 @@ import { LibraryView } from './components/LibraryView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
+import { AudioPlayerBar, RepeatMode } from './components/AudioPlayerBar';
+import { ResumePromptBridge } from './components/CustomVideoPlayer';
 import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './services/platform';
 import { DownloadEmaTracker } from './utils/downloadEma';
+import { saveMediaIsMusic } from './utils/playbackProgress';
+import { getAdjacentTask } from './utils/playerNavigation';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
@@ -79,7 +83,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   maxConcurrentDownloads: 5,
   speedLimit: 'unlimited',
   embedMetadata: true,
-  embedThumbnails: true
+  embedThumbnails: true,
+  resumePlayback: 'non-music'
 };
 
 export const App: React.FC = () => {
@@ -97,8 +102,16 @@ export const App: React.FC = () => {
   const [persistedQuality, setPersistedQuality] = useState<VideoQuality | null>('best');
   const [persistedCodec, setPersistedCodec] = useState<VideoCodec>('H264');
   const [customTitle, setCustomTitle] = useState<string>('');
-  const [previewModalTask, setPreviewModalTask] = useState<DownloadTask | null>(null);
-  const [previewPlaylist, setPreviewPlaylist] = useState<DownloadTask[]>([]);
+  const [playbackSession, setPlaybackSession] = useState<{
+    task: DownloadTask;
+    playlist: DownloadTask[];
+    viewMode: 'modal' | 'bar';
+    skipResumePrompt?: boolean;
+  } | null>(null);
+  const [isShuffle, setIsShuffle] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+  const [resumeBridge, setResumeBridge] = useState<ResumePromptBridge | null>(null);
+  const sharedVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -141,7 +154,7 @@ export const App: React.FC = () => {
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 4500);
+    }, type === 'error' ? 60_000 : 4500);
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -287,9 +300,12 @@ export const App: React.FC = () => {
       onProgress: (payload) => {
         applyTaskProgress(payload);
       },
-      onComplete: ({ taskId, filePath }) => {
+      onComplete: ({ taskId, filePath, isMusic }) => {
         runningTaskIdsRef.current.delete(taskId);
         emaTrackerRef.current.completeTask(taskId);
+        if (filePath && typeof isMusic === 'boolean') {
+          saveMediaIsMusic(filePath, isMusic);
+        }
         const savedName = filePath
           ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
           : undefined;
@@ -390,9 +406,12 @@ export const App: React.FC = () => {
         (data) => {
           applyTaskProgress({ taskId: task.id, ...data });
         },
-        (filePath) => {
+        (filePath, isMusic) => {
           runningTaskIdsRef.current.delete(task.id);
           emaTrackerRef.current.completeTask(task.id);
+          if (filePath && typeof isMusic === 'boolean') {
+            saveMediaIsMusic(filePath, isMusic);
+          }
           const savedName = filePath
             ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
             : undefined;
@@ -624,9 +643,57 @@ export const App: React.FC = () => {
   };
 
   const handlePlayMedia = (task: DownloadTask, playlist?: DownloadTask[]) => {
-    setPreviewModalTask(task);
-    setPreviewPlaylist(playlist && playlist.length > 0 ? playlist : [task]);
+    const list = playlist && playlist.length > 0 ? playlist : [task];
+    const viewMode = task.format === 'audio' && task.filePath ? 'bar' : 'modal';
+    setPlaybackSession({
+      task,
+      playlist: list,
+      viewMode,
+      skipResumePrompt: false
+    });
   };
+
+  const handleTrackEnded = useCallback(() => {
+    if (repeatMode === 'one') {
+      const el = sharedVideoRef.current;
+      if (el) {
+        el.currentTime = 0;
+        el.play().catch(() => {});
+      }
+      return;
+    }
+
+    setPlaybackSession((prev) => {
+      if (!prev || prev.playlist.length <= 1) return prev;
+      const currentIdx = prev.playlist.findIndex(
+        (item) =>
+          item.id === prev.task.id ||
+          (prev.task.filePath && item.filePath === prev.task.filePath)
+      );
+      if (prev.viewMode === 'bar') {
+        const atLast = currentIdx === prev.playlist.length - 1;
+        if (repeatMode === 'off' && !isShuffle && atLast) {
+          return prev;
+        }
+      }
+      let nextTask: DownloadTask | null = null;
+      if (isShuffle && prev.playlist.length > 1) {
+        const candidates = prev.playlist.filter((_, idx) => idx !== currentIdx);
+        if (candidates.length > 0) {
+          nextTask = candidates[Math.floor(Math.random() * candidates.length)];
+        }
+      }
+      if (!nextTask) {
+        nextTask = getAdjacentTask(prev.playlist, prev.task, 1);
+      }
+      if (!nextTask) return prev;
+      return {
+        ...prev,
+        task: nextTask,
+        skipResumePrompt: true
+      };
+    });
+  }, [repeatMode, isShuffle]);
 
   const [, setQueueTick] = useState(0);
   useEffect(() => {
@@ -674,23 +741,25 @@ export const App: React.FC = () => {
       <div className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans">
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed top-14 right-5 z-50 animate-slide-up">
+          <div className="fixed top-14 right-5 z-50 animate-slide-up max-w-[min(32rem,calc(100vw-2.5rem))]">
             <div
-              className={`flex items-center gap-3 px-4 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
+              className={`dark-surface flex items-start gap-3 px-4 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
                 toast.type === 'success'
                   ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
                   : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
               }`}
             >
               {toast.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               ) : (
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               )}
-              <span className="text-xs font-semibold">{toast.message}</span>
+              <span className="text-xs font-semibold break-words leading-relaxed min-w-0">
+                {toast.message}
+              </span>
               <button
                 onClick={dismissToast}
-                className="text-white/60 hover:text-white transition ml-2"
+                className="text-white/60 hover:text-white transition ml-2 shrink-0 mt-0.5"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -782,15 +851,83 @@ export const App: React.FC = () => {
           </main>
         </div>
 
-        {/* In-App / System Media Playback Modal */}
-        {previewModalTask && (
-          <MediaModal
-            task={previewModalTask}
-            playlist={previewPlaylist}
-            onSelectTask={(nextTask) => setPreviewModalTask(nextTask)}
+        {/* Bottom Docked Audio / Minimized Video Control Bar (shares live <video> for 0ms gap) */}
+        {playbackSession && playbackSession.viewMode === 'bar' && (
+          <AudioPlayerBar
+            task={playbackSession.task}
+            playlist={playbackSession.playlist}
+            videoRef={sharedVideoRef}
+            resumeBridge={resumeBridge}
+            isShuffle={isShuffle}
+            onToggleShuffle={() => setIsShuffle((s) => !s)}
+            repeatMode={repeatMode}
+            onCycleRepeat={() =>
+              setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+            }
+            onSelectTask={(nextTask) =>
+              setPlaybackSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      task: nextTask,
+                      skipResumePrompt: false
+                    }
+                  : null
+              )
+            }
+            onMaximize={() =>
+              setPlaybackSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      viewMode: 'modal'
+                    }
+                  : null
+              )
+            }
             onClose={() => {
-              setPreviewModalTask(null);
-              setPreviewPlaylist([]);
+              setResumeBridge(null);
+              setPlaybackSession(null);
+            }}
+            onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
+          />
+        )}
+
+        {/* Persistent In-App Media Stage (CSS-hidden when minimized to bar so audio never pauses) */}
+        {playbackSession && (
+          <MediaModal
+            task={playbackSession.task}
+            playlist={playbackSession.playlist}
+            isMinimizedToBar={playbackSession.viewMode === 'bar'}
+            sharedVideoRef={sharedVideoRef}
+            skipResumePrompt={playbackSession.skipResumePrompt}
+            resumePlayback={settings.resumePlayback ?? 'non-music'}
+            onResumePromptChange={setResumeBridge}
+            onSelectTask={(nextTask) =>
+              setPlaybackSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      task: nextTask,
+                      skipResumePrompt: false
+                    }
+                  : null
+              )
+            }
+            onTrackEnded={handleTrackEnded}
+            onMinimizeToBar={() =>
+              setPlaybackSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      viewMode: 'bar'
+                    }
+                  : null
+              )
+            }
+            onCloseCompletely={() => {
+              setResumeBridge(null);
+              setPlaybackSession(null);
             }}
             onPlayInSystem={(path) => {
               if (path) {

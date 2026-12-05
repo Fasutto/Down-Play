@@ -14,8 +14,12 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 - **Real engine status**: sidebar shows the installed `yt-dlp` version and FFmpeg availability.
 - **Custom file names** for single downloads are now honored by the backend.
 - **Title hover tooltips**: portal-based tooltips (`TitleTooltip`) across playlist entries, queue rows, library cards/folders, and the media player so truncated titles can be read in full.
+- **Bottom docked audio & minimized video bar**: Spotify-style `AudioPlayerBar` with Shuffle, Previous/Next, Play/Pause (`Space`), Repeat (`off` / `all` / `one`), scrubbable seek bar, volume/`m` mute, Maximize button (showing thumbnail for audio), and zero-gap transitions when minimizing unpaused videos or advancing across mixed playlists.
+- **Resume playback (`Off` / `Non-music` / `On`) & music detection**: detects music videos at download time via `yt-dlp` metadata, saves playback progress per file, pauses with a closable *"Continue from MM:SS?"* prompt on reopen, and skips the prompt when auto-advancing after a track ends.
 
 ### Changed
+- **Error notifications**: error toasts now stay visible for `60s` and wrap long messages cleanly without clipping.
+- **Light Mode hover & `m` mute shortcut**: fixed white-on-light hover contrast on tabs/pills and ensured `m` mutes/unmutes reliably even when the volume slider has focus.
 - **Stabilized multi-video queue ETA**: added queue-level speed/ETA smoothing (`1.2s` display buckets + deadband), cumulative video+audio `totalBytes` preservation, `Merging...` network exclusion, duration-weighted session-median size estimation for pending items, and TCP slow-start / slot-turnover warm-up handling.
 - **Playlist selection & YouTube Mix deduplication**: playlist selection tracks row indices so *Select all* / *Deselect all* always work on large playlists, and overlapping YouTube Mix (`RD...`) entries are deduplicated by video ID.
 - **Authoritative disk sync in Library**: removed ghost re-injection of deleted files from persisted queue history and added automatic folder rescan on window focus.

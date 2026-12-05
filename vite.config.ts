@@ -869,6 +869,8 @@ function ytDownloaderApiPlugin(): Plugin {
 
             const progressTemplate =
               'download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s';
+            const metaPrintTemplate =
+              'before_dl:DOWNPLAY_META:%(categories)j|%(track)s|%(artist)s|%(genre)s|%(channel)s';
 
             const args = [
               '--no-warnings',
@@ -876,6 +878,8 @@ function ytDownloaderApiPlugin(): Plugin {
               '--progress',
               '--progress-delta', '0.5',
               '--progress-template', progressTemplate,
+              '--no-simulate',
+              '--print', metaPrintTemplate,
               '--no-playlist',
               '--windows-filenames',
               ...(sanitizedCustomStem ? [] : ['--restrict-filenames']),
@@ -924,7 +928,37 @@ function ytDownloaderApiPlugin(): Plugin {
             let savedPath = '';
             let streamPass = 0;
             let maxProgress = 0;
+            let detectedIsMusic = false;
             const isAudio = format === 'audio';
+
+            const parseIsMusicMeta = (line: string): boolean | null => {
+              const marker = 'DOWNPLAY_META:';
+              const idx = line.indexOf(marker);
+              if (idx === -1) return null;
+              const raw = line.slice(idx + marker.length);
+              const firstPipe = raw.indexOf('|');
+              const catsPart = (firstPipe >= 0 ? raw.slice(0, firstPipe) : raw).trim();
+              const restParts = firstPipe >= 0 ? raw.slice(firstPipe + 1).split('|') : [];
+              const isMeaningful = (v?: string) => {
+                const s = (v || '').trim();
+                return Boolean(s) && !/^na$/i.test(s) && !/^none$/i.test(s) && !/^null$/i.test(s);
+              };
+              try {
+                const cats = JSON.parse(catsPart);
+                if (Array.isArray(cats) && cats.some((c) => typeof c === 'string' && c.trim().toLowerCase() === 'music')) {
+                  return true;
+                }
+              } catch {}
+              const [track, artist, genre, ...channelParts] = restParts;
+              const channel = channelParts.join('|').trim();
+              if (isMeaningful(track) || isMeaningful(artist) || isMeaningful(genre)) {
+                return true;
+              }
+              if (channel.endsWith(' - Topic') || channel.toLowerCase().endsWith('vevo')) {
+                return true;
+              }
+              return false;
+            };
 
             proc.on('error', (err) => {
               sendEvent({
@@ -941,6 +975,12 @@ function ytDownloaderApiPlugin(): Plugin {
               for (const line of lines) {
                 const trimmed = line.trim();
                 if (!trimmed) continue;
+
+                const parsedMusic = parseIsMusicMeta(trimmed);
+                if (parsedMusic !== null) {
+                  detectedIsMusic = parsedMusic;
+                  continue;
+                }
 
                 if (trimmed.startsWith('[download] Destination:')) {
                   streamPass += 1;
@@ -1049,7 +1089,8 @@ function ytDownloaderApiPlugin(): Plugin {
               if (code === 0) {
                 sendEvent({
                   type: 'complete',
-                  filePath: savedPath || path.join(targetDir, 'descarga_completada')
+                  filePath: savedPath || path.join(targetDir, 'descarga_completada'),
+                  isMusic: isAudio || detectedIsMusic
                 });
               } else {
                 sendEvent({

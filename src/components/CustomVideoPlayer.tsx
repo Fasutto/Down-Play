@@ -15,22 +15,60 @@ import {
   AlertCircle,
   ExternalLink,
   SkipBack,
-  SkipForward
+  SkipForward,
+  Music,
+  X
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { ResumePlaybackMode } from '../types';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+import {
+  loadPlaybackPosition,
+  savePlaybackPosition,
+  clearPlaybackPosition,
+  shouldPromptResume,
+  formatResumeTime
+} from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
+
+export interface ResumePromptBridge {
+  promptTime: number | null;
+  onContinue: () => void;
+  onStartOver: () => void;
+  onDismiss: () => void;
+}
 
 interface CustomVideoPlayerProps {
   src: string;
   title?: string;
   poster?: string;
+  mediaKey?: string;
+  isAudio?: boolean;
+  isMinimized?: boolean;
+  externalVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
+  skipResumePrompt?: boolean;
+  snapshotGetterRef?: React.MutableRefObject<(() => { currentTime: number; isPlaying: boolean }) | null>;
+  onResumePromptChange?: (bridge: ResumePromptBridge) => void;
+  resumePlayback?: ResumePlaybackMode;
+  isMusic?: boolean;
   autoPlay?: boolean;
   onEnded?: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
   onOpenExternal?: () => void;
   className?: string;
+}
+
+const PROGRESS_SAVE_INTERVAL_MS = 3000;
+
+function isTextEntryElement(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+    return !['range', 'button', 'checkbox', 'radio'].includes(type);
+  }
+  return false;
 }
 
 
@@ -42,6 +80,15 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
   title,
   poster,
+  mediaKey,
+  isAudio = false,
+  isMinimized = false,
+  externalVideoRef,
+  skipResumePrompt = false,
+  snapshotGetterRef,
+  onResumePromptChange,
+  resumePlayback = 'non-music',
+  isMusic = false,
   autoPlay = true,
   onEnded,
   onPrevious,
@@ -51,11 +98,22 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 }) => {
   const { t } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
   const initialVolumeState = useRef(loadSavedPlayerVolume());
   const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
+  const lastSavedAtRef = useRef<number>(0);
+
+  const bindVideoRef = useCallback(
+    (node: HTMLVideoElement | null) => {
+      videoRef.current = node;
+      if (externalVideoRef) {
+        externalVideoRef.current = node;
+      }
+    },
+    [externalVideoRef]
+  );
 
   // Estados de reproducción
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -68,18 +126,84 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
 
+  const computeInitialPrompt = () => {
+    const saved = loadPlaybackPosition(mediaKey);
+    if (
+      saved &&
+      shouldPromptResume({
+        mode: resumePlayback,
+        savedTime: saved.currentTime,
+        duration: saved.duration,
+        isMusic,
+        skipPrompt: skipResumePrompt
+      })
+    ) {
+      return saved.currentTime;
+    }
+    return null;
+  };
+
+  const [resumePromptTime, setResumePromptTime] = useState<number | null>(computeInitialPrompt);
+  const resumePromptRef = useRef<number | null>(resumePromptTime);
+  resumePromptRef.current = resumePromptTime;
+
   useEffect(() => {
+    if (!snapshotGetterRef) return;
+    snapshotGetterRef.current = () => {
+      const el = videoRef.current;
+      return {
+        currentTime: el?.currentTime ?? 0,
+        isPlaying: Boolean(el && !el.paused && !el.ended && !hasError)
+      };
+    };
+    return () => {
+      snapshotGetterRef.current = null;
+    };
+  }, [snapshotGetterRef, hasError]);
+
+  // Only reset playback state when the actual media source/file changes (NOT when toggling modal <-> bar)
+  useEffect(() => {
+    const saved = loadPlaybackPosition(mediaKey);
+    const shouldAsk =
+      saved !== null &&
+      shouldPromptResume({
+        mode: resumePlayback,
+        savedTime: saved.currentTime,
+        duration: saved.duration,
+        isMusic,
+        skipPrompt: skipResumePrompt
+      });
+    const nextPrompt = shouldAsk ? saved.currentTime : null;
+    resumePromptRef.current = nextPrompt;
+    setResumePromptTime(nextPrompt);
+
     setHasError(false);
     setCurrentTime(0);
     setDuration(0);
     setBufferedEnd(0);
     setIsBuffering(false);
     setIsPlaying(false);
+    lastSavedAtRef.current = 0;
+
     if (videoRef.current) {
       videoRef.current.volume = volume;
       videoRef.current.muted = isMuted;
     }
-  }, [src]);
+
+    const activeKey = mediaKey;
+    return () => {
+      const videoEl = videoRef.current;
+      if (
+        videoEl &&
+        activeKey &&
+        resumePromptRef.current === null &&
+        videoEl.currentTime > 0 &&
+        !videoEl.ended
+      ) {
+        savePlaybackPosition(activeKey, videoEl.currentTime, videoEl.duration);
+      }
+    };
+  }, [src, mediaKey]);
 
   // Estados de interfaz y visualización
   const [showControls, setShowControls] = useState<boolean>(true);
@@ -152,7 +276,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   // Manejadores de Play / Pause
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || resumePromptRef.current !== null) return;
 
     if (video.paused || video.ended) {
       video.play().catch(() => {});
@@ -162,6 +286,46 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       setIsPlaying(false);
     }
   }, []);
+
+  const handleResumeContinue = useCallback(() => {
+    const targetTime = resumePromptRef.current;
+    const video = videoRef.current;
+    resumePromptRef.current = null;
+    setResumePromptTime(null);
+    if (video && targetTime !== null) {
+      const safeTarget =
+        video.duration > 0 ? Math.min(targetTime, Math.max(0, video.duration - 1)) : targetTime;
+      video.currentTime = safeTarget;
+      setCurrentTime(safeTarget);
+      video.play().catch(() => {});
+    }
+  }, []);
+
+  const handleResumeStartOver = useCallback(() => {
+    const video = videoRef.current;
+    resumePromptRef.current = null;
+    setResumePromptTime(null);
+    clearPlaybackPosition(mediaKey);
+    if (video) {
+      video.currentTime = 0;
+      setCurrentTime(0);
+      video.play().catch(() => {});
+    }
+  }, [mediaKey]);
+
+  const handleResumeDismiss = useCallback(() => {
+    resumePromptRef.current = null;
+    setResumePromptTime(null);
+  }, []);
+
+  useEffect(() => {
+    onResumePromptChange?.({
+      promptTime: resumePromptTime,
+      onContinue: handleResumeContinue,
+      onStartOver: handleResumeStartOver,
+      onDismiss: handleResumeDismiss
+    });
+  }, [resumePromptTime, handleResumeContinue, handleResumeStartOver, handleResumeDismiss, onResumePromptChange]);
 
   // Adelantar y atrasar tiempo
   const seekRelative = useCallback((seconds: number) => {
@@ -202,12 +366,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     resetHideTimer();
   };
 
-  const toggleMute = () => {
+  const toggleMute = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (isMuted || volume === 0) {
-      const restored = lastVolumeRef.current || 0.8;
+    const currentlyMuted = video.muted || isMuted || volume === 0;
+    if (currentlyMuted) {
+      const restored = lastVolumeRef.current > 0 ? lastVolumeRef.current : 0.8;
       video.muted = false;
       video.volume = restored;
       setVolume(restored);
@@ -219,7 +384,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       });
       triggerFeedback('volume', `${Math.round(restored * 100)}%`);
     } else {
-      lastVolumeRef.current = volume;
+      if (volume > 0) {
+        lastVolumeRef.current = volume;
+      }
       video.muted = true;
       video.volume = 0;
       setVolume(0);
@@ -232,7 +399,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       triggerFeedback('volume', t.player.muted);
     }
     resetHideTimer();
-  };
+  }, [isMuted, volume, resetHideTimer, triggerFeedback, t.player.muted]);
 
   // Función Picture-in-Picture
   const togglePictureInPicture = async () => {
@@ -312,6 +479,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (!video || isDraggingTimeline) return;
     setCurrentTime(video.currentTime);
 
+    if (resumePromptRef.current === null && mediaKey) {
+      const now = Date.now();
+      if (now - lastSavedAtRef.current >= PROGRESS_SAVE_INTERVAL_MS) {
+        lastSavedAtRef.current = now;
+        savePlaybackPosition(mediaKey, video.currentTime, video.duration);
+      }
+    }
+
     // Actualizar búfer
     if (video.buffered && video.buffered.length > 0) {
       for (let i = 0; i < video.buffered.length; i++) {
@@ -329,9 +504,36 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     video.playbackRate = playbackRate;
     video.volume = volume;
     video.muted = isMuted;
-    setDuration(video.duration || 0);
+    const total = video.duration || 0;
+    setDuration(total);
+
+    if (resumePromptRef.current !== null) {
+      if (
+        !shouldPromptResume({
+          mode: resumePlayback,
+          savedTime: resumePromptRef.current,
+          duration: total,
+          isMusic,
+          skipPrompt: skipResumePrompt
+        })
+      ) {
+        resumePromptRef.current = null;
+        setResumePromptTime(null);
+        if (autoPlay && video.paused) {
+          video.play().catch(() => {});
+        }
+      } else {
+        video.pause();
+        setIsPlaying(false);
+      }
+      return;
+    }
+
     if (autoPlay && video.paused) {
       video.play().catch(() => {});
+    } else if (!autoPlay && !video.paused) {
+      video.pause();
+      setIsPlaying(false);
     }
   };
 
@@ -396,16 +598,39 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     toggleFullscreen();
   };
 
-  // Atajos de teclado
+  // Atajos de teclado (desactivados mientras está minimizado en la barra inferior)
   useEffect(() => {
+    if (isMinimized) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignorar si el usuario está escribiendo en un input
-      const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+      // Ignorar si el usuario está escribiendo en un input de texto (pero permitir sliders type="range")
+      if (isTextEntryElement(e.target as HTMLElement | null)) {
         return;
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (resumePromptRef.current !== null) {
+        if (e.code === 'KeyM' || e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          toggleMute();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleResumeContinue();
+          return;
+        }
+        if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyM' || e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        toggleMute();
+        return;
+      }
 
       if (!e.shiftKey && /^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -465,14 +690,10 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           e.preventDefault();
           handleVolumeChange(volume - 0.05);
           break;
-        case 'm':
-          e.preventDefault();
-          toggleMute();
-          break;
         case 'p':
           if (e.shiftKey) break;
           e.preventDefault();
-          if (isPipSupported) togglePictureInPicture();
+          if (isPipSupported && !isAudio) togglePictureInPicture();
           break;
         case 'f':
           e.preventDefault();
@@ -483,7 +704,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported]);
+  }, [isMinimized, togglePlay, toggleMute, handleResumeContinue, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported, isAudio]);
 
   // Sincronizar Picture-in-Picture events del elemento video
   useEffect(() => {
@@ -514,26 +735,43 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       onMouseLeave={() => {
         if (isPlaying && !showSpeedMenu) setShowControls(false);
       }}
-      className={`relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
+      className={`dark-surface relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
         !showControls && isPlaying ? 'cursor-none' : 'cursor-default'
       } ${className}`}
     >
-      {/* Elemento Video */}
+      {/* Elemento Video / Audio */}
       <video
-        ref={videoRef}
+        ref={bindVideoRef}
         src={src}
-        poster={poster}
-        autoPlay={autoPlay}
+        poster={isAudio ? undefined : poster}
+        autoPlay={autoPlay && resumePromptTime === null}
         playsInline
         preload="auto"
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsPlaying(false);
+          const video = videoRef.current;
+          if (video && resumePromptRef.current === null && mediaKey && !video.ended) {
+            savePlaybackPosition(mediaKey, video.currentTime, video.duration);
+          }
+        }}
+        onVolumeChange={() => {
+          const video = videoRef.current;
+          if (!video) return;
+          const mutedNow = video.muted || video.volume === 0;
+          setIsMuted(mutedNow);
+          setVolume(mutedNow ? 0 : video.volume);
+          if (video.volume > 0) {
+            lastVolumeRef.current = video.volume;
+          }
+        }}
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => setIsBuffering(false)}
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onEnded={() => {
           setIsPlaying(false);
+          clearPlaybackPosition(mediaKey);
           if (onEnded) onEnded();
         }}
         onError={() => {
@@ -541,8 +779,25 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           setIsPlaying(false);
           setHasError(true);
         }}
-        className="w-full h-full object-contain pointer-events-none"
+        className={isAudio ? 'hidden' : 'w-full h-full object-contain pointer-events-none'}
       />
+
+      {/* Vista de miniatura cuando el archivo maximizado es audio */}
+      {isAudio && !hasError && (
+        <div className="w-full h-full flex items-center justify-center bg-[#0b0d14] pointer-events-none select-none overflow-hidden">
+          {poster ? (
+            <img
+              src={poster}
+              alt={title || ''}
+              className="w-full h-full object-contain"
+            />
+          ) : (
+            <div className="w-24 h-24 rounded-3xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shadow-2xl">
+              <Music className="w-11 h-11 text-sky-400" />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Capa de interacción directa con el video (click y doble click) */}
       {!hasError && (
@@ -551,6 +806,48 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           onDoubleClick={handleVideoDoubleClick}
           className="absolute inset-0 z-10"
         />
+      )}
+
+      {/* Prompt para continuar reproducción donde se dejó */}
+      {resumePromptTime !== null && !hasError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+        >
+          <div className="relative px-5 py-4 rounded-2xl bg-[#101726]/95 border border-white/15 shadow-2xl text-center space-y-3 max-w-xs w-full animate-fade-in">
+            <button
+              type="button"
+              onClick={handleResumeDismiss}
+              title={t.common.close}
+              aria-label={t.common.close}
+              className="absolute top-2.5 right-2.5 w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-10 h-10 mx-auto rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+              <RotateCcw className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-white">
+              {t.player.resumePromptQuestion(formatResumeTime(resumePromptTime))}
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleResumeContinue}
+                className="flex-1 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-colors shadow-lg shadow-rose-500/25"
+              >
+                {t.player.resumeContinue}
+              </button>
+              <button
+                type="button"
+                onClick={handleResumeStartOver}
+                className="flex-1 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-medium transition-colors"
+              >
+                {t.player.resumeStartOver}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Mensaje de Error y Fallback al Reproductor Externo */}
@@ -838,7 +1135,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             </div>
 
             {/* Botón Picture-in-Picture */}
-            {isPipSupported && (
+            {isPipSupported && !isAudio && (
               <button
                 type="button"
                 onClick={togglePictureInPicture}

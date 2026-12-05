@@ -47,7 +47,7 @@ export class PlatformService {
 
   public static subscribeDownloadEvents(handlers: {
     onProgress: (data: DownloadProgressEvent) => void;
-    onComplete: (data: { taskId: string; filePath: string }) => void;
+    onComplete: (data: { taskId: string; filePath: string; isMusic?: boolean }) => void;
     onError: (data: { taskId: string; error: string }) => void;
     onCancelled?: (data: { taskId: string }) => void;
   }): () => void {
@@ -56,7 +56,7 @@ export class PlatformService {
         listen<DownloadProgressEvent>('download-progress', (e) =>
           handlers.onProgress(e.payload)
         ),
-        listen<{ taskId: string; filePath: string }>('download-complete', (e) =>
+        listen<{ taskId: string; filePath: string; isMusic?: boolean }>('download-complete', (e) =>
           handlers.onComplete(e.payload)
         ),
         listen<{ taskId: string; error: string }>('download-error', (e) =>
@@ -182,7 +182,7 @@ export class PlatformService {
     outputDir: string,
     serverUrl?: string,
     onProgress?: (data: Omit<DownloadProgressEvent, 'taskId'>) => void,
-    onComplete?: (filePath: string) => void,
+    onComplete?: (filePath: string, isMusic?: boolean) => void,
     onError?: (error: string) => void,
     settings?: {
       speedLimit?: string;
@@ -269,7 +269,7 @@ export class PlatformService {
                   stage: data.stage,
                 });
               } else if (data.type === 'complete' && onComplete) {
-                onComplete(data.filePath || outputDir);
+                onComplete(data.filePath || outputDir, data.isMusic);
               } else if (data.type === 'error' && onError) {
                 onError(data.error);
               }

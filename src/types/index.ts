@@ -91,6 +91,7 @@ export interface LibraryItem {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type Language = 'es' | 'en';
+export type ResumePlaybackMode = 'off' | 'non-music' | 'on';
 
 export interface AppSettings {
   theme?: ThemeMode;
@@ -106,4 +107,5 @@ export interface AppSettings {
   speedLimit: string;
   embedMetadata: boolean;
   embedThumbnails: boolean;
+  resumePlayback?: ResumePlaybackMode;
 }

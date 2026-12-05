@@ -83,6 +83,7 @@ pub struct DownloadProgressPayload {
 pub struct DownloadCompletePayload {
     pub task_id: String,
     pub file_path: String,
+    pub is_music: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -676,6 +677,54 @@ pub fn validate_speed_limit(limit: &str) -> Option<String> {
 pub const PROGRESS_TEMPLATE: &str =
     "download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s";
 
+pub const META_PRINT_TEMPLATE: &str =
+    "before_dl:DOWNPLAY_META:%(categories)j|%(track)s|%(artist)s|%(genre)s|%(channel)s";
+
+fn is_meaningful_meta_field(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty()
+        && !trimmed.eq_ignore_ascii_case("na")
+        && !trimmed.eq_ignore_ascii_case("none")
+        && !trimmed.eq_ignore_ascii_case("null")
+}
+
+/// Parses `DOWNPLAY_META:<categories_json>|<track>|<artist>|<genre>|<channel>` printed by `yt-dlp`.
+pub fn parse_is_music_meta_line(line: &str) -> Option<bool> {
+    let idx = line.find("DOWNPLAY_META:")?;
+    let payload = &line[idx + "DOWNPLAY_META:".len()..];
+    let parts: Vec<&str> = payload.splitn(5, '|').collect();
+    if parts.is_empty() {
+        return None;
+    }
+
+    let categories_raw = parts[0].trim();
+    if let Ok(serde_json::Value::Array(cats)) = serde_json::from_str::<serde_json::Value>(categories_raw) {
+        if cats.iter().any(|c| {
+            c.as_str()
+                .map(|s| s.trim().eq_ignore_ascii_case("music"))
+                .unwrap_or(false)
+        }) {
+            return Some(true);
+        }
+    }
+
+    let track = parts.get(1).copied().unwrap_or("");
+    let artist = parts.get(2).copied().unwrap_or("");
+    let genre = parts.get(3).copied().unwrap_or("");
+    let channel = parts.get(4).copied().unwrap_or("").trim();
+
+    if is_meaningful_meta_field(track) || is_meaningful_meta_field(artist) || is_meaningful_meta_field(genre) {
+        return Some(true);
+    }
+
+    let channel_lower = channel.to_ascii_lowercase();
+    if channel.ends_with(" - Topic") || channel_lower.ends_with("vevo") {
+        return Some(true);
+    }
+
+    Some(false)
+}
+
 #[derive(Debug, PartialEq)]
 pub struct ParsedProgress {
     pub progress: f64,
@@ -998,6 +1047,9 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "0.5".into(),
             "--progress-template".into(),
             PROGRESS_TEMPLATE.into(),
+            "--no-simulate".into(),
+            "--print".into(),
+            META_PRINT_TEMPLATE.into(),
             "--no-playlist".into(),
             "--concurrent-fragments".into(),
             "4".into(),
@@ -1123,8 +1175,13 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             let mut last_file_path = String::new();
             let mut stream_pass: u32 = 0;
             let mut max_progress: f64 = 0.0;
+            let mut detected_is_music: Option<bool> = None;
             if let Some(so) = stdout {
                 for line in StdBufReader::new(so).lines().map_while(Result::ok) {
+                    if let Some(is_music_flag) = parse_is_music_meta_line(&line) {
+                        detected_is_music = Some(is_music_flag);
+                        continue;
+                    }
                     if line.starts_with("[download] Destination: ") {
                         stream_pass = stream_pass.saturating_add(1);
                     }
@@ -1215,6 +1272,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                         DownloadCompletePayload {
                             task_id,
                             file_path: final_path,
+                            is_music: Some(is_audio || detected_is_music.unwrap_or(false)),
                         },
                     );
                 }
@@ -1416,5 +1474,30 @@ mod tests {
         });
         let meta = parse_metadata(&raw);
         assert_eq!(meta.upload_date.as_deref(), Some("202\u{00e9}012"));
+    }
+
+    #[test]
+    fn parse_is_music_meta_line_detects_music_and_non_music_videos() {
+        assert_eq!(
+            parse_is_music_meta_line(r#"DOWNPLAY_META:["Music"]|NA|NA|NA|Channel Name"#),
+            Some(true)
+        );
+        assert_eq!(
+            parse_is_music_meta_line(r#"DOWNPLAY_META:["Entertainment"]|Hypnotic|Artist X|NA|Regular Channel"#),
+            Some(true)
+        );
+        assert_eq!(
+            parse_is_music_meta_line(r#"DOWNPLAY_META:NA|NA|NA|NA|Artist - Topic"#),
+            Some(true)
+        );
+        assert_eq!(
+            parse_is_music_meta_line(r#"DOWNPLAY_META:[]|NA|NA|NA|ArtistVEVO"#),
+            Some(true)
+        );
+        assert_eq!(
+            parse_is_music_meta_line(r#"DOWNPLAY_META:["Gaming"]|NA|NA|NA|SomeGamer"#),
+            Some(false)
+        );
+        assert_eq!(parse_is_music_meta_line("[download] 50%"), None);
     }
 }

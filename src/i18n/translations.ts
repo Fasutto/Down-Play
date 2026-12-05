@@ -155,6 +155,14 @@ export interface TranslationSchema {
     pipTitle: string;
     exitFullscreenTitle: string;
     fullscreenTitle: string;
+    resumePromptQuestion: (time: string) => string;
+    resumeContinue: string;
+    resumeStartOver: string;
+    shuffleTitle: string;
+    repeatOffTitle: string;
+    repeatAllTitle: string;
+    repeatOneTitle: string;
+    maximizeTitle: string;
   };
   settings: {
     appearanceTitle: string;
@@ -170,6 +178,11 @@ export interface TranslationSchema {
     languageSubtitle: string;
     languageSpanish: string;
     languageEnglish: string;
+    resumePlaybackTitle: string;
+    resumePlaybackSubtitle: string;
+    resumeOff: string;
+    resumeNonMusic: string;
+    resumeOn: string;
     folderSectionTitle: string;
     systemDownloadsFallback: string;
     changeFolder: string;
@@ -364,6 +377,14 @@ export const translations: Record<Language, TranslationSchema> = {
       pipTitle: 'Picture in Picture (P) - Ventana flotante',
       exitFullscreenTitle: 'Salir de pantalla completa (F)',
       fullscreenTitle: 'Pantalla completa (F)',
+      resumePromptQuestion: (time) => `¿Continuar desde ${time}?`,
+      resumeContinue: 'Continuar',
+      resumeStartOver: 'Desde el inicio',
+      shuffleTitle: 'Aleatorio',
+      repeatOffTitle: 'Repetir: Desactivado',
+      repeatAllTitle: 'Repetir lista',
+      repeatOneTitle: 'Repetir pista',
+      maximizeTitle: 'Maximizar reproductor',
     },
     settings: {
       appearanceTitle: 'Apariencia',
@@ -379,6 +400,11 @@ export const translations: Record<Language, TranslationSchema> = {
       languageSubtitle: 'Elige el idioma de la interfaz',
       languageSpanish: 'Español',
       languageEnglish: 'English',
+      resumePlaybackTitle: 'Continuar reproducción',
+      resumePlaybackSubtitle: 'Pregunta si deseas continuar desde donde dejaste un video',
+      resumeOff: 'Desactivado',
+      resumeNonMusic: 'No música',
+      resumeOn: 'Activado',
       folderSectionTitle: 'Carpeta donde se guardan tus descargas',
       systemDownloadsFallback: 'Carpeta de Descargas del sistema',
       changeFolder: 'Cambiar carpeta',
@@ -573,6 +599,14 @@ export const translations: Record<Language, TranslationSchema> = {
       pipTitle: 'Picture in Picture (P) - Floating window',
       exitFullscreenTitle: 'Exit fullscreen (F)',
       fullscreenTitle: 'Fullscreen (F)',
+      resumePromptQuestion: (time) => `Continue from ${time}?`,
+      resumeContinue: 'Continue',
+      resumeStartOver: 'Start over',
+      shuffleTitle: 'Shuffle',
+      repeatOffTitle: 'Repeat: Off',
+      repeatAllTitle: 'Repeat playlist',
+      repeatOneTitle: 'Repeat track',
+      maximizeTitle: 'Maximize player',
     },
     settings: {
       appearanceTitle: 'Appearance',
@@ -588,6 +622,11 @@ export const translations: Record<Language, TranslationSchema> = {
       languageSubtitle: 'Choose the interface language',
       languageSpanish: 'Español',
       languageEnglish: 'English',
+      resumePlaybackTitle: 'Resume playback',
+      resumePlaybackSubtitle: 'Ask to continue where you left off when reopening a video',
+      resumeOff: 'Off',
+      resumeNonMusic: 'Non-music',
+      resumeOn: 'On',
       folderSectionTitle: 'Folder where your downloads are saved',
       systemDownloadsFallback: 'System Downloads folder',
       changeFolder: 'Change folder',

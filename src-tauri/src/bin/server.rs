@@ -1,6 +1,7 @@
 use app_lib::downloader::{
-    PROGRESS_TEMPLATE, build_format_filter, build_format_sort, find_in_system_path, parse_metadata,
-    parse_progress_line, sanitize_filename, validate_http_url, validate_speed_limit,
+    META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, build_format_filter, build_format_sort,
+    find_in_system_path, parse_is_music_meta_line, parse_metadata, parse_progress_line,
+    sanitize_filename, validate_http_url, validate_speed_limit,
 };
 use app_lib::media_protocol::{
     canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
@@ -292,6 +293,9 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             "0.5".to_string(),
             "--progress-template".to_string(),
             PROGRESS_TEMPLATE.to_string(),
+            "--no-simulate".to_string(),
+            "--print".to_string(),
+            META_PRINT_TEMPLATE.to_string(),
             "--no-playlist".to_string(),
             "--windows-filenames".to_string(),
         ];
@@ -364,9 +368,14 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         let mut last_path = String::new();
         let mut stream_pass: u32 = 0;
         let mut max_progress: f64 = 0.0;
+        let mut detected_is_music: Option<bool> = None;
         if let Some(so) = child.stdout.take() {
             let mut lines = BufReader::new(so).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(is_music_flag) = parse_is_music_meta_line(&line) {
+                    detected_is_music = Some(is_music_flag);
+                    continue;
+                }
                 if line.starts_with("[download] Destination: ") {
                     stream_pass = stream_pass.saturating_add(1);
                 }
@@ -422,7 +431,8 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             Ok(s) if s.success() => {
                 let payload = serde_json::json!({
                     "type": "complete",
-                    "filePath": if last_path.is_empty() { target_dir } else { last_path }
+                    "filePath": if last_path.is_empty() { target_dir } else { last_path },
+                    "isMusic": is_audio || detected_is_music.unwrap_or(false)
                 });
                 let _ = tx
                     .send(Ok(Event::default().data(payload.to_string())))

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages } from 'lucide-react';
-import { AppSettings, Language, PlatformType, ThemeMode } from '../types';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle } from 'lucide-react';
+import { AppSettings, Language, PlatformType, ResumePlaybackMode, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
 import { ResolvedTheme } from '../utils/theme';
@@ -47,6 +47,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const downloadPath = settings.downloadPath || '';
   const concurrent = settings.maxConcurrentDownloads ?? 5;
   const embedMetadata = settings.embedMetadata ?? true;
+  const resumePlayback: ResumePlaybackMode = settings.resumePlayback ?? 'non-music';
 
   const savePatch = (patch: Partial<AppSettings>) => {
     onSave({
@@ -249,6 +250,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-4 h-4 accent-rose-500"
             />
           </label>
+        </div>
+      </div>
+
+      {/* Reproducción */}
+      <div className="ws-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <PlayCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+          <div>
+            <div className="text-sm font-semibold">{t.settings.resumePlaybackTitle}</div>
+            <div className="text-xs text-slate-400">{t.settings.resumePlaybackSubtitle}</div>
+          </div>
+        </div>
+
+        <div className="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 self-start sm:self-auto flex-shrink-0">
+          {([
+            { id: 'off', label: t.settings.resumeOff },
+            { id: 'non-music', label: t.settings.resumeNonMusic },
+            { id: 'on', label: t.settings.resumeOn }
+          ] as { id: ResumePlaybackMode; label: string }[]).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => savePatch({ resumePlayback: opt.id })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                resumePlayback === opt.id
+                  ? 'bg-rose-500 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 
