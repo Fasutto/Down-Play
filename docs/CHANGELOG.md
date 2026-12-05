@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.4.0]` — `chang_dev` Branch
+
+### Added
+- **Batch multi-URL queueing**: Detects multi-line pasted links or dropped `.txt` URL lists in `AnalyzerView`, previewing extracted URLs in a compact Batch Queue Banner with Video/Audio quick selection and one-click **Queue all N links** (`src/utils/batchUrls.ts`).
+- **Custom virtual playlists in Library**: Adds a **Custom** grouping tab in `LibraryView`, persistent playlist CRUD (`src/utils/customPlaylists.ts` in `localStorage`), quick-add `+` (`ListPlus`) popovers on every library card/row, rename/delete controls, and automatic pruning of files deleted from disk without duplicating files.
+
+---
+
 ## `[1.3.0]` — `chang_dev` Branch
 
 ### Added

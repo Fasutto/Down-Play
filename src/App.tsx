@@ -17,6 +17,7 @@ import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
 import { joinDownloadPath } from './utils/playlist';
+import { deriveFallbackTitleFromUrl } from './utils/batchUrls';
 import {
   VideoMetadata,
   DownloadTask,
@@ -604,6 +605,33 @@ export const App: React.FC = () => {
     setCurrentTab('queue');
   };
 
+  const handleAddBatchDownloads = (options: {
+    urls: string[];
+    format: DownloadFormat;
+    quality: VideoQuality;
+    codec: VideoCodec;
+  }) => {
+    if (options.urls.length === 0) return;
+    const baseTime = Date.now();
+    const newTasks: DownloadTask[] = options.urls.map((url, idx) => ({
+      id: `${baseTime}_batch_${idx}_${Math.random().toString(36).slice(2, 8)}`,
+      url,
+      title: deriveFallbackTitleFromUrl(url, idx),
+      thumbnail: '',
+      format: options.format,
+      quality: options.quality,
+      codec: options.codec,
+      status: 'pending',
+      progress: 0,
+      createdAt: baseTime + idx
+    }));
+
+    setTasks((prev) => [...newTasks.reverse(), ...prev]);
+    const liveT = translations[settingsRef.current.language || 'es'];
+    showToast(liveT.analyzer.batchAddedToast(newTasks.length), 'success');
+    setCurrentTab('queue');
+  };
+
   const handleCancelTask = useCallback((taskId: string) => {
     runningTaskIdsRef.current.delete(taskId);
     emaTrackerRef.current.remove(taskId);
@@ -812,6 +840,7 @@ export const App: React.FC = () => {
                   onSearch={handleSearch}
                   onAddDownload={handleAddDownload}
                   onAddPlaylistDownloads={handleAddPlaylistDownloads}
+                  onAddBatchDownloads={handleAddBatchDownloads}
                   downloadPath={settings.downloadPath}
                   onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
                   format={persistedFormat}

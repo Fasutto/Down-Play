@@ -1,4 +1,4 @@
-# Down-Play v1.3.0
+# Down-Play v1.4.0
 
 **Down-Play** is a modern, lightweight desktop application for downloading, organizing, and playing video and audio from YouTube and hundreds of supported platforms. It is built with **React + TypeScript** on the frontend and **Rust + Tauri v2** on the native backend.
 

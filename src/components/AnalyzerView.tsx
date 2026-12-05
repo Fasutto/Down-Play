@@ -15,7 +15,8 @@ import {
   Check,
   RotateCcw,
   Scissors,
-  ListTree
+  ListTree,
+  Layers
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../types';
 import { PlatformService } from '../services/platform';
@@ -23,6 +24,7 @@ import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
 import { formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange';
+import { extractBatchUrls } from '../utils/batchUrls';
 import { useLanguage } from '../i18n/LanguageContext';
 import { TitleTooltip } from './TitleTooltip';
 
@@ -66,6 +68,12 @@ interface AnalyzerViewProps {
     codec: VideoCodec;
     outputSubdir: string;
   }) => void;
+  onAddBatchDownloads?: (options: {
+    urls: string[];
+    format: DownloadFormat;
+    quality: VideoQuality;
+    codec: VideoCodec;
+  }) => void;
   downloadPath: string;
   onUpdatePath: (path: string) => void;
   format: DownloadFormat | null;
@@ -85,6 +93,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   onSearch,
   onAddDownload,
   onAddPlaylistDownloads,
+  onAddBatchDownloads,
   downloadPath,
   onUpdatePath,
   format,
@@ -108,6 +117,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [trimError, setTrimError] = useState<string | null>(null);
   const [splitChapters, setSplitChapters] = useState(false);
   const [subtitleLang, setSubtitleLang] = useState<string>('');
+  const [batchUrls, setBatchUrls] = useState<string[]>([]);
+  const [isDragOverBatch, setIsDragOverBatch] = useState(false);
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
@@ -206,6 +217,14 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       const text = await navigator.clipboard.readText();
       const trimmed = text?.trim();
       if (trimmed) {
+        const multi = extractBatchUrls(trimmed);
+        if (multi.length > 1) {
+          setBatchUrls(multi);
+          setValidationError(null);
+          setCopiedRecently(true);
+          setTimeout(() => setCopiedRecently(false), 1500);
+          return;
+        }
         setInputUrl(trimmed);
         setValidationError(null);
         setCopiedRecently(true);
@@ -216,6 +235,50 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       }
     } catch {
       // Clipboard permission denied
+    }
+  };
+
+  const handleBatchTextInput = (raw: string) => {
+    const urls = extractBatchUrls(raw);
+    if (urls.length > 1) {
+      setBatchUrls(urls);
+      setValidationError(null);
+    } else if (urls.length === 1) {
+      setBatchUrls([]);
+      setInputUrl(urls[0]);
+      setValidationError(null);
+      onSearch(urls[0]);
+    }
+  };
+
+  const handleContainerDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!isDragOverBatch) setIsDragOverBatch(true);
+  };
+
+  const handleContainerDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget === e.target) {
+      setIsDragOverBatch(false);
+    }
+  };
+
+  const handleContainerDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOverBatch(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    const txtFile = files.find((f) => f.name.toLowerCase().endsWith('.txt') || f.type.startsWith('text/'));
+    if (txtFile) {
+      try {
+        const content = await txtFile.text();
+        handleBatchTextInput(content);
+      } catch {
+        // ignore read error
+      }
+      return;
+    }
+    const droppedText = e.dataTransfer.getData('text');
+    if (droppedText) {
+      handleBatchTextInput(droppedText);
     }
   };
 
@@ -313,7 +376,14 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const activeQuality = quality || 'best';
 
   return (
-    <div className="max-w-4xl mx-auto py-4 px-2 space-y-5">
+    <div
+      onDragOver={handleContainerDragOver}
+      onDragLeave={handleContainerDragLeave}
+      onDrop={handleContainerDrop}
+      className={`max-w-4xl mx-auto py-4 px-2 space-y-5 rounded-2xl transition-colors ${
+        isDragOverBatch ? 'ring-2 ring-rose-500/60 bg-rose-500/[0.03]' : ''
+      }`}
+    >
       {/* Barra de búsqueda */}
       <form onSubmit={handleSearchSubmit} className="ws-panel p-4 space-y-2">
         <div className="flex flex-col sm:flex-row gap-2.5">
@@ -327,9 +397,18 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 if (validationError) setValidationError(null);
               }}
               onPaste={(e) => {
-                const pasted = e.clipboardData.getData('text')?.trim();
+                const rawClip = e.clipboardData.getData('text');
+                const multi = extractBatchUrls(rawClip);
+                if (multi.length > 1) {
+                  e.preventDefault();
+                  setBatchUrls(multi);
+                  setValidationError(null);
+                  return;
+                }
+                const pasted = rawClip?.trim();
                 if (pasted && /^https?:\/\//i.test(pasted)) {
                   e.preventDefault();
+                  setBatchUrls([]);
                   setInputUrl(pasted);
                   setValidationError(null);
                   onSearch(pasted);
@@ -394,8 +473,91 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         )}
       </form>
 
+      {/* Banner de lote de enlaces detectados */}
+      {batchUrls.length > 0 && (
+        <div className="ws-panel p-4 space-y-3 border border-rose-500/30 animate-slide-up">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Layers className="w-4 h-4 text-rose-400" />
+              <span>{t.analyzer.batchDetectedTitle(batchUrls.length)}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onFormatChange('video')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  activeFormat === 'video'
+                    ? 'bg-rose-500 text-white border-rose-500'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-300'
+                }`}
+              >
+                {t.analyzer.videoMp4}
+              </button>
+              <button
+                type="button"
+                onClick={() => onFormatChange('audio')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  activeFormat === 'audio'
+                    ? 'bg-sky-500 text-white border-sky-500'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-300'
+                }`}
+              >
+                {t.analyzer.audioMp3}
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+            {batchUrls.map((urlItem, idx) => (
+              <div
+                key={`${urlItem}_${idx}`}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.05] text-xs"
+              >
+                <span className="truncate font-mono text-slate-300">{urlItem}</span>
+                <button
+                  type="button"
+                  onClick={() => setBatchUrls((prev) => prev.filter((_, i) => i !== idx))}
+                  className="p-0.5 rounded text-slate-400 hover:text-white transition-colors flex-shrink-0"
+                  aria-label={t.common.close}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setBatchUrls([])}
+              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
+            >
+              {t.analyzer.batchClear}
+            </button>
+            {onAddBatchDownloads && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddBatchDownloads({
+                    urls: batchUrls,
+                    format: activeFormat,
+                    quality: activeQuality,
+                    codec: codec || 'H264'
+                  });
+                  setBatchUrls([]);
+                }}
+                className="btn-action-primary px-4 py-1.5 text-xs gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.analyzer.batchQueueAll(batchUrls.length)}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Estado vacío */}
-      {!metadata && !isLoading && (
+      {!metadata && !isLoading && batchUrls.length === 0 && (
         <div className="ws-panel p-12 text-center space-y-3">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center">
             <Download className="w-6 h-6 text-rose-400" />
@@ -404,6 +566,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
             {t.analyzer.emptyDescription}
           </p>
+          <p className="text-[11px] text-slate-500">{t.analyzer.batchDropHint}</p>
         </div>
       )}
 

@@ -84,6 +84,11 @@ export interface TranslationSchema {
     splitChaptersHint: string;
     subtitlesLabel: string;
     subtitlesNone: string;
+    batchDetectedTitle: (count: number) => string;
+    batchQueueAll: (count: number) => string;
+    batchClear: string;
+    batchDropHint: string;
+    batchAddedToast: (count: number) => string;
   };
   queue: {
     speedLabel: string;
@@ -119,6 +124,7 @@ export interface TranslationSchema {
     filterAudio: string;
     groupFlatten: string;
     groupByPlaylist: string;
+    groupCustom: string;
     singleDownloadsFolder: string;
     allPlaylistsBack: string;
     itemsCount: (count: number) => string;
@@ -134,6 +140,14 @@ export interface TranslationSchema {
     downloadSomething: string;
     typeAudio: string;
     typeVideo: string;
+    customNewPlaceholder: string;
+    customCreate: string;
+    customDelete: string;
+    customRename: string;
+    customAddTo: string;
+    customRemoveFromPlaylist: string;
+    customEmptyPlaylists: string;
+    customEmptyTracks: string;
   };
   mediaModal: {
     closeTitle: string;
@@ -329,6 +343,11 @@ export const translations: Record<Language, TranslationSchema> = {
       splitChaptersHint: 'Guarda cada capítulo como un archivo separado en una subcarpeta.',
       subtitlesLabel: 'Subtítulos',
       subtitlesNone: 'Sin subtítulos',
+      batchDetectedTitle: (count) => `Lote detectado (${count} enlaces)`,
+      batchQueueAll: (count) => `Poner los ${count} enlaces en cola`,
+      batchClear: 'Descartar lote',
+      batchDropHint: 'Pega varios enlaces o arrastra un archivo .txt aquí.',
+      batchAddedToast: (count) => `${count} enlaces añadidos a la cola de descargas.`,
     },
     queue: {
       speedLabel: 'Velocidad',
@@ -364,6 +383,7 @@ export const translations: Record<Language, TranslationSchema> = {
       filterAudio: 'Audio',
       groupFlatten: 'Todo junto',
       groupByPlaylist: 'Por lista',
+      groupCustom: 'Personalizadas',
       singleDownloadsFolder: 'Descargas sueltas',
       allPlaylistsBack: 'Todas las listas',
       itemsCount: (count) => `${count} ${count === 1 ? 'elemento' : 'elementos'}`,
@@ -379,6 +399,14 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadSomething: 'Descargar algo',
       typeAudio: 'Audio',
       typeVideo: 'Video',
+      customNewPlaceholder: 'Nueva lista...',
+      customCreate: 'Crear',
+      customDelete: 'Eliminar lista',
+      customRename: 'Renombrar lista',
+      customAddTo: 'Añadir a lista personalizada',
+      customRemoveFromPlaylist: 'Quitar de la lista',
+      customEmptyPlaylists: 'Aún no tienes listas personalizadas. Crea una arriba o usa el botón + en cualquier archivo.',
+      customEmptyTracks: 'Esta lista aún no tiene archivos disponibles.',
     },
     mediaModal: {
       closeTitle: 'Cerrar (Esc)',
@@ -476,7 +504,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.3.0',
+      version: 'Versión 1.4.0',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -575,6 +603,11 @@ export const translations: Record<Language, TranslationSchema> = {
       splitChaptersHint: 'Saves each chapter as its own numbered file in a subfolder.',
       subtitlesLabel: 'Subtitles',
       subtitlesNone: 'No subtitles',
+      batchDetectedTitle: (count) => `Batch detected (${count} links)`,
+      batchQueueAll: (count) => `Queue all ${count} links`,
+      batchClear: 'Clear batch',
+      batchDropHint: 'Paste multiple links or drop a .txt URL list here.',
+      batchAddedToast: (count) => `${count} links added to the download queue.`,
     },
     queue: {
       speedLabel: 'Speed',
@@ -610,6 +643,7 @@ export const translations: Record<Language, TranslationSchema> = {
       filterAudio: 'Audio',
       groupFlatten: 'Flatten',
       groupByPlaylist: 'By playlist',
+      groupCustom: 'Custom',
       singleDownloadsFolder: 'Single downloads',
       allPlaylistsBack: 'All playlists',
       itemsCount: (count) => `${count} ${count === 1 ? 'item' : 'items'}`,
@@ -625,6 +659,14 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadSomething: 'Download something',
       typeAudio: 'Audio',
       typeVideo: 'Video',
+      customNewPlaceholder: 'New playlist...',
+      customCreate: 'Create',
+      customDelete: 'Delete playlist',
+      customRename: 'Rename playlist',
+      customAddTo: 'Add to custom playlist',
+      customRemoveFromPlaylist: 'Remove from playlist',
+      customEmptyPlaylists: 'You have no custom playlists yet. Create one above or click + on any item.',
+      customEmptyTracks: 'This playlist has no available tracks yet.',
     },
     mediaModal: {
       closeTitle: 'Close (Esc)',
@@ -722,7 +764,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.3.0',
+      version: 'Version 1.4.0',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',
