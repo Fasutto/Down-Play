@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.3.0]` — `chang_dev` Branch
+
+### Added
+- **Video subtitles (`CC`)**: Extracts available manual & auto-caption language codes on analysis, offers an optional Subtitles selector in `AnalyzerView` (`--write-subs --write-auto-subs --sub-langs <lang> --convert-subs vtt --embed-subs`), discovers sibling `.vtt` sidecars via `local-media` / `/api/sidecars`, and adds a `CC` menu in `CustomVideoPlayer` loaded via safe `Blob` URLs.
+- **Automatic synced lyrics (`.lrc`)**: Queries LRCLIB (`get` then `search` matched by duration) with a YouTube captions `.vtt`-to-`.lrc` fallback when downloading audio, saving `<stem>.lrc` next to the MP3; adds a `Mic2` synced lyrics drawer above `AudioPlayerBar` with live line highlighting, auto-scroll, and click-to-seek.
+
+---
+
 ## `[1.2.0]` — `chang_dev` Branch
 
 ### Added

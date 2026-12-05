@@ -56,6 +56,7 @@ pub struct VideoMetadata {
     pub upload_date: Option<String>,
     pub formats: Vec<VideoFormat>,
     pub chapters: Option<Vec<VideoChapter>>,
+    pub available_subtitles: Option<Vec<String>>,
     pub is_playlist: Option<bool>,
     pub entries: Option<Vec<PlaylistEntry>>,
 }
@@ -77,6 +78,7 @@ pub struct DownloadOptions {
     pub clip_start: Option<f64>,
     pub clip_end: Option<f64>,
     pub split_chapters: Option<bool>,
+    pub subtitle_lang: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -533,6 +535,7 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
             upload_date: None,
             formats: Vec::new(),
             chapters: None,
+            available_subtitles: None,
             is_playlist: Some(true),
             entries: Some(entries),
         };
@@ -540,6 +543,7 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
 
     let formats = parse_formats(raw);
     let chapters = parse_chapters(raw);
+    let available_subtitles = parse_available_subtitles(raw);
 
     let upload_date = raw["upload_date"].as_str().map(|d| {
         if d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()) {
@@ -564,8 +568,57 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
         upload_date,
         formats,
         chapters,
+        available_subtitles,
         is_playlist: Some(false),
         entries: None,
+    }
+}
+
+pub fn parse_available_subtitles(raw: &serde_json::Value) -> Option<Vec<String>> {
+    let mut langs = std::collections::BTreeSet::new();
+    for field in ["subtitles", "automatic_captions"] {
+        if let Some(obj) = raw[field].as_object() {
+            for key in obj.keys() {
+                let k = key.trim();
+                if k.is_empty() || k.eq_ignore_ascii_case("live_chat") {
+                    continue;
+                }
+                langs.insert(k.to_string());
+            }
+        }
+    }
+    if langs.is_empty() {
+        return None;
+    }
+
+    let priority = ["es", "en", "pt", "fr", "de", "ja", "ko"];
+    let mut ordered = Vec::new();
+    for p in priority {
+        if langs.remove(p) {
+            ordered.push(p.to_string());
+        }
+    }
+    ordered.extend(langs);
+    ordered.truncate(30);
+    Some(ordered)
+}
+
+pub fn validate_subtitle_lang(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("none")
+    {
+        return None;
+    }
+    static SUB_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SUB_RE.get_or_init(|| {
+        Regex::new(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$").expect("valid subtitle lang regex")
+    });
+    if re.is_match(trimmed) {
+        Some(trimmed.to_string())
+    } else {
+        None
     }
 }
 
@@ -788,7 +841,7 @@ pub const PROGRESS_TEMPLATE: &str =
     "download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s";
 
 pub const META_PRINT_TEMPLATE: &str =
-    "before_dl:DOWNPLAY_META:%(categories)j|%(track)s|%(artist)s|%(genre)s|%(channel)s";
+    "before_dl:DOWNPLAY_META:%(categories)j|%(track)s|%(artist)s|%(genre)s|%(channel)s|%(duration)s|%(title)s";
 
 fn is_meaningful_meta_field(raw: &str) -> bool {
     let trimmed = raw.trim();
@@ -798,15 +851,47 @@ fn is_meaningful_meta_field(raw: &str) -> bool {
         && !trimmed.eq_ignore_ascii_case("null")
 }
 
-/// Parses `DOWNPLAY_META:<categories_json>|<track>|<artist>|<genre>|<channel>` printed by `yt-dlp`.
-pub fn parse_is_music_meta_line(line: &str) -> Option<bool> {
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedTrackMeta {
+    pub is_music: bool,
+    pub track: String,
+    pub artist: String,
+    pub duration_secs: Option<f64>,
+}
+
+/// Parses `DOWNPLAY_META:<categories_json>|<track>|<artist>|<genre>|<channel>[|<duration>|<title>]`.
+pub fn parse_track_meta_line(line: &str) -> Option<ParsedTrackMeta> {
     let idx = line.find("DOWNPLAY_META:")?;
     let payload = &line[idx + "DOWNPLAY_META:".len()..];
-    let parts: Vec<&str> = payload.splitn(5, '|').collect();
+    let parts: Vec<&str> = payload.splitn(7, '|').collect();
     if parts.is_empty() {
         return None;
     }
 
+    let track_raw = parts.get(1).copied().unwrap_or("").trim();
+    let artist_raw = parts.get(2).copied().unwrap_or("").trim();
+    let genre = parts.get(3).copied().unwrap_or("");
+    let channel = parts.get(4).copied().unwrap_or("").trim();
+    let duration_secs = parts.get(5).copied().and_then(parse_opt_f64);
+    let title_raw = parts.get(6).copied().unwrap_or("").trim();
+
+    let resolved_track = if is_meaningful_meta_field(track_raw) {
+        track_raw.to_string()
+    } else if is_meaningful_meta_field(title_raw) {
+        title_raw.to_string()
+    } else {
+        String::new()
+    };
+
+    let resolved_artist = if is_meaningful_meta_field(artist_raw) {
+        artist_raw.to_string()
+    } else if is_meaningful_meta_field(channel) {
+        channel.trim_end_matches(" - Topic").trim().to_string()
+    } else {
+        String::new()
+    };
+
+    let mut is_music = false;
     let categories_raw = parts[0].trim();
     if let Ok(serde_json::Value::Array(cats)) = serde_json::from_str::<serde_json::Value>(categories_raw) {
         if cats.iter().any(|c| {
@@ -814,25 +899,36 @@ pub fn parse_is_music_meta_line(line: &str) -> Option<bool> {
                 .map(|s| s.trim().eq_ignore_ascii_case("music"))
                 .unwrap_or(false)
         }) {
-            return Some(true);
+            is_music = true;
         }
     }
 
-    let track = parts.get(1).copied().unwrap_or("");
-    let artist = parts.get(2).copied().unwrap_or("");
-    let genre = parts.get(3).copied().unwrap_or("");
-    let channel = parts.get(4).copied().unwrap_or("").trim();
-
-    if is_meaningful_meta_field(track) || is_meaningful_meta_field(artist) || is_meaningful_meta_field(genre) {
-        return Some(true);
+    if !is_music
+        && (is_meaningful_meta_field(track_raw)
+            || is_meaningful_meta_field(artist_raw)
+            || is_meaningful_meta_field(genre))
+    {
+        is_music = true;
     }
 
-    let channel_lower = channel.to_ascii_lowercase();
-    if channel.ends_with(" - Topic") || channel_lower.ends_with("vevo") {
-        return Some(true);
+    if !is_music {
+        let channel_lower = channel.to_ascii_lowercase();
+        if channel.ends_with(" - Topic") || channel_lower.ends_with("vevo") {
+            is_music = true;
+        }
     }
 
-    Some(false)
+    Some(ParsedTrackMeta {
+        is_music,
+        track: resolved_track,
+        artist: resolved_artist,
+        duration_secs,
+    })
+}
+
+/// Parses `DOWNPLAY_META:...` printed by `yt-dlp` and returns whether the media is music.
+pub fn parse_is_music_meta_line(line: &str) -> Option<bool> {
+    parse_track_meta_line(line).map(|m| m.is_music)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1248,16 +1344,32 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             if let Some(sort_order) = build_format_sort(codec) {
                 args.extend(["-S".into(), sort_order.into()]);
             }
+            if let Some(sub_lang) = options.subtitle_lang.as_deref().and_then(validate_subtitle_lang) {
+                args.extend([
+                    "--write-subs".into(),
+                    "--write-auto-subs".into(),
+                    "--sub-langs".into(),
+                    sub_lang,
+                    "--convert-subs".into(),
+                    "vtt".into(),
+                    "--embed-subs".into(),
+                ]);
+            }
         }
 
         args.push("--".into());
+        let yt_dlp_for_lyrics = yt_dlp.clone();
+        let url_for_lyrics = clean_url.clone();
+        let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
         args.push(clean_url);
 
         let app_clone = app.clone();
         let task_id = options.task_id.clone();
+        let task_id_done = task_id.clone();
+        let app_done = app.clone();
         let output_dir_clone = output_dir.clone();
 
-        let _ = tokio::task::spawn_blocking(move || {
+        let done = tokio::task::spawn_blocking(move || -> Option<(String, Option<ParsedTrackMeta>, bool)> {
             let _hold_lock = read_guard;
 
             if cancelled_tasks()
@@ -1269,7 +1381,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     "download-cancelled",
                     DownloadCancelledPayload { task_id },
                 );
-                return;
+                return None;
             }
 
             let mut child = match new_std_command(&yt_dlp)
@@ -1288,7 +1400,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             error: format!("No se pudo iniciar yt-dlp: {e}"),
                         },
                     );
-                    return;
+                    return None;
                 }
             };
 
@@ -1323,11 +1435,11 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             let mut last_file_path = String::new();
             let mut stream_pass: u32 = 0;
             let mut max_progress: f64 = 0.0;
-            let mut detected_is_music: Option<bool> = None;
+            let mut parsed_meta: Option<ParsedTrackMeta> = None;
             if let Some(so) = stdout {
                 for line in StdBufReader::new(so).lines().map_while(Result::ok) {
-                    if let Some(is_music_flag) = parse_is_music_meta_line(&line) {
-                        detected_is_music = Some(is_music_flag);
+                    if let Some(meta) = parse_track_meta_line(&line) {
+                        parsed_meta = Some(meta);
                         continue;
                     }
                     if line.starts_with("[download] Destination: ") {
@@ -1403,7 +1515,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     "download-cancelled",
                     DownloadCancelledPayload { task_id },
                 );
-                return;
+                return None;
             }
 
             match status {
@@ -1417,14 +1529,8 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             final_path = output_dir_clone;
                         }
                     }
-                    let _ = app_clone.emit(
-                        "download-complete",
-                        DownloadCompletePayload {
-                            task_id,
-                            file_path: final_path,
-                            is_music: Some(is_audio || detected_is_music.unwrap_or(false)),
-                        },
-                    );
+                    let is_music = is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
+                    Some((final_path, parsed_meta, is_music))
                 }
                 Ok(s) => {
                     let msg = if stderr_text.trim().is_empty() {
@@ -1439,6 +1545,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             error: msg,
                         },
                     );
+                    None
                 }
                 Err(e) => {
                     let _ = app_clone.emit(
@@ -1448,10 +1555,63 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             error: e.to_string(),
                         },
                     );
+                    None
                 }
             }
         })
         .await;
+
+        if let Ok(Some((final_path, track_meta, is_music))) = done {
+            if is_audio {
+                let meta = track_meta.unwrap_or_else(|| ParsedTrackMeta {
+                    is_music: true,
+                    track: Path::new(&final_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .replace('_', " "),
+                    artist: String::new(),
+                    duration_secs: None,
+                });
+                let saved_lrc = if !meta.track.trim().is_empty() {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        crate::lyrics::save_auto_lyrics_for_file(
+                            Path::new(&final_path),
+                            &meta.track,
+                            &meta.artist,
+                            meta.duration_secs,
+                        ),
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                if saved_lrc.is_none() {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        crate::lyrics::fetch_yt_captions_fallback(
+                            &yt_dlp_for_lyrics,
+                            Path::new(&final_path),
+                            &url_for_lyrics,
+                            cookies_for_lyrics.as_deref(),
+                        ),
+                    )
+                    .await;
+                }
+            }
+
+            let _ = app_done.emit(
+                "download-complete",
+                DownloadCompletePayload {
+                    task_id: task_id_done,
+                    file_path: final_path,
+                    is_music: Some(is_music),
+                },
+            );
+        }
     });
 }
 
@@ -1698,5 +1858,42 @@ mod tests {
         assert_eq!(format_download_section(12.5, 45.25), Some("*12.5-45.25".to_string()));
         assert_eq!(format_download_section(90.0, 90.0), None);
         assert_eq!(format_download_section(-5.0, 20.0), None);
+    }
+
+    #[test]
+    fn parse_subtitles_and_track_meta_validate_and_extract_fields() {
+        let raw = json!({
+            "id": "v_sub",
+            "title": "Song",
+            "subtitles": {
+                "fr": [],
+                "live_chat": []
+            },
+            "automatic_captions": {
+                "en": [],
+                "es": [],
+                "zz": []
+            }
+        });
+        let meta = parse_metadata(&raw);
+        let subs = meta.available_subtitles.expect("available subtitles");
+        assert_eq!(subs[0], "es");
+        assert_eq!(subs[1], "en");
+        assert_eq!(subs[2], "fr");
+        assert!(!subs.iter().any(|l| l == "live_chat"));
+
+        assert_eq!(validate_subtitle_lang("es"), Some("es".to_string()));
+        assert_eq!(validate_subtitle_lang("pt-BR"), Some("pt-BR".to_string()));
+        assert_eq!(validate_subtitle_lang("off"), None);
+        assert_eq!(validate_subtitle_lang("es --exec calc"), None);
+
+        let parsed = parse_track_meta_line(
+            r#"DOWNPLAY_META:["Music"]|Blinding Lights|The Weeknd|Synthwave|TheWeekndVEVO|200.5|Official Audio"#,
+        )
+        .expect("track meta");
+        assert!(parsed.is_music);
+        assert_eq!(parsed.track, "Blinding Lights");
+        assert_eq!(parsed.artist, "The Weeknd");
+        assert_eq!(parsed.duration_secs, Some(200.5));
     }
 }

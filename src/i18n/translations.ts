@@ -82,6 +82,8 @@ export interface TranslationSchema {
     trimInvalidError: string;
     splitChaptersLabel: (count: number) => string;
     splitChaptersHint: string;
+    subtitlesLabel: string;
+    subtitlesNone: string;
   };
   queue: {
     speedLabel: string;
@@ -169,6 +171,13 @@ export interface TranslationSchema {
     repeatAllTitle: string;
     repeatOneTitle: string;
     maximizeTitle: string;
+    ccTitle: string;
+    ccOff: string;
+    lyricsTitle: string;
+    lyricsLoading: string;
+    lyricsNotFound: string;
+    lyricsFetchBtn: string;
+    lyricsClickToSeek: string;
   };
   settings: {
     appearanceTitle: string;
@@ -318,6 +327,8 @@ export const translations: Record<Language, TranslationSchema> = {
       trimInvalidError: 'Revisa el rango: usa formato MM:SS o HH:MM:SS y asegúrate que Fin > Inicio.',
       splitChaptersLabel: (count) => `Dividir en ${count} capítulos`,
       splitChaptersHint: 'Guarda cada capítulo como un archivo separado en una subcarpeta.',
+      subtitlesLabel: 'Subtítulos',
+      subtitlesNone: 'Sin subtítulos',
     },
     queue: {
       speedLabel: 'Velocidad',
@@ -406,6 +417,13 @@ export const translations: Record<Language, TranslationSchema> = {
       repeatAllTitle: 'Repetir lista',
       repeatOneTitle: 'Repetir pista',
       maximizeTitle: 'Maximizar reproductor',
+      ccTitle: 'Subtítulos (CC)',
+      ccOff: 'Desactivados',
+      lyricsTitle: 'Letra sincronizada',
+      lyricsLoading: 'Buscando letra...',
+      lyricsNotFound: 'No se encontró letra sincronizada para esta pista.',
+      lyricsFetchBtn: 'Buscar letra',
+      lyricsClickToSeek: 'Haz clic en un verso para saltar',
     },
     settings: {
       appearanceTitle: 'Apariencia',
@@ -458,7 +476,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.2.0',
+      version: 'Versión 1.3.0',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -555,6 +573,8 @@ export const translations: Record<Language, TranslationSchema> = {
       trimInvalidError: 'Invalid range: use MM:SS or HH:MM:SS and make sure End > Start.',
       splitChaptersLabel: (count) => `Split into ${count} chapters`,
       splitChaptersHint: 'Saves each chapter as its own numbered file in a subfolder.',
+      subtitlesLabel: 'Subtitles',
+      subtitlesNone: 'No subtitles',
     },
     queue: {
       speedLabel: 'Speed',
@@ -643,6 +663,13 @@ export const translations: Record<Language, TranslationSchema> = {
       repeatAllTitle: 'Repeat playlist',
       repeatOneTitle: 'Repeat track',
       maximizeTitle: 'Maximize player',
+      ccTitle: 'Subtitles (CC)',
+      ccOff: 'Off',
+      lyricsTitle: 'Synced lyrics',
+      lyricsLoading: 'Fetching lyrics...',
+      lyricsNotFound: 'No synced lyrics found for this track.',
+      lyricsFetchBtn: 'Search lyrics',
+      lyricsClickToSeek: 'Click any line to seek',
     },
     settings: {
       appearanceTitle: 'Appearance',
@@ -695,7 +722,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.2.0',
+      version: 'Version 1.3.0',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',

@@ -540,6 +540,7 @@ export const App: React.FC = () => {
     clipStart?: number;
     clipEnd?: number;
     splitChapters?: boolean;
+    subtitleLang?: string;
     outputSubdir?: string;
   }) => {
     const newTask: DownloadTask = {
@@ -556,6 +557,7 @@ export const App: React.FC = () => {
       clipStart: options.clipStart,
       clipEnd: options.clipEnd,
       splitChapters: options.splitChapters,
+      subtitleLang: options.subtitleLang,
       outputSubdir: options.outputSubdir,
       folderName: options.outputSubdir,
       status: 'pending',

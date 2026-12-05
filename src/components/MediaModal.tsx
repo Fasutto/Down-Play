@@ -236,6 +236,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
             {task.filePath ? (
               <CustomVideoPlayer
                 src={PlatformService.getStreamUrl(task.filePath)}
+                filePath={task.filePath}
                 title={task.title}
                 poster={task.thumbnail}
                 mediaKey={task.filePath}

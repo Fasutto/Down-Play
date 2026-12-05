@@ -174,8 +174,18 @@ fn is_image_ext(path: &Path) -> bool {
     )
 }
 
+fn is_sidecar_text_ext(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .as_deref(),
+        Some("vtt" | "lrc")
+    )
+}
+
 pub fn is_allowed_media_ext(path: &Path) -> bool {
-    is_playable_media_ext(path) || is_image_ext(path)
+    is_playable_media_ext(path) || is_image_ext(path) || is_sidecar_text_ext(path)
 }
 
 pub fn mime_type_for(path: &Path) -> &'static str {
@@ -199,6 +209,8 @@ pub fn mime_type_for(path: &Path) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
+        Some("vtt") => "text/vtt; charset=utf-8",
+        Some("lrc") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }

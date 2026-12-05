@@ -21,6 +21,16 @@ export interface EngineStatusInfo {
   ffmpegReady: boolean;
 }
 
+export interface SidecarSubtitle {
+  lang: string;
+  url: string;
+}
+
+export interface SidecarMediaInfo {
+  subtitles: SidecarSubtitle[];
+  lrcUrl: string | null;
+}
+
 const webAbortControllers = new Map<string, AbortController>();
 
 function resolveSafeServerBase(serverUrl?: string): string {
@@ -218,7 +228,8 @@ export class PlatformService {
           cookiesBrowser: settings?.cookiesBrowser,
           clipStart: task.clipStart,
           clipEnd: task.clipEnd,
-          splitChapters: task.splitChapters
+          splitChapters: task.splitChapters,
+          subtitleLang: task.subtitleLang
         }
       });
       return;
@@ -247,7 +258,8 @@ export class PlatformService {
           cookiesBrowser: settings?.cookiesBrowser,
           clipStart: task.clipStart,
           clipEnd: task.clipEnd,
-          splitChapters: task.splitChapters
+          splitChapters: task.splitChapters,
+          subtitleLang: task.subtitleLang
         })
       });
 
@@ -402,6 +414,63 @@ export class PlatformService {
     }
 
     return [];
+  }
+
+  public static async getSidecarMedia(filePath: string): Promise<SidecarMediaInfo> {
+    if (!filePath) return { subtitles: [], lrcUrl: null };
+    if (this.getPlatform() === 'tauri') {
+      try {
+        return await invoke<SidecarMediaInfo>('find_sidecar_media', { filePath });
+      } catch {
+        return { subtitles: [], lrcUrl: null };
+      }
+    }
+    try {
+      const res = await fetch(`/api/sidecars?path=${encodeURIComponent(filePath)}`);
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // ignore
+    }
+    return { subtitles: [], lrcUrl: null };
+  }
+
+  public static async fetchLyricsForFile(
+    filePath: string,
+    track?: string,
+    artist?: string,
+    duration?: number
+  ): Promise<string | null> {
+    if (!filePath) return null;
+    if (this.getPlatform() === 'tauri') {
+      try {
+        return await invoke<string | null>('fetch_lyrics_for_file', {
+          filePath,
+          track,
+          artist,
+          duration
+        });
+      } catch {
+        return null;
+      }
+    }
+    try {
+      const qs = new URLSearchParams({ path: filePath });
+      if (track) qs.set('track', track);
+      if (artist) qs.set('artist', artist);
+      if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) {
+        qs.set('duration', String(duration));
+      }
+      const res = await fetch(`/api/lyrics?${qs.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        return data.lrcUrl || null;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
   }
 
   public static getStreamUrl(filePath: string): string {

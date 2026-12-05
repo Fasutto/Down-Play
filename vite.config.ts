@@ -85,6 +85,201 @@ function enrichYtDlpError(raw: string): string {
   return trimmed;
 }
 
+function validateSubtitleLang(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /^(off|none)$/i.test(trimmed)) return null;
+  return /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(trimmed) ? trimmed : null;
+}
+
+function parseAvailableSubtitles(data: any): string[] | undefined {
+  const langs = new Set<string>();
+  for (const field of ['subtitles', 'automatic_captions']) {
+    const map = data?.[field];
+    if (map && typeof map === 'object') {
+      for (const k of Object.keys(map)) {
+        const clean = k.trim();
+        if (clean && clean.toLowerCase() !== 'live_chat') {
+          langs.add(clean);
+        }
+      }
+    }
+  }
+  if (langs.size === 0) return undefined;
+  const priority = ['es', 'en', 'pt', 'fr', 'de', 'ja', 'ko'];
+  const ordered: string[] = [];
+  for (const p of priority) {
+    if (langs.delete(p)) ordered.push(p);
+  }
+  ordered.push(...Array.from(langs).sort());
+  return ordered.slice(0, 30);
+}
+
+function parseVttToLrcNode(vtt: string): string | null {
+  const parseTs = (raw: string): number | null => {
+    const parts = raw.trim().replace(',', '.').split(':');
+    if (parts.length === 2) {
+      const m = parseFloat(parts[0]);
+      const s = parseFloat(parts[1]);
+      return Number.isFinite(m) && Number.isFinite(s) ? m * 60 + s : null;
+    }
+    if (parts.length === 3) {
+      const h = parseFloat(parts[0]);
+      const m = parseFloat(parts[1]);
+      const s = parseFloat(parts[2]);
+      return Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(s) ? h * 3600 + m * 60 + s : null;
+    }
+    return null;
+  };
+  const fmtTs = (sec: number) => {
+    const totalCentis = Math.round(Math.max(0, sec) * 100);
+    const mins = Math.floor(totalCentis / 6000);
+    const secs = Math.floor((totalCentis % 6000) / 100);
+    const centis = totalCentis % 100;
+    return `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}]`;
+  };
+  const out: string[] = [];
+  let prev = '';
+  let curStart: number | null = null;
+  let texts: string[] = [];
+  const flush = () => {
+    if (curStart !== null) {
+      const clean = texts.join(' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      if (clean && clean !== prev) {
+        out.push(`${fmtTs(curStart)} ${clean}`);
+        prev = clean;
+      }
+    }
+    curStart = null;
+    texts = [];
+  };
+  for (const rawLine of vtt.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      flush();
+      continue;
+    }
+    if (line === 'WEBVTT' || line.startsWith('Kind:') || line.startsWith('Language:')) continue;
+    const arrowIdx = line.indexOf('-->');
+    if (arrowIdx !== -1) {
+      flush();
+      curStart = parseTs(line.slice(0, arrowIdx));
+      continue;
+    }
+    if (curStart !== null) texts.push(line);
+  }
+  flush();
+  return out.length > 0 ? out.join('\n') : null;
+}
+
+function discoverSidecarsNode(mediaPath: string): { subtitles: { lang: string; filePath: string }[]; lrcPath: string | null } {
+  const parent = path.dirname(mediaPath);
+  const ext = path.extname(mediaPath);
+  const stem = path.basename(mediaPath, ext);
+  const prefix = `${stem}.`;
+  const subtitles: { lang: string; filePath: string }[] = [];
+  let lrcPath: string | null = null;
+  try {
+    for (const name of fs.readdirSync(parent)) {
+      if (!name.startsWith(prefix)) continue;
+      const full = path.join(parent, name);
+      try {
+        if (!fs.statSync(full).isFile()) continue;
+      } catch {
+        continue;
+      }
+      const lowerExt = path.extname(name).toLowerCase();
+      if (lowerExt === '.vtt') {
+        const mid = name.slice(prefix.length, name.length - lowerExt.length).trim();
+        subtitles.push({ lang: mid || 'sub', filePath: full });
+      } else if (lowerExt === '.lrc' && !lrcPath) {
+        lrcPath = full;
+      }
+    }
+  } catch {}
+  subtitles.sort((a, b) => a.lang.localeCompare(b.lang));
+  return { subtitles, lrcPath };
+}
+
+async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs?: number): Promise<string | null> {
+  const cleanTrack = track
+    .replace(/[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video)|m\/v|mv|hd|4k|lyrics?|audio)[\)\]]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleanTrack) return null;
+  const cleanArtist = artist.trim().replace(/\s*-\s*Topic$/, '').trim();
+  const headers = { 'User-Agent': 'Down-Play/1.3.0' };
+  const signal = AbortSignal.timeout(4500);
+  if (cleanArtist) {
+    try {
+      const qs = new URLSearchParams({ track_name: cleanTrack, artist_name: cleanArtist });
+      if (durationSecs && durationSecs > 0) qs.set('duration', String(Math.round(durationSecs)));
+      const resp = await fetch(`https://lrclib.net/api/get?${qs.toString()}`, { headers, signal });
+      if (resp.ok) {
+        const data: any = await resp.json();
+        if (typeof data?.syncedLyrics === 'string' && data.syncedLyrics.trim()) {
+          return data.syncedLyrics;
+        }
+      }
+    } catch {}
+  }
+  try {
+    const q = cleanArtist ? `${cleanArtist} ${cleanTrack}` : cleanTrack;
+    const resp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, { headers, signal });
+    if (!resp.ok) return null;
+    const list: any[] = await resp.json();
+    if (!Array.isArray(list)) return null;
+    let bestScore = Infinity;
+    let bestLyrics: string | null = null;
+    for (const rec of list) {
+      const synced = typeof rec?.syncedLyrics === 'string' ? rec.syncedLyrics.trim() : '';
+      if (!synced) continue;
+      const candDur = typeof rec?.duration === 'number' ? rec.duration : undefined;
+      const diff = durationSecs && durationSecs > 0 && candDur && candDur > 0 ? Math.abs(durationSecs - candDur) : 5;
+      if (durationSecs && diff > 15) continue;
+      if (diff < bestScore) {
+        bestScore = diff;
+        bestLyrics = synced;
+      }
+    }
+    return bestLyrics;
+  } catch {
+    return null;
+  }
+}
+
+async function saveAutoLyricsNode(
+  mediaPath: string,
+  track: string,
+  artist: string,
+  durationSecs?: number
+): Promise<string | null> {
+  const lrcPath = mediaPath.replace(/\.[^.]+$/, '') + '.lrc';
+  try {
+    if (fs.existsSync(lrcPath) && fs.statSync(lrcPath).isFile()) return lrcPath;
+  } catch {}
+  let synced = await fetchLrclibSyncedNode(track, artist, durationSecs);
+  if (!synced) {
+    const { subtitles } = discoverSidecarsNode(mediaPath);
+    for (const sub of subtitles) {
+      try {
+        const parsed = parseVttToLrcNode(fs.readFileSync(sub.filePath, 'utf-8'));
+        if (parsed) {
+          synced = parsed;
+          break;
+        }
+      } catch {}
+    }
+  }
+  if (!synced) return null;
+  try {
+    fs.writeFileSync(lrcPath, synced, 'utf-8');
+    return lrcPath;
+  } catch {
+    return null;
+  }
+}
+
 function isValidHttpUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
@@ -415,6 +610,7 @@ function ytDownloaderApiPlugin(): Plugin {
                 duration: data.duration,
                 uploader: data.uploader || 'YouTube',
                 chapters: chapters && chapters.length > 0 ? chapters : undefined,
+                availableSubtitles: parseAvailableSubtitles(data),
                 isPlaylist: false,
                 formats: (data.formats || []).map((f: any) => ({
                   formatId: f.format_id,
@@ -576,6 +772,59 @@ function ytDownloaderApiPlugin(): Plugin {
         });
       });
 
+      // Middleware for /api/sidecars and /api/lyrics
+      server.middlewares.use('/api/sidecars', (req, res) => {
+        if (!checkLocalRequest(req, res, false)) return;
+        const urlObj = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
+        const rawPath = urlObj.searchParams.get('path');
+        res.setHeader('Content-Type', 'application/json');
+        if (!rawPath) {
+          res.end(JSON.stringify({ subtitles: [], lrcUrl: null }));
+          return;
+        }
+        const safePath = resolveWithinAllowedRoots(decodeURIComponent(rawPath));
+        if (!safePath) {
+          res.end(JSON.stringify({ subtitles: [], lrcUrl: null }));
+          return;
+        }
+        const discovered = discoverSidecarsNode(safePath);
+        res.end(JSON.stringify({
+          subtitles: discovered.subtitles.map((s) => ({
+            lang: s.lang,
+            url: `/api/stream?path=${encodeURIComponent(s.filePath)}`
+          })),
+          lrcUrl: discovered.lrcPath ? `/api/stream?path=${encodeURIComponent(discovered.lrcPath)}` : null
+        }));
+      });
+
+      server.middlewares.use('/api/lyrics', async (req, res) => {
+        if (!checkLocalRequest(req, res, false)) return;
+        const urlObj = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
+        const rawPath = urlObj.searchParams.get('path');
+        res.setHeader('Content-Type', 'application/json');
+        if (!rawPath) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ lrcUrl: null }));
+          return;
+        }
+        const safePath = resolveWithinAllowedRoots(decodeURIComponent(rawPath));
+        if (!safePath || !fs.existsSync(safePath)) {
+          res.statusCode = 403;
+          res.end(JSON.stringify({ lrcUrl: null }));
+          return;
+        }
+        const stem = path.basename(safePath, path.extname(safePath)).replace(/_/g, ' ').trim();
+        const splitIdx = stem.indexOf(' - ');
+        const fbArtist = splitIdx > 0 ? stem.slice(0, splitIdx).trim() : '';
+        const fbTrack = splitIdx > 0 ? stem.slice(splitIdx + 3).trim() : stem;
+        const track = (urlObj.searchParams.get('track') || '').trim() || fbTrack;
+        const artist = (urlObj.searchParams.get('artist') || '').trim() || fbArtist;
+        const durRaw = parseFloat(urlObj.searchParams.get('duration') || '');
+        const duration = Number.isFinite(durRaw) && durRaw > 0 ? durRaw : undefined;
+        const saved = await saveAutoLyricsNode(safePath, track, artist, duration);
+        res.end(JSON.stringify({ lrcUrl: saved ? `/api/stream?path=${encodeURIComponent(saved)}` : null }));
+      });
+
       // Middleware for /api/stream (Local video/audio range streaming)
       server.middlewares.use('/api/stream', (req, res) => {
         try {
@@ -610,7 +859,9 @@ function ytDownloaderApiPlugin(): Plugin {
             '.jpg': 'image/jpeg',
             '.jpeg': 'image/jpeg',
             '.png': 'image/png',
-            '.webp': 'image/webp'
+            '.webp': 'image/webp',
+            '.vtt': 'text/vtt; charset=utf-8',
+            '.lrc': 'text/plain; charset=utf-8'
           };
           const contentType = mimeMap[ext];
           if (!contentType) {
@@ -866,7 +1117,8 @@ function ytDownloaderApiPlugin(): Plugin {
               cookiesBrowser,
               clipStart,
               clipEnd,
-              splitChapters
+              splitChapters,
+              subtitleLang
             } = JSON.parse(body);
 
             if (!isValidHttpUrl(url)) {
@@ -922,7 +1174,7 @@ function ytDownloaderApiPlugin(): Plugin {
             const progressTemplate =
               'download:DOWNPLAY_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s';
             const metaPrintTemplate =
-              'before_dl:DOWNPLAY_META:%(categories)j|%(track)s|%(artist)s|%(genre)s|%(channel)s';
+              'before_dl:DOWNPLAY_META:%(categories)j|%(track)s|%(artist)s|%(genre)s|%(channel)s|%(duration)s|%(title)s';
 
             const args = [
               '--no-warnings',
@@ -994,6 +1246,10 @@ function ytDownloaderApiPlugin(): Plugin {
               } else if (codec === 'AV1') {
                 args.push('-S', 'res,fps,vcodec:av01');
               }
+              const validSubLang = validateSubtitleLang(subtitleLang);
+              if (validSubLang) {
+                args.push('--write-subs', '--write-auto-subs', '--sub-langs', validSubLang, '--convert-subs', 'vtt', '--embed-subs');
+              }
             }
 
             args.push('--', url.trim());
@@ -1006,35 +1262,45 @@ function ytDownloaderApiPlugin(): Plugin {
             let streamPass = 0;
             let maxProgress = 0;
             let detectedIsMusic = false;
+            let parsedTrackMeta: { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null = null;
             const isAudio = format === 'audio';
 
-            const parseIsMusicMeta = (line: string): boolean | null => {
+            const parseIsMusicMeta = (line: string): { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null => {
               const marker = 'DOWNPLAY_META:';
               const idx = line.indexOf(marker);
               if (idx === -1) return null;
-              const raw = line.slice(idx + marker.length);
-              const firstPipe = raw.indexOf('|');
-              const catsPart = (firstPipe >= 0 ? raw.slice(0, firstPipe) : raw).trim();
-              const restParts = firstPipe >= 0 ? raw.slice(firstPipe + 1).split('|') : [];
+              const parts = line.slice(idx + marker.length).split('|');
+              const catsPart = (parts[0] || '').trim();
               const isMeaningful = (v?: string) => {
                 const s = (v || '').trim();
                 return Boolean(s) && !/^na$/i.test(s) && !/^none$/i.test(s) && !/^null$/i.test(s);
               };
+              const trackRaw = (parts[1] || '').trim();
+              const artistRaw = (parts[2] || '').trim();
+              const genreRaw = parts[3] || '';
+              const channelRaw = (parts[4] || '').trim();
+              const durVal = parseFloat((parts[5] || '').trim());
+              const durationSecs = Number.isFinite(durVal) && durVal > 0 ? durVal : undefined;
+              const titleRaw = parts.slice(6).join('|').trim();
+              let isMusic = false;
               try {
                 const cats = JSON.parse(catsPart);
                 if (Array.isArray(cats) && cats.some((c) => typeof c === 'string' && c.trim().toLowerCase() === 'music')) {
-                  return true;
+                  isMusic = true;
                 }
               } catch {}
-              const [track, artist, genre, ...channelParts] = restParts;
-              const channel = channelParts.join('|').trim();
-              if (isMeaningful(track) || isMeaningful(artist) || isMeaningful(genre)) {
-                return true;
+              if (!isMusic && (isMeaningful(trackRaw) || isMeaningful(artistRaw) || isMeaningful(genreRaw))) {
+                isMusic = true;
               }
-              if (channel.endsWith(' - Topic') || channel.toLowerCase().endsWith('vevo')) {
-                return true;
+              if (!isMusic && (channelRaw.endsWith(' - Topic') || channelRaw.toLowerCase().endsWith('vevo'))) {
+                isMusic = true;
               }
-              return false;
+              return {
+                isMusic,
+                track: isMeaningful(trackRaw) ? trackRaw : (isMeaningful(titleRaw) ? titleRaw : ''),
+                artist: isMeaningful(artistRaw) ? artistRaw : (isMeaningful(channelRaw) ? channelRaw.replace(/\s*-\s*Topic$/, '').trim() : ''),
+                durationSecs
+              };
             };
 
             proc.on('error', (err) => {
@@ -1055,7 +1321,8 @@ function ytDownloaderApiPlugin(): Plugin {
 
                 const parsedMusic = parseIsMusicMeta(trimmed);
                 if (parsedMusic !== null) {
-                  detectedIsMusic = parsedMusic;
+                  parsedTrackMeta = parsedMusic;
+                  detectedIsMusic = parsedMusic.isMusic;
                   continue;
                 }
 
@@ -1164,11 +1431,53 @@ function ytDownloaderApiPlugin(): Plugin {
               }
             });
 
-            proc.on('close', (code) => {
+            proc.on('close', async (code) => {
               if (code === 0) {
+                const finalPath = savedPath || path.join(targetDir, 'descarga_completada');
+                if (isAudio && savedPath && fs.existsSync(savedPath)) {
+                  const stem = path.basename(savedPath, path.extname(savedPath)).replace(/_/g, ' ').trim();
+                  const trackName = parsedTrackMeta?.track || stem;
+                  const artistName = parsedTrackMeta?.artist || '';
+                  if (trackName) {
+                    const savedLrc = await saveAutoLyricsNode(savedPath, trackName, artistName, parsedTrackMeta?.durationSecs);
+                    if (!savedLrc && ytDlpPath) {
+                      await new Promise<void>((resolveCap) => {
+                        const outTpl = path.join(path.dirname(savedPath), `${path.basename(savedPath, path.extname(savedPath))}.%(ext)s`);
+                        const capArgs = [
+                          '--skip-download', '--write-subs', '--write-auto-subs',
+                          '--sub-langs', 'es,en', '--convert-subs', 'vtt',
+                          '--no-warnings', '--no-playlist', '-o', outTpl,
+                          ...(validCookiesBrowser ? ['--cookies-from-browser', validCookiesBrowser] : []),
+                          '--', url.trim()
+                        ];
+                        const capProc = spawn(ytDlpPath, capArgs, { stdio: 'ignore' });
+                        const timer = setTimeout(() => { try { capProc.kill(); } catch {} resolveCap(); }, 5000);
+                        capProc.on('close', () => {
+                          clearTimeout(timer);
+                          const { subtitles } = discoverSidecarsNode(savedPath);
+                          for (const sub of subtitles) {
+                            try {
+                              const parsed = parseVttToLrcNode(fs.readFileSync(sub.filePath, 'utf-8'));
+                              if (parsed) {
+                                fs.writeFileSync(savedPath.replace(/\.[^.]+$/, '') + '.lrc', parsed, 'utf-8');
+                                break;
+                              }
+                            } catch {}
+                            try { fs.unlinkSync(sub.filePath); } catch {}
+                          }
+                          for (const sub of subtitles) {
+                            try { fs.unlinkSync(sub.filePath); } catch {}
+                          }
+                          resolveCap();
+                        });
+                        capProc.on('error', () => { clearTimeout(timer); resolveCap(); });
+                      });
+                    }
+                  }
+                }
                 sendEvent({
                   type: 'complete',
-                  filePath: savedPath || path.join(targetDir, 'descarga_completada'),
+                  filePath: finalPath,
                   isMusic: isAudio || detectedIsMusic
                 });
               } else {

@@ -1,8 +1,12 @@
 use app_lib::downloader::{
-    META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, build_format_filter, build_format_sort,
-    enrich_yt_dlp_error, find_in_system_path, format_download_section, parse_is_music_meta_line,
-    parse_metadata, parse_progress_line, sanitize_filename, validate_cookies_browser,
-    validate_http_url, validate_speed_limit, validate_sponsorblock_mode,
+    META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
+    enrich_yt_dlp_error, find_in_system_path, format_download_section, parse_metadata,
+    parse_progress_line, parse_track_meta_line, sanitize_filename, validate_cookies_browser,
+    validate_http_url, validate_speed_limit, validate_sponsorblock_mode, validate_subtitle_lang,
+};
+use app_lib::lyrics::{
+    discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
+    save_auto_lyrics_for_file,
 };
 use app_lib::media_protocol::{
     canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
@@ -67,6 +71,19 @@ struct StreamQuery {
 }
 
 #[derive(Deserialize)]
+struct SidecarQuery {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct LyricsQuery {
+    path: String,
+    track: Option<String>,
+    artist: Option<String>,
+    duration: Option<f64>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DownloadRequest {
     url: String,
@@ -82,6 +99,7 @@ struct DownloadRequest {
     clip_start: Option<f64>,
     clip_end: Option<f64>,
     split_chapters: Option<bool>,
+    subtitle_lang: Option<String>,
 }
 
 fn default_downloads_dir() -> PathBuf {
@@ -393,7 +411,24 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             if let Some(sort_order) = build_format_sort(codec) {
                 args.extend(["-S".into(), sort_order.into()]);
             }
+            if let Some(sub_lang) = req.subtitle_lang.as_deref().and_then(validate_subtitle_lang) {
+                args.extend([
+                    "--write-subs".into(),
+                    "--write-auto-subs".into(),
+                    "--sub-langs".into(),
+                    sub_lang,
+                    "--convert-subs".into(),
+                    "vtt".into(),
+                    "--embed-subs".into(),
+                ]);
+            }
         }
+        let url_for_lyrics = clean_url.clone();
+        let cookies_for_lyrics = req
+            .cookies_browser
+            .as_deref()
+            .and_then(validate_cookies_browser)
+            .map(|s| s.to_string());
         args.push("--".to_string());
         args.push(clean_url);
 
@@ -416,12 +451,12 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         let mut last_path = String::new();
         let mut stream_pass: u32 = 0;
         let mut max_progress: f64 = 0.0;
-        let mut detected_is_music: Option<bool> = None;
+        let mut parsed_meta: Option<ParsedTrackMeta> = None;
         if let Some(so) = child.stdout.take() {
             let mut lines = BufReader::new(so).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(is_music_flag) = parse_is_music_meta_line(&line) {
-                    detected_is_music = Some(is_music_flag);
+                if let Some(meta) = parse_track_meta_line(&line) {
+                    parsed_meta = Some(meta);
                     continue;
                 }
                 if line.starts_with("[download] Destination: ") {
@@ -470,6 +505,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                 if let Some(dest) = line
                     .strip_prefix("[download] Destination: ")
                     .or_else(|| line.strip_prefix("[Merger] Merging formats into "))
+                    .or_else(|| line.strip_prefix("[ExtractAudio] Destination: "))
                 {
                     last_path = dest.trim().trim_matches('"').to_string();
                 }
@@ -479,10 +515,56 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         let status = child.wait().await;
         match status {
             Ok(s) if s.success() => {
+                let final_path = if last_path.is_empty() { target_dir } else { last_path };
+                let is_music = is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
+                if is_audio && Path::new(&final_path).is_file() {
+                    let meta = parsed_meta.unwrap_or_else(|| {
+                        let (t, a) = infer_track_artist_from_stem(
+                            Path::new(&final_path)
+                                .file_stem()
+                                .and_then(|st| st.to_str())
+                                .unwrap_or_default(),
+                        );
+                        ParsedTrackMeta {
+                            is_music: true,
+                            track: t,
+                            artist: a,
+                            duration_secs: None,
+                        }
+                    });
+                    let saved_lrc = if !meta.track.trim().is_empty() {
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            save_auto_lyrics_for_file(
+                                Path::new(&final_path),
+                                &meta.track,
+                                &meta.artist,
+                                meta.duration_secs,
+                            ),
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+                    if saved_lrc.is_none() {
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            fetch_yt_captions_fallback(
+                                &yt_dlp,
+                                Path::new(&final_path),
+                                &url_for_lyrics,
+                                cookies_for_lyrics.as_deref(),
+                            ),
+                        )
+                        .await;
+                    }
+                }
                 let payload = serde_json::json!({
                     "type": "complete",
-                    "filePath": if last_path.is_empty() { target_dir } else { last_path },
-                    "isMusic": is_audio || detected_is_music.unwrap_or(false)
+                    "filePath": final_path,
+                    "isMusic": is_music
                 });
                 let _ = tx
                     .send(Ok(Event::default().data(payload.to_string())))
@@ -674,6 +756,86 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
         .unwrap_or_default()
 }
 
+fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.as_bytes() {
+        let ch = *byte as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn stream_url_for_path(path: &Path) -> String {
+    let encoded = encode_query_component(&path.to_string_lossy());
+    format!("/api/stream?path={encoded}")
+}
+
+async fn sidecars(Query(q): Query<SidecarQuery>) -> impl IntoResponse {
+    let Some(canonical) = canonicalize_within_allowed_roots(Path::new(&q.path)) else {
+        return Json(serde_json::json!({ "subtitles": [], "lrcUrl": null }));
+    };
+    let discovered = discover_sidecars(&canonical);
+    let subtitles: Vec<serde_json::Value> = discovered
+        .subtitles
+        .into_iter()
+        .map(|(lang, p)| {
+            serde_json::json!({
+                "lang": lang,
+                "url": stream_url_for_path(&p),
+            })
+        })
+        .collect();
+    let lrc_url = discovered.lrc.map(|p| stream_url_for_path(&p));
+    Json(serde_json::json!({
+        "subtitles": subtitles,
+        "lrcUrl": lrc_url,
+    }))
+}
+
+async fn lyrics_for_file(Query(q): Query<LyricsQuery>) -> Response {
+    let Some(canonical) = canonicalize_within_allowed_roots(Path::new(&q.path)) else {
+        return (StatusCode::FORBIDDEN, "Access denied").into_response();
+    };
+    if !canonical.is_file() {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    }
+    let existing = canonical.with_extension("lrc");
+    if existing.is_file() {
+        return Json(serde_json::json!({ "lrcUrl": stream_url_for_path(&existing) })).into_response();
+    }
+    let (fb_track, fb_artist) = infer_track_artist_from_stem(
+        canonical
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default(),
+    );
+    let track = q
+        .track
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fb_track);
+    let artist = q
+        .artist
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fb_artist);
+    if track.is_empty() {
+        return Json(serde_json::json!({ "lrcUrl": null })).into_response();
+    }
+    let saved = tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        save_auto_lyrics_for_file(&canonical, &track, &artist, q.duration),
+    )
+    .await
+    .ok()
+    .flatten();
+    Json(serde_json::json!({ "lrcUrl": saved.map(|p| stream_url_for_path(&p)) })).into_response()
+}
+
 #[tokio::main]
 async fn main() {
     let dl_dir = default_downloads_dir();
@@ -700,6 +862,8 @@ async fn main() {
         .route("/api/download", post(download))
         .route("/api/library", get(library))
         .route("/api/stream", get(stream))
+        .route("/api/sidecars", get(sidecars))
+        .route("/api/lyrics", get(lyrics_for_file))
         .layer(middleware::from_fn(security_guard))
         .layer(cors);
 

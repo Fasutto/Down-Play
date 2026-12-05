@@ -17,10 +17,12 @@ import {
   SkipBack,
   SkipForward,
   Music,
-  X
+  X,
+  Subtitles
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { ResumePlaybackMode } from '../types';
+import { PlatformService, SidecarSubtitle } from '../services/platform';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
 import {
   loadPlaybackPosition,
@@ -40,6 +42,7 @@ export interface ResumePromptBridge {
 
 interface CustomVideoPlayerProps {
   src: string;
+  filePath?: string;
   title?: string;
   poster?: string;
   mediaKey?: string;
@@ -78,6 +81,7 @@ const FRAME_STEP_SECONDS = 1 / 30;
 
 export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
+  filePath,
   title,
   poster,
   mediaKey,
@@ -214,6 +218,76 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [isPipActive, setIsPipActive] = useState<boolean>(false);
   const [isPipSupported, setIsPipSupported] = useState<boolean>(true);
   const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
+  const [availableSubs, setAvailableSubs] = useState<SidecarSubtitle[]>([]);
+  const [selectedSubLang, setSelectedSubLang] = useState<string>('');
+  const [subBlobUrl, setSubBlobUrl] = useState<string | null>(null);
+  const [showCcMenu, setShowCcMenu] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    setAvailableSubs([]);
+    setSelectedSubLang('');
+    setShowCcMenu(false);
+    if (isAudio || !filePath) return;
+
+    PlatformService.getSidecarMedia(filePath).then((info) => {
+      if (!active) return;
+      const subs = info.subtitles || [];
+      setAvailableSubs(subs);
+      if (subs.length > 0) {
+        setSelectedSubLang(subs[0].lang);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [filePath, isAudio]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    if (!selectedSubLang) {
+      setSubBlobUrl(null);
+      return;
+    }
+    const target = availableSubs.find((s) => s.lang === selectedSubLang);
+    if (!target) {
+      setSubBlobUrl(null);
+      return;
+    }
+
+    fetch(target.url)
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((vttText) => {
+        if (cancelled || !vttText.trim()) {
+          if (!cancelled) setSubBlobUrl(null);
+          return;
+        }
+        const blob = new Blob([vttText], { type: 'text/vtt;charset=utf-8' });
+        createdUrl = URL.createObjectURL(blob);
+        setSubBlobUrl(createdUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setSubBlobUrl(null);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [selectedSubLang, availableSubs]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !video.textTracks || video.textTracks.length === 0) return;
+    for (let i = 0; i < video.textTracks.length; i++) {
+      video.textTracks[i].mode = subBlobUrl && selectedSubLang ? 'showing' : 'disabled';
+    }
+  }, [subBlobUrl, selectedSubLang]);
 
   // Feedback visual central (Flash action indicator para acciones secundarias: adelantar, atrasar, volumen, pip)
   const [actionFeedback, setActionFeedback] = useState<{
@@ -733,7 +807,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       onMouseMove={resetHideTimer}
       onMouseEnter={resetHideTimer}
       onMouseLeave={() => {
-        if (isPlaying && !showSpeedMenu) setShowControls(false);
+        if (isPlaying && !showSpeedMenu && !showCcMenu) setShowControls(false);
       }}
       className={`dark-surface relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
         !showControls && isPlaying ? 'cursor-none' : 'cursor-default'
@@ -780,7 +854,18 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           setHasError(true);
         }}
         className={isAudio ? 'hidden' : 'w-full h-full object-contain pointer-events-none'}
-      />
+      >
+        {!isAudio && subBlobUrl && selectedSubLang && (
+          <track
+            key={`${selectedSubLang}_${subBlobUrl}`}
+            kind="subtitles"
+            src={subBlobUrl}
+            srcLang={selectedSubLang}
+            label={selectedSubLang}
+            default
+          />
+        )}
+      </video>
 
       {/* Vista de miniatura cuando el archivo maximizado es audio */}
       {isAudio && !hasError && (
@@ -1095,8 +1180,66 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             </div>
           </div>
 
-          {/* Grupo Derecho: Selector de Velocidad, Picture-in-Picture, Pantalla Completa */}
+          {/* Grupo Derecho: Subtítulos CC, Selector de Velocidad, Picture-in-Picture, Pantalla Completa */}
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Selector de Subtítulos (CC) */}
+            {!isAudio && availableSubs.length > 0 && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCcMenu((v) => !v);
+                    setShowSpeedMenu(false);
+                  }}
+                  className={`px-2.5 h-8 rounded-lg text-xs font-mono font-semibold flex items-center gap-1 transition-all border ${
+                    selectedSubLang
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
+                  }`}
+                  title={t.player.ccTitle}
+                >
+                  <Subtitles className="w-3.5 h-3.5" />
+                  <span>CC</span>
+                </button>
+
+                {showCcMenu && (
+                  <div className="absolute bottom-10 right-0 py-1.5 px-1 bg-[#101726]/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-xl z-50 flex flex-col gap-0.5 min-w-[110px] max-h-52 overflow-y-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSubLang('');
+                        setShowCcMenu(false);
+                      }}
+                      className={`px-3 py-1.5 text-xs text-left rounded-lg transition-colors ${
+                        !selectedSubLang
+                          ? 'bg-rose-600 text-white font-bold'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      {t.player.ccOff}
+                    </button>
+                    {availableSubs.map((sub) => (
+                      <button
+                        key={sub.lang}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSubLang(sub.lang);
+                          setShowCcMenu(false);
+                        }}
+                        className={`px-3 py-1.5 text-xs text-left rounded-lg transition-colors font-mono ${
+                          selectedSubLang === sub.lang
+                            ? 'bg-rose-600 text-white font-bold'
+                            : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {sub.lang}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Selector de Velocidad */}
             <div className="relative">
               <button

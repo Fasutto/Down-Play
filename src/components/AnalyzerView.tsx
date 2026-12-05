@@ -55,6 +55,7 @@ interface AnalyzerViewProps {
     clipStart?: number;
     clipEnd?: number;
     splitChapters?: boolean;
+    subtitleLang?: string;
     outputSubdir?: string;
   }) => void;
   onAddPlaylistDownloads: (options: {
@@ -106,11 +107,13 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [clipEndInput, setClipEndInput] = useState('0:00');
   const [trimError, setTrimError] = useState<string | null>(null);
   const [splitChapters, setSplitChapters] = useState(false);
+  const [subtitleLang, setSubtitleLang] = useState<string>('');
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
   const playlistEntries = metadata?.entries || [];
   const chapters = metadata?.chapters || [];
+  const availableSubtitles = metadata?.availableSubtitles || [];
 
   const codecOptions: { value: VideoCodec; label: string }[] = [
     { value: 'H264', label: t.analyzer.codecH264 },
@@ -143,6 +146,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     setTrimEnabled(false);
     setTrimError(null);
     setSplitChapters(false);
+    setSubtitleLang('');
     setClipStartInput('0:00');
     setClipEndInput(formatSecondsToTimestamp(metadata?.duration || 0));
   }, [metadata?.id, metadata?.duration]);
@@ -278,6 +282,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       clipStart,
       clipEnd,
       splitChapters: splitChapters && chapters.length > 1 ? true : undefined,
+      subtitleLang: (format || 'video') === 'video' && subtitleLang ? subtitleLang : undefined,
       outputSubdir: chapterSubdir
     });
   };
@@ -652,6 +657,27 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     {codecOptions.map((c) => (
                       <option key={c.value} value={c.value} className="bg-[#12141c] text-white">
                         {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Subtítulos (solo video individual con subtítulos disponibles) */}
+              {!isPlaylist && activeFormat === 'video' && availableSubtitles.length > 0 && (
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-slate-300">{t.analyzer.subtitlesLabel}</label>
+                  <select
+                    value={subtitleLang}
+                    onChange={(e) => setSubtitleLang(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
+                  >
+                    <option value="" className="bg-[#12141c] text-white">
+                      {t.analyzer.subtitlesNone}
+                    </option>
+                    {availableSubtitles.map((lang) => (
+                      <option key={lang} value={lang} className="bg-[#12141c] text-white font-mono">
+                        {lang}
                       </option>
                     ))}
                   </select>

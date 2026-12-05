@@ -1,4 +1,5 @@
 pub mod downloader;
+pub mod lyrics;
 pub mod media_protocol;
 
 use downloader::{DownloadOptions, EngineStatus, VideoMetadata};
@@ -248,6 +249,93 @@ fn open_media_file(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("No se pudo abrir el archivo con el reproductor del sistema: {e}"))
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SidecarSubtitleItem {
+    lang: String,
+    url: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SidecarMediaInfo {
+    subtitles: Vec<SidecarSubtitleItem>,
+    lrc_url: Option<String>,
+}
+
+#[tauri::command]
+fn find_sidecar_media(file_path: String) -> Result<SidecarMediaInfo, String> {
+    let p = Path::new(&file_path);
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(p) else {
+        return Ok(SidecarMediaInfo {
+            subtitles: Vec::new(),
+            lrc_url: None,
+        });
+    };
+    let discovered = lyrics::discover_sidecars(&canonical);
+    let subtitles = discovered
+        .subtitles
+        .into_iter()
+        .map(|(lang, sub_path)| SidecarSubtitleItem {
+            lang,
+            url: media_protocol::to_local_media_url(&sub_path),
+        })
+        .collect();
+    let lrc_url = discovered
+        .lrc
+        .map(|lrc_path| media_protocol::to_local_media_url(&lrc_path));
+    Ok(SidecarMediaInfo { subtitles, lrc_url })
+}
+
+#[tauri::command]
+async fn fetch_lyrics_for_file(
+    file_path: String,
+    track: Option<String>,
+    artist: Option<String>,
+    duration: Option<f64>,
+) -> Result<Option<String>, String> {
+    let p = Path::new(&file_path);
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(p) else {
+        return Err("El archivo está fuera de las carpetas multimedia autorizadas o no existe.".to_string());
+    };
+    if !canonical.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    let lrc_existing = canonical.with_extension("lrc");
+    if lrc_existing.is_file() {
+        return Ok(Some(media_protocol::to_local_media_url(&lrc_existing)));
+    }
+
+    let (fallback_track, fallback_artist) = lyrics::infer_track_artist_from_stem(
+        canonical
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default(),
+    );
+    let resolved_track = track
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_track);
+    let resolved_artist = artist
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_artist);
+
+    if resolved_track.is_empty() {
+        return Ok(None);
+    }
+
+    let saved = tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        lyrics::save_auto_lyrics_for_file(&canonical, &resolved_track, &resolved_artist, duration),
+    )
+    .await
+    .ok()
+    .flatten();
+
+    Ok(saved.map(|path| media_protocol::to_local_media_url(&path)))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -262,7 +350,9 @@ pub fn run() {
             get_default_dir,
             scan_library_folder,
             update_yt_dlp,
-            open_media_file
+            open_media_file,
+            find_sidecar_media,
+            fetch_lyrics_for_file
         ])
         .setup(|app| {
             if let Ok(dl_dir) = app.path().download_dir() {

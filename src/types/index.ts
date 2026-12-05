@@ -31,6 +31,7 @@ export interface VideoMetadata {
   contentId?: string;
   tags?: string[];
   chapters?: VideoChapter[];
+  availableSubtitles?: string[];
   isPlaylist?: boolean;
   entries?: PlaylistEntry[];
   formats?: {
@@ -66,6 +67,7 @@ export interface DownloadTask {
   clipStart?: number;
   clipEnd?: number;
   splitChapters?: boolean;
+  subtitleLang?: string;
   stage?: 'downloading' | 'merging';
   status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
   progress: number;
