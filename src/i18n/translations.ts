@@ -84,6 +84,8 @@ export interface TranslationSchema {
     splitChaptersHint: string;
     subtitlesLabel: string;
     subtitlesNone: string;
+    subtitlesSelectAll: string;
+    playlistSubtitlesAll: string;
     batchDetectedTitle: (count: number) => string;
     batchQueueAll: (count: number) => string;
     batchClear: string;
@@ -199,7 +201,22 @@ export interface TranslationSchema {
     lyricsClickToSeek: string;
     lyricsFullscreenTitle: string;
     lyricsExitFullscreenTitle: string;
-  };
+    settingsTitle: string;
+    subtitlesMenuLabel: string;
+    speedMenuLabel: string;
+    qualityMenuLabel: string;
+    subOptionsBtn: string;
+    subNoTracks: string;
+    subFontFamily: string;
+    subFontColor: string;
+    subFontSize: string;
+    subBgColor: string;
+    subBgOpacity: string;
+    subWindowColor: string;
+    subWindowOpacity: string;
+    subEdgeStyle: string;
+    subFontOpacity: string;
+    subReset: string;  };
   settings: {
     appearanceTitle: string;
     appearanceLightActive: string;
@@ -394,6 +411,8 @@ export const translations: Record<Language, TranslationSchema> = {
       splitChaptersHint: 'Guarda cada capítulo como un archivo separado en una subcarpeta.',
       subtitlesLabel: 'Subtítulos',
       subtitlesNone: 'Sin subtítulos',
+      subtitlesSelectAll: 'Seleccionar todos',
+      playlistSubtitlesAll: 'Todos disponibles',
       batchDetectedTitle: (count) => `Lote detectado (${count} enlaces)`,
       batchQueueAll: (count) => `Poner los ${count} enlaces en cola`,
       batchClear: 'Descartar lote',
@@ -510,7 +529,22 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsClickToSeek: 'Haz clic en un verso para saltar',
       lyricsFullscreenTitle: 'Letra en pantalla completa (F)',
       lyricsExitFullscreenTitle: 'Salir de pantalla completa (Esc)',
-    },
+      settingsTitle: 'Configuración',
+      subtitlesMenuLabel: 'Subtítulos',
+      speedMenuLabel: 'Velocidad de reproducción',
+      qualityMenuLabel: 'Calidad',
+      subOptionsBtn: 'Opciones',
+      subNoTracks: 'Sin subtítulos disponibles',
+      subFontFamily: 'Familia de fuentes',
+      subFontColor: 'Color de fuente',
+      subFontSize: 'Tamaño de fuente',
+      subBgColor: 'Color de fondo',
+      subBgOpacity: 'Opacidad de fondo',
+      subWindowColor: 'Color de ventana',
+      subWindowOpacity: 'Opacidad de ventana',
+      subEdgeStyle: 'Estilo de borde',
+      subFontOpacity: 'Opacidad de fuente',
+      subReset: 'Restablecer',    },
     settings: {
       appearanceTitle: 'Apariencia',
       appearanceLightActive: 'Modo Claro activo',
@@ -706,6 +740,8 @@ export const translations: Record<Language, TranslationSchema> = {
       splitChaptersHint: 'Saves each chapter as its own numbered file in a subfolder.',
       subtitlesLabel: 'Subtitles',
       subtitlesNone: 'No subtitles',
+      subtitlesSelectAll: 'Select all',
+      playlistSubtitlesAll: 'All available',
       batchDetectedTitle: (count) => `Batch detected (${count} links)`,
       batchQueueAll: (count) => `Queue all ${count} links`,
       batchClear: 'Clear batch',
@@ -822,7 +858,22 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsClickToSeek: 'Click any line to seek',
       lyricsFullscreenTitle: 'Fullscreen lyrics (F)',
       lyricsExitFullscreenTitle: 'Exit fullscreen (Esc)',
-    },
+      settingsTitle: 'Settings',
+      subtitlesMenuLabel: 'Subtitles/CC',
+      speedMenuLabel: 'Playback speed',
+      qualityMenuLabel: 'Quality',
+      subOptionsBtn: 'Options',
+      subNoTracks: 'No subtitles available',
+      subFontFamily: 'Font family',
+      subFontColor: 'Font color',
+      subFontSize: 'Font size',
+      subBgColor: 'Background color',
+      subBgOpacity: 'Background opacity',
+      subWindowColor: 'Window color',
+      subWindowOpacity: 'Window opacity',
+      subEdgeStyle: 'Character edge style',
+      subFontOpacity: 'Font opacity',
+      subReset: 'Reset',    },
     settings: {
       appearanceTitle: 'Appearance',
       appearanceLightActive: 'Light Mode active',

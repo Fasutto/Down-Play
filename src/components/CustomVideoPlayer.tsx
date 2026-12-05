@@ -19,9 +19,34 @@ import {
   Music,
   X,
   Subtitles,
-  Mic2
+  Mic2,
+  Settings,
+  ChevronRight,
+  ChevronLeft,
+  Check
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import {
+  VttCue,
+  SubtitleStyleConfig,
+  DEFAULT_SUBTITLE_STYLE,
+  SUB_COLOR_HEX,
+  SUB_COLOR_OPTIONS,
+  SUB_FONT_FAMILY_OPTIONS,
+  SUB_FONT_SIZE_OPTIONS,
+  SUB_OPACITY_OPTIONS,
+  SUB_FONT_OPACITY_OPTIONS,
+  SUB_EDGE_OPTIONS,
+  parseVttCues,
+  loadSubtitleStyle,
+  saveSubtitleStyle,
+  hexToRgba,
+  getFontFamilyCss,
+  getEdgeTextShadow,
+  formatSubtitleLangLabel,
+  loadSavedSubtitleState,
+  saveSubtitleState
+} from '../utils/subtitleStyle';
 import { ResumePlaybackMode } from '../types';
 import { PlatformService, SidecarSubtitle } from '../services/platform';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
@@ -127,7 +152,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   useEffect(() => {
     if (!isAudio) {
       setShowAudioLyrics(false);
-    } else if (prevMinimizedRef.current && !isMinimized && initialShowLyrics) {
+    } else if (prevMinimizedRef.current && !isMinimized && initialShowLyrics && !document.pictureInPictureElement) {
       setShowAudioLyrics(true);
     }
     prevMinimizedRef.current = isMinimized;
@@ -245,17 +270,98 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isPipActive, setIsPipActive] = useState<boolean>(false);
   const [isPipSupported, setIsPipSupported] = useState<boolean>(true);
-  const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
+type SettingsMenuView =
+  | null
+  | 'main'
+  | 'subtitles'
+  | 'speed'
+  | 'sub-options'
+  | 'sub-opt:fontFamily'
+  | 'sub-opt:fontColor'
+  | 'sub-opt:fontSize'
+  | 'sub-opt:bgColor'
+  | 'sub-opt:bgOpacity'
+  | 'sub-opt:windowColor'
+  | 'sub-opt:windowOpacity'
+  | 'sub-opt:edgeStyle'
+  | 'sub-opt:fontOpacity';
+
+  const [settingsView, setSettingsView] = useState<SettingsMenuView>(null);
   const [availableSubs, setAvailableSubs] = useState<SidecarSubtitle[]>([]);
   const [selectedSubLang, setSelectedSubLang] = useState<string>('');
-  const [subBlobUrl, setSubBlobUrl] = useState<string | null>(null);
-  const [showCcMenu, setShowCcMenu] = useState<boolean>(false);
+  const lastSubLangRef = useRef<string>('');
+  const [subCues, setSubCues] = useState<VttCue[]>([]);
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(loadSubtitleStyle);
+  const [dragSubPos, setDragSubPos] = useState<{ x: number; y: number } | null>(null);
+  const subBoxRef = useRef<HTMLDivElement | null>(null);
+  const [videoResolution, setVideoResolution] = useState<string>('');
+
+  const updateSubtitleStyle = useCallback((patch: Partial<SubtitleStyleConfig>) => {
+    setSubtitleStyle((prev) => {
+      const next = { ...prev, ...patch };
+      saveSubtitleStyle(next);
+      return next;
+    });
+  }, []);
+
+  const applySubtitleSelection = useCallback((lang: string) => {
+    setSelectedSubLang(lang);
+    if (lang) {
+      lastSubLangRef.current = lang;
+    }
+    saveSubtitleState({
+      enabled: Boolean(lang),
+      preferredLang: lang || lastSubLangRef.current
+    });
+  }, []);
+
+  const handleSubtitlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    const boxRect = subBoxRef.current?.getBoundingClientRect();
+    if (!containerRect || !boxRect || containerRect.width <= 0 || containerRect.height <= 0) return;
+
+    const offsetX = e.clientX - (boxRect.left + boxRect.width / 2);
+    const offsetY = e.clientY - (boxRect.top + boxRect.height / 2);
+    const halfW = Math.min(48, ((boxRect.width / 2) / containerRect.width) * 100 + 1.5);
+    const halfH = Math.min(48, ((boxRect.height / 2) / containerRect.height) * 100 + 1.5);
+    let latestPos: { x: number; y: number } | null = null;
+
+    const onMove = (ev: PointerEvent) => {
+      const rawX = ((ev.clientX - offsetX - containerRect.left) / containerRect.width) * 100;
+      const rawY = ((ev.clientY - offsetY - containerRect.top) / containerRect.height) * 100;
+      const x = Math.max(halfW, Math.min(100 - halfW, rawX));
+      const y = Math.max(halfH, Math.min(100 - halfH, rawY));
+      latestPos = { x, y };
+      setDragSubPos({ x, y });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setDragSubPos(null);
+      if (latestPos) {
+        updateSubtitleStyle({
+          posX: Math.round(latestPos.x * 10) / 10,
+          posY: Math.round(latestPos.y * 10) / 10
+        });
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }, [updateSubtitleStyle]);
 
   useEffect(() => {
     let active = true;
     setAvailableSubs([]);
     setSelectedSubLang('');
-    setShowCcMenu(false);
+    lastSubLangRef.current = '';
+    setSettingsView(null);
+    setVideoResolution('');
     if (isAudio || !filePath) return;
 
     PlatformService.getSidecarMedia(filePath).then((info) => {
@@ -263,7 +369,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       const subs = info.subtitles || [];
       setAvailableSubs(subs);
       if (subs.length > 0) {
-        setSelectedSubLang(subs[0].lang);
+        const saved = loadSavedSubtitleState();
+        const pref = saved.preferredLang.trim().toLowerCase();
+        const prefPrimary = pref.split(/[-_]/)[0];
+        const matched =
+          (pref && subs.find((s) => s.lang.toLowerCase() === pref)) ||
+          (prefPrimary && subs.find((s) => s.lang.toLowerCase().split(/[-_]/)[0] === prefPrimary)) ||
+          subs[0];
+        lastSubLangRef.current = matched.lang;
+        if (saved.enabled) {
+          setSelectedSubLang(matched.lang);
+        }
       }
     });
 
@@ -274,48 +390,31 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   useEffect(() => {
     let cancelled = false;
-    let createdUrl: string | null = null;
-
     if (!selectedSubLang) {
-      setSubBlobUrl(null);
+      setSubCues([]);
       return;
     }
+    lastSubLangRef.current = selectedSubLang;
     const target = availableSubs.find((s) => s.lang === selectedSubLang);
     if (!target) {
-      setSubBlobUrl(null);
+      setSubCues([]);
       return;
     }
 
     fetch(target.url)
       .then((res) => (res.ok ? res.text() : ''))
       .then((vttText) => {
-        if (cancelled || !vttText.trim()) {
-          if (!cancelled) setSubBlobUrl(null);
-          return;
-        }
-        const blob = new Blob([vttText], { type: 'text/vtt;charset=utf-8' });
-        createdUrl = URL.createObjectURL(blob);
-        setSubBlobUrl(createdUrl);
+        if (cancelled) return;
+        setSubCues(vttText.trim() ? parseVttCues(vttText) : []);
       })
       .catch(() => {
-        if (!cancelled) setSubBlobUrl(null);
+        if (!cancelled) setSubCues([]);
       });
 
     return () => {
       cancelled = true;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
-      }
     };
   }, [selectedSubLang, availableSubs]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !video.textTracks || video.textTracks.length === 0) return;
-    for (let i = 0; i < video.textTracks.length; i++) {
-      video.textTracks[i].mode = subBlobUrl && selectedSubLang ? 'showing' : 'disabled';
-    }
-  }, [subBlobUrl, selectedSubLang]);
 
   // Feedback visual central (Flash action indicator para acciones secundarias: adelantar, atrasar, volumen, pip)
   const [actionFeedback, setActionFeedback] = useState<{
@@ -361,12 +460,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (hideControlsTimerRef.current) {
       clearTimeout(hideControlsTimerRef.current);
     }
-    if (isPlaying && !isDraggingTimeline && !showSpeedMenu) {
+    if (isPlaying && !isDraggingTimeline && settingsView === null) {
       hideControlsTimerRef.current = setTimeout(() => {
         setShowControls(false);
       }, 2500);
     }
-  }, [isPlaying, isDraggingTimeline, showSpeedMenu]);
+  }, [isPlaying, isDraggingTimeline, settingsView]);
 
   useEffect(() => {
     resetHideTimer();
@@ -542,6 +641,25 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   const effectiveSrc = isAudio && audioPipSrc ? audioPipSrc : src;
 
+  const audioPipInflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
+
+  const getOrPrepareAudioPip = useCallback((path: string): Promise<string | null> => {
+    const cached = audioPipCacheRef.current.get(path);
+    if (cached) return Promise.resolve(cached);
+    const inflight = audioPipInflightRef.current.get(path);
+    if (inflight) return inflight;
+    const promise = PlatformService.prepareAudioPipVideo(path)
+      .then((url) => {
+        if (url) audioPipCacheRef.current.set(path, url);
+        return url;
+      })
+      .finally(() => {
+        audioPipInflightRef.current.delete(path);
+      });
+    audioPipInflightRef.current.set(path, promise);
+    return promise;
+  }, []);
+
   useEffect(() => {
     if (!isAudio || !filePath) {
       setAudioPipSrc(null);
@@ -554,9 +672,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     }
     setAudioPipSrc(null);
     let cancelled = false;
-    PlatformService.prepareAudioPipVideo(filePath).then((url) => {
+    getOrPrepareAudioPip(filePath).then((url) => {
       if (cancelled || !url) return;
-      audioPipCacheRef.current.set(filePath, url);
       const vid = videoRef.current;
       if (vid && (document.pictureInPictureElement === vid || isPipActive)) {
         pendingSwapRef.current = { time: vid.currentTime || 0, play: !vid.paused };
@@ -566,7 +683,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isAudio, filePath, src]);
+  }, [isAudio, filePath, src, getOrPrepareAudioPip]);
 
   // Función Picture-in-Picture (single-<video> native PiP with cached MP4 cover for audio)
   const togglePictureInPicture = async () => {
@@ -585,35 +702,58 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
       if (isAudio) {
         if (showAudioLyrics) setShowAudioLyrics(false);
-        const pipUrl =
-          (filePath && audioPipCacheRef.current.get(filePath)) ||
-          (filePath ? await PlatformService.prepareAudioPipVideo(filePath) : null);
+        const pipUrl = filePath ? await getOrPrepareAudioPip(filePath) : null;
 
         if (pipUrl && filePath) {
           audioPipCacheRef.current.set(filePath, pipUrl);
+          let loadedOk = true;
           if (audioPipSrc !== pipUrl) {
             pendingSwapRef.current = { time: video.currentTime || 0, play: !video.paused };
             setAudioPipSrc(pipUrl);
-            await new Promise<void>((resolve) => {
+            loadedOk = await new Promise<boolean>((resolve) => {
               let done = false;
-              const finish = () => {
+              const cleanup = () => {
+                video.removeEventListener('loadedmetadata', onOk);
+                video.removeEventListener('error', onErr);
+              };
+              const onOk = () => {
                 if (done) return;
                 done = true;
-                video.removeEventListener('loadedmetadata', finish);
-                resolve();
+                cleanup();
+                resolve(true);
               };
-              video.addEventListener('loadedmetadata', finish);
-              setTimeout(finish, 3000);
+              const onErr = () => {
+                if (done) return;
+                done = true;
+                cleanup();
+                resolve(false);
+              };
+              video.addEventListener('loadedmetadata', onOk);
+              video.addEventListener('error', onErr);
+              setTimeout(() => {
+                if (done) return;
+                done = true;
+                cleanup();
+                resolve(false);
+              }, 3000);
               video.src = pipUrl;
               video.load();
             });
           }
-          if (video.requestPictureInPicture) {
+          if (loadedOk && !video.error && video.requestPictureInPicture) {
             await video.requestPictureInPicture();
             setIsPipActive(true);
             triggerFeedback('pip', t.player.pipLabel);
+            resetHideTimer();
+            return;
           }
-        } else {
+          audioPipCacheRef.current.delete(filePath);
+          setAudioPipSrc(null);
+          setHasError(false);
+          video.src = src;
+          video.load();
+        }
+        {
           const canvas = pipCanvasRef.current;
           const pipVid = pipVideoRef.current;
           if (!canvas || !pipVid || typeof canvas.captureStream !== 'function') return;
@@ -661,7 +801,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (!video) return;
     video.playbackRate = rate;
     setPlaybackRate(rate);
-    setShowSpeedMenu(false);
+    setSettingsView(null);
     resetHideTimer();
   }, [resetHideTimer]);
 
@@ -723,6 +863,10 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     video.muted = isMuted;
     const total = video.duration || 0;
     setDuration(total);
+    if (video.videoHeight > 0) {
+      const h = video.videoHeight;
+      setVideoResolution(h >= 2160 ? `${h}p (4K)` : `${h}p`);
+    }
 
     if (pendingSwapRef.current) {
       const pending = pendingSwapRef.current;
@@ -817,8 +961,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   // Doble click para adelantar/atrasar y clic para reproducir/pausar
   const handleVideoClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    // Si se hizo click en los controles, no actuar
     if ((e.target as HTMLElement).closest('.player-controls-bar')) return;
+    if (settingsView !== null) {
+      setSettingsView(null);
+      return;
+    }
     togglePlay();
   };
 
@@ -927,19 +1074,37 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           e.preventDefault();
           toggleFullscreen();
           break;
+        case 'c': {
+          if (e.ctrlKey || e.metaKey || e.altKey || isAudio || availableSubs.length === 0) break;
+          e.preventDefault();
+          if (selectedSubLang) {
+            applySubtitleSelection('');
+          } else {
+            const candidate = lastSubLangRef.current && availableSubs.some((s) => s.lang === lastSubLangRef.current)
+              ? lastSubLangRef.current
+              : availableSubs[0]?.lang || '';
+            if (candidate) {
+              applySubtitleSelection(candidate);
+            }
+          }
+          break;
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isMinimized, togglePlay, toggleMute, handleResumeContinue, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported, isAudio]);
+  }, [isMinimized, togglePlay, toggleMute, handleResumeContinue, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported, isAudio, availableSubs, selectedSubLang]);
 
   // Sincronizar Picture-in-Picture events del elemento video
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    const onEnterPip = () => setIsPipActive(true);
+    const onEnterPip = () => {
+      setIsPipActive(true);
+      setShowAudioLyrics(false);
+    };
     const onLeavePip = () => {
       setIsPipActive(false);
       if (!video.paused) {
@@ -1022,7 +1187,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       onMouseMove={resetHideTimer}
       onMouseEnter={resetHideTimer}
       onMouseLeave={() => {
-        if (isPlaying && !showSpeedMenu && !showCcMenu) setShowControls(false);
+        if (isPlaying && settingsView === null) setShowControls(false);
       }}
       className={`dark-surface relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
         !showControls && isPlaying ? 'cursor-none' : 'cursor-default'
@@ -1064,23 +1229,94 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           if (onEnded) onEnded();
         }}
         onError={() => {
+          if (audioPipSrc) {
+            if (filePath) audioPipCacheRef.current.delete(filePath);
+            setAudioPipSrc(null);
+            setHasError(false);
+            setIsBuffering(false);
+            return;
+          }
           setIsBuffering(false);
           setIsPlaying(false);
           setHasError(true);
         }}
         className={isAudio ? 'w-px h-px opacity-0 pointer-events-none absolute' : 'w-full h-full object-contain pointer-events-none'}
       >
-        {!isAudio && subBlobUrl && selectedSubLang && (
-          <track
-            key={`${selectedSubLang}_${subBlobUrl}`}
-            kind="subtitles"
-            src={subBlobUrl}
-            srcLang={selectedSubLang}
-            label={selectedSubLang}
-            default
-          />
-        )}
       </video>
+
+      {/* Custom YouTube-style Subtitle Overlay */}
+      {!isAudio && selectedSubLang && subCues.length > 0 && (() => {
+        const activeCues = subCues.filter((c) => currentTime >= c.start && currentTime <= c.end);
+        if (activeCues.length === 0) return null;
+        const winBg = hexToRgba(SUB_COLOR_HEX[subtitleStyle.windowColor], subtitleStyle.windowOpacity);
+        const cueBg = hexToRgba(SUB_COLOR_HEX[subtitleStyle.bgColor], subtitleStyle.bgOpacity);
+        const textCol = hexToRgba(SUB_COLOR_HEX[subtitleStyle.fontColor], subtitleStyle.fontOpacity);
+        const fontPx = Math.round((isFullscreen ? 24 : 16) * (subtitleStyle.fontSize / 100));
+        const activePos = dragSubPos ?? (subtitleStyle.posX != null && subtitleStyle.posY != null
+          ? { x: subtitleStyle.posX, y: subtitleStyle.posY }
+          : null);
+        let effectiveY = activePos?.y;
+        if (activePos && !dragSubPos && (showControls || !isPlaying)) {
+          const containerH = containerRef.current?.clientHeight || 0;
+          const boxH = subBoxRef.current?.offsetHeight || 40;
+          const maxSafeY = containerH > 0
+            ? Math.max(10, ((containerH - 96 - boxH / 2) / containerH) * 100)
+            : 76;
+          effectiveY = Math.min(activePos.y, maxSafeY);
+        }
+        return (
+          <div
+            ref={subBoxRef}
+            onPointerDown={handleSubtitlePointerDown}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              updateSubtitleStyle({ posX: undefined, posY: undefined });
+            }}
+            className={`absolute z-20 max-w-[85%] text-center px-3 py-1.5 rounded-lg pointer-events-auto select-none cursor-grab active:cursor-grabbing ${
+              activePos
+                ? (dragSubPos ? '' : 'transition-[top] duration-200')
+                : `${showControls || !isPlaying ? 'bottom-24' : 'bottom-6'} transition-[bottom] duration-200`
+            }`}
+            style={
+              activePos
+                ? {
+                    left: `${activePos.x}%`,
+                    top: `${effectiveY}%`,
+                    width: 'max-content',
+                    maxWidth: '85%',
+                    transform: 'translate(-50%, -50%)',
+                    backgroundColor: winBg
+                  }
+                : {
+                    left: '50%',
+                    width: 'max-content',
+                    maxWidth: '85%',
+                    transform: 'translateX(-50%)',
+                    backgroundColor: winBg
+                  }
+            }
+          >
+            {activeCues.map((cue, i) => (
+              <div key={`${cue.start}_${i}`} className="leading-snug">
+                <span
+                  className="inline px-2 py-0.5 rounded whitespace-pre-wrap"
+                  style={{
+                    backgroundColor: cueBg,
+                    color: textCol,
+                    fontFamily: getFontFamilyCss(subtitleStyle.fontFamily),
+                    fontVariant: subtitleStyle.fontFamily === 'small-caps' ? 'small-caps' : 'normal',
+                    fontSize: `${fontPx}px`,
+                    textShadow: getEdgeTextShadow(subtitleStyle.edgeStyle)
+                  }}
+                >
+                  {cue.text}
+                </span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       <canvas ref={pipCanvasRef} width={480} height={480} className="hidden" />
       <video ref={pipVideoRef} muted playsInline className="hidden" />
@@ -1306,25 +1542,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
         {/* Fila de Botones y Controles Principales */}
         <div className="flex items-center justify-between gap-2 text-white">
-          {/* Grupo Izquierdo: Anterior, Play/Pause, Siguiente, Atrasar, Adelantar, Volumen, Tiempo */}
+          {/* Grupo Izquierdo: Play/Pause, Anterior/Siguiente, Volumen, Tiempo */}
           <div className="flex items-center gap-1.5 sm:gap-2.5">
-            {onPrevious && (
-              <button
-                type="button"
-                onClick={onPrevious}
-                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
-                title={t.player.previousTitle}
-                aria-label={t.player.previousTitle}
-              >
-                <SkipBack className="w-4 h-4 fill-current" />
-              </button>
-            )}
-
             {/* Botón Play / Pause */}
             <button
               type="button"
               onClick={togglePlay}
-              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all shadow-sm border border-white/5"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all shadow-sm border border-white/5"
               title={isPlaying ? t.player.pauseTitle : t.player.playTitle}
             >
               {isPlaying ? (
@@ -1334,46 +1558,39 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               )}
             </button>
 
-            {onNext && (
-              <button
-                type="button"
-                onClick={onNext}
-                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
-                title={t.player.nextTitle}
-                aria-label={t.player.nextTitle}
-              >
-                <SkipForward className="w-4 h-4 fill-current" />
-              </button>
+            {(onPrevious || onNext) && (
+              <div className="flex items-center rounded-full bg-white/10 border border-white/5 overflow-hidden">
+                {onPrevious && (
+                  <button
+                    type="button"
+                    onClick={onPrevious}
+                    className="w-8 h-9 hover:bg-white/15 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all"
+                    title={t.player.previousTitle}
+                    aria-label={t.player.previousTitle}
+                  >
+                    <SkipBack className="w-4 h-4 fill-current" />
+                  </button>
+                )}
+                {onNext && (
+                  <button
+                    type="button"
+                    onClick={onNext}
+                    className="w-8 h-9 hover:bg-white/15 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all"
+                    title={t.player.nextTitle}
+                    aria-label={t.player.nextTitle}
+                  >
+                    <SkipForward className="w-4 h-4 fill-current" />
+                  </button>
+                )}
+              </div>
             )}
 
-            {/* Botón Atrasar 10s */}
-            <button
-              type="button"
-              onClick={() => seekRelative(-10)}
-              className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/rew"
-              title={t.player.rewind10Title}
-            >
-              <RotateCcw className="w-4 h-4 transition-transform group-hover/rew:-rotate-45" />
-              <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
-            </button>
-
-            {/* Botón Adelantar 10s */}
-            <button
-              type="button"
-              onClick={() => seekRelative(10)}
-              className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/fwd"
-              title={t.player.forward10Title}
-            >
-              <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
-              <RotateCw className="w-4 h-4 transition-transform group-hover/fwd:rotate-45" />
-            </button>
-
             {/* Control y Barra de Volumen */}
-            <div className="flex items-center gap-1.5 ml-1 sm:ml-2 group/volume relative">
+            <div className="flex items-center gap-1.5 ml-0.5 sm:ml-1 group/volume relative">
               <button
                 type="button"
                 onClick={toggleMute}
-                className="w-8 h-8 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white flex items-center justify-center transition-colors border border-white/5"
                 title={isMuted ? t.player.unmuteTitle : t.player.muteTitle}
               >
                 {isMuted || volume === 0 ? (
@@ -1401,10 +1618,10 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             </div>
 
             {/* Tiempo Transcurrido / Total */}
-            <div className="hidden xs:flex items-center text-xs font-mono text-slate-300 ml-1.5 select-none">
+            <div className="flex items-center text-xs font-mono text-slate-300 px-2.5 h-9 rounded-full bg-white/10 border border-white/5 select-none">
               <span className="text-white font-semibold">{formatTime(currentTime)}</span>
-              <span className="mx-1 text-slate-500">/</span>
-              <span className="text-slate-400">{formatTime(duration)}</span>
+              <span className="mx-1 text-slate-400">/</span>
+              <span className="text-slate-300">{formatTime(duration)}</span>
             </div>
           </div>
 
@@ -1414,7 +1631,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             {isAudio && filePath && (
               <button
                 type="button"
-                onClick={() => setShowAudioLyrics((v) => !v)}
+                onClick={() => {
+                  const next = !showAudioLyrics;
+                  if (next && (isPipActive || document.pictureInPictureElement)) {
+                    document.exitPictureInPicture?.().catch(() => {});
+                    setIsPipActive(false);
+                  }
+                  setShowAudioLyrics(next);
+                }}
                 className={`px-2.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all border ${
                   showAudioLyrics
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
@@ -1426,97 +1650,282 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                 <Mic2 className="w-3.5 h-3.5" />
               </button>
             )}
-            {/* Selector de Subtítulos (CC) */}
+            {/* Botón rápido Subtítulos (CC) */}
             {!isAudio && availableSubs.length > 0 && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCcMenu((v) => !v);
-                    setShowSpeedMenu(false);
-                  }}
-                  className={`px-2.5 h-8 rounded-lg text-xs font-mono font-semibold flex items-center gap-1 transition-all border ${
-                    selectedSubLang
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                      : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
-                  }`}
-                  title={t.player.ccTitle}
-                >
-                  <Subtitles className="w-3.5 h-3.5" />
-                  <span>CC</span>
-                </button>
-
-                {showCcMenu && (
-                  <div className="absolute bottom-10 right-0 py-1.5 px-1 bg-[#101726]/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-xl z-50 flex flex-col gap-0.5 min-w-[110px] max-h-52 overflow-y-auto">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedSubLang('');
-                        setShowCcMenu(false);
-                      }}
-                      className={`px-3 py-1.5 text-xs text-left rounded-lg transition-colors ${
-                        !selectedSubLang
-                          ? 'bg-rose-600 text-white font-bold'
-                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      {t.player.ccOff}
-                    </button>
-                    {availableSubs.map((sub) => (
-                      <button
-                        key={sub.lang}
-                        type="button"
-                        onClick={() => {
-                          setSelectedSubLang(sub.lang);
-                          setShowCcMenu(false);
-                        }}
-                        className={`px-3 py-1.5 text-xs text-left rounded-lg transition-colors font-mono ${
-                          selectedSubLang === sub.lang
-                            ? 'bg-rose-600 text-white font-bold'
-                            : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        {sub.lang}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Selector de Velocidad */}
-            <div className="relative">
               <button
                 type="button"
-                onClick={() => setShowSpeedMenu(!showSpeedMenu)}
+                onClick={() => {
+                  if (selectedSubLang) {
+                    applySubtitleSelection('');
+                  } else {
+                    applySubtitleSelection(lastSubLangRef.current || availableSubs[0].lang);
+                  }
+                }}
                 className={`px-2.5 h-8 rounded-lg text-xs font-mono font-semibold flex items-center gap-1 transition-all border ${
-                  playbackRate !== 1
+                  selectedSubLang
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                     : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
                 }`}
-                title={t.player.speedTitle}
+                title={t.player.ccTitle}
               >
-                <Gauge className="w-3.5 h-3.5" />
-                <span>{playbackRate}x</span>
+                <Subtitles className="w-3.5 h-3.5" />
+                <span>CC</span>
+              </button>
+            )}
+
+            {/* Menú de Configuración (Subtítulos, Velocidad, Calidad) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSettingsView((v) => (v === null ? 'main' : null))}
+                className={`w-9 h-8 rounded-lg flex items-center justify-center transition-all border ${
+                  settingsView !== null
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
+                }`}
+                title={t.player.settingsTitle}
+                aria-label={t.player.settingsTitle}
+              >
+                <Settings className={`w-4 h-4 transition-transform duration-200 ${settingsView !== null ? 'rotate-45' : ''}`} />
               </button>
 
-              {/* Menú de Opciones de Velocidad */}
-              {showSpeedMenu && (
-                <div className="absolute bottom-10 right-0 py-1.5 px-1 bg-[#101726]/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-xl z-50 flex flex-col gap-0.5 min-w-[90px]">
-                  {SPEED_OPTIONS.map((rate) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      onClick={() => changeSpeed(rate)}
-                      className={`px-3 py-1.5 text-xs text-left rounded-lg transition-colors font-mono ${
-                        playbackRate === rate
-                          ? 'bg-rose-600 text-white font-bold'
-                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      {rate === 1 ? t.player.normalSpeed : `${rate}x`}
-                    </button>
-                  ))}
+              {settingsView !== null && (
+                <div className="absolute bottom-11 right-0 w-72 bg-[#101726]/95 border border-white/15 rounded-xl shadow-2xl backdrop-blur-xl z-50 overflow-hidden text-xs text-white">
+                  {settingsView === 'main' && (
+                    <div className="py-1.5">
+                      {!isAudio && (
+                        <button
+                          type="button"
+                          onClick={() => setSettingsView('subtitles')}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-white/10 transition-colors"
+                        >
+                          <span className="flex items-center gap-2.5 font-medium">
+                            <Subtitles className="w-4 h-4 text-slate-300" />
+                            <span>{t.player.subtitlesMenuLabel}</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-slate-300">
+                            <span className="truncate max-w-[100px]">
+                              {selectedSubLang ? formatSubtitleLangLabel(selectedSubLang) : t.player.ccOff}
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSettingsView('speed')}
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-white/10 transition-colors"
+                      >
+                        <span className="flex items-center gap-2.5 font-medium">
+                          <Gauge className="w-4 h-4 text-slate-300" />
+                          <span>{t.player.speedMenuLabel}</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-slate-300">
+                          <span>{playbackRate === 1 ? t.player.normalSpeed : `${playbackRate}x`}</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
+                      {!isAudio && (
+                        <div className="w-full px-3.5 py-2.5 flex items-center justify-between text-slate-300">
+                          <span className="font-medium text-white">{t.player.qualityMenuLabel}</span>
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/10 text-white">
+                            {videoResolution || 'Auto'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {settingsView === 'subtitles' && (
+                    <div>
+                      <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => setSettingsView('main')}
+                          className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                          <span>{t.player.subtitlesMenuLabel}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSettingsView('sub-options')}
+                          className="text-[11px] underline text-slate-300 hover:text-white transition-colors"
+                        >
+                          {t.player.subOptionsBtn}
+                        </button>
+                      </div>
+                      <div className="py-1 max-h-60 overflow-y-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applySubtitleSelection('');
+                            setSettingsView(null);
+                          }}
+                          className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
+                        >
+                          <Check className={`w-3.5 h-3.5 ${!selectedSubLang ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
+                          <span>{t.player.ccOff}</span>
+                        </button>
+                        {availableSubs.length === 0 ? (
+                          <div className="px-3.5 py-2 text-[11px] text-slate-400">{t.player.subNoTracks}</div>
+                        ) : (
+                          availableSubs.map((sub) => (
+                            <button
+                              key={sub.lang}
+                              type="button"
+                              onClick={() => {
+                                applySubtitleSelection(sub.lang);
+                                setSettingsView(null);
+                              }}
+                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
+                            >
+                              <Check className={`w-3.5 h-3.5 ${selectedSubLang === sub.lang ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
+                              <span>{formatSubtitleLangLabel(sub.lang)}</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsView === 'speed' && (
+                    <div>
+                      <div className="px-3 py-2.5 border-b border-white/10 flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => setSettingsView('main')}
+                          className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                          <span>{t.player.speedMenuLabel}</span>
+                        </button>
+                      </div>
+                      <div className="py-1 max-h-60 overflow-y-auto">
+                        {SPEED_OPTIONS.map((rate) => (
+                          <button
+                            key={rate}
+                            type="button"
+                            onClick={() => changeSpeed(rate)}
+                            className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
+                          >
+                            <Check className={`w-3.5 h-3.5 ${playbackRate === rate ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
+                            <span>{rate === 1 ? t.player.normalSpeed : `${rate}x`}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsView === 'sub-options' && (
+                    <div>
+                      <div className="px-3 py-2.5 border-b border-white/10 flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => setSettingsView('subtitles')}
+                          className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                          <span>{t.player.subOptionsBtn}</span>
+                        </button>
+                      </div>
+                      <div className="py-1 max-h-64 overflow-y-auto">
+                        {(
+                          [
+                            ['sub-opt:fontFamily', t.player.subFontFamily, SUB_FONT_FAMILY_OPTIONS.find((o) => o.value === subtitleStyle.fontFamily)?.label],
+                            ['sub-opt:fontColor', t.player.subFontColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.fontColor)?.label],
+                            ['sub-opt:fontSize', t.player.subFontSize, `${subtitleStyle.fontSize}%`],
+                            ['sub-opt:bgColor', t.player.subBgColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.bgColor)?.label],
+                            ['sub-opt:bgOpacity', t.player.subBgOpacity, `${subtitleStyle.bgOpacity}%`],
+                            ['sub-opt:windowColor', t.player.subWindowColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.windowColor)?.label],
+                            ['sub-opt:windowOpacity', t.player.subWindowOpacity, `${subtitleStyle.windowOpacity}%`],
+                            ['sub-opt:edgeStyle', t.player.subEdgeStyle, SUB_EDGE_OPTIONS.find((o) => o.value === subtitleStyle.edgeStyle)?.label],
+                            ['sub-opt:fontOpacity', t.player.subFontOpacity, `${subtitleStyle.fontOpacity}%`]
+                          ] as [SettingsMenuView, string, string | undefined][]
+                        ).map(([viewKey, label, val]) => (
+                          <button
+                            key={String(viewKey)}
+                            type="button"
+                            onClick={() => setSettingsView(viewKey)}
+                            className="w-full px-3.5 py-2 flex items-center justify-between hover:bg-white/10 transition-colors text-left"
+                          >
+                            <span>{label}</span>
+                            <span className="flex items-center gap-1 text-slate-300">
+                              <span className="truncate max-w-[110px]">{val}</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
+                            saveSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
+                          }}
+                          className="w-full px-3.5 py-2 text-left text-rose-300 hover:bg-white/10 transition-colors border-t border-white/10 mt-1"
+                        >
+                          {t.player.subReset}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {settingsView.startsWith('sub-opt:') && (() => {
+                    const key = settingsView.slice('sub-opt:'.length) as keyof SubtitleStyleConfig;
+                    const titleMap: Record<string, string> = {
+                      fontFamily: t.player.subFontFamily,
+                      fontColor: t.player.subFontColor,
+                      fontSize: t.player.subFontSize,
+                      bgColor: t.player.subBgColor,
+                      bgOpacity: t.player.subBgOpacity,
+                      windowColor: t.player.subWindowColor,
+                      windowOpacity: t.player.subWindowOpacity,
+                      edgeStyle: t.player.subEdgeStyle,
+                      fontOpacity: t.player.subFontOpacity
+                    };
+                    const items: { value: string | number; label: string }[] =
+                      key === 'fontFamily'
+                        ? SUB_FONT_FAMILY_OPTIONS
+                        : key === 'fontColor' || key === 'bgColor' || key === 'windowColor'
+                          ? SUB_COLOR_OPTIONS
+                          : key === 'fontSize'
+                            ? SUB_FONT_SIZE_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
+                            : key === 'bgOpacity' || key === 'windowOpacity'
+                              ? SUB_OPACITY_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
+                              : key === 'fontOpacity'
+                                ? SUB_FONT_OPACITY_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
+                                : SUB_EDGE_OPTIONS;
+                    return (
+                      <div>
+                        <div className="px-3 py-2.5 border-b border-white/10 flex items-center">
+                          <button
+                            type="button"
+                            onClick={() => setSettingsView('sub-options')}
+                            className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                            <span>{titleMap[key]}</span>
+                          </button>
+                        </div>
+                        <div className="py-1 max-h-60 overflow-y-auto">
+                          {items.map((opt) => (
+                            <button
+                              key={String(opt.value)}
+                              type="button"
+                              onClick={() => {
+                                updateSubtitleStyle({ [key]: opt.value } as Partial<SubtitleStyleConfig>);
+                                setSettingsView('sub-options');
+                              }}
+                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
+                            >
+                              <Check className={`w-3.5 h-3.5 ${subtitleStyle[key] === opt.value ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
+                              <span>{opt.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

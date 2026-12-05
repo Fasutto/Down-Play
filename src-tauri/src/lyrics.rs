@@ -459,16 +459,26 @@ pub fn infer_track_artist_from_stem(stem: &str) -> (String, String) {
     (trimmed.to_string(), String::new())
 }
 
-/// Automatically saves `<stem>.lrc` next to `media_path` using LRCLIB first, falling back to sibling `.vtt`.
+/// Automatically saves synced lyrics by embedding them into `media_path` (when `ffmpeg` is
+/// available) and/or caching `<hash>.lrc` in `lyrics_cache_dir` — never writing `.lrc` into the
+/// user's download folder.
 pub async fn save_auto_lyrics_for_file(
     media_path: &Path,
     track: &str,
     artist: &str,
     duration_secs: Option<f64>,
+    ffmpeg: Option<&Path>,
+    lyrics_cache_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    let lrc_path = media_path.with_extension("lrc");
-    if lrc_path.is_file() {
-        return Some(lrc_path);
+    let lrc_existing = media_path.with_extension("lrc");
+    if lrc_existing.is_file() {
+        return Some(lrc_existing);
+    }
+
+    if let Some(cache_dir) = lyrics_cache_dir {
+        if let Some(cached) = read_cached_lrc_path(cache_dir, media_path) {
+            return Some(cached);
+        }
     }
 
     let synced = match fetch_lrclib_synced_lyrics(track, artist, duration_secs).await {
@@ -476,28 +486,50 @@ pub async fn save_auto_lyrics_for_file(
         None => find_and_convert_sibling_vtt(media_path),
     }?;
 
-    if tokio::fs::write(&lrc_path, synced).await.is_ok() {
-        Some(lrc_path)
-    } else {
-        None
+    if let Some(ff) = ffmpeg {
+        let ff_owned = ff.to_path_buf();
+        let mp_owned = media_path.to_path_buf();
+        let synced_owned = synced.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            embed_lyrics_in_audio(&ff_owned, &mp_owned, &synced_owned)
+        })
+        .await;
     }
+
+    if let Some(cache_dir) = lyrics_cache_dir {
+        if let Some(cached) = write_cached_lrc(cache_dir, media_path, &synced) {
+            return Some(cached);
+        }
+    }
+    None
 }
 
 /// Best-effort YouTube captions fallback when LRCLIB has no synced lyrics for an audio download.
+/// Downloads temporary `.vtt` files into `std::env::temp_dir()`, converts to LRC, and embeds
+/// directly into `media_path` without leaving `.vtt` or `.lrc` files in the download folder.
 pub async fn fetch_yt_captions_fallback(
     yt_dlp: &Path,
     media_path: &Path,
     url: &str,
     cookies_browser: Option<&str>,
     cookies_file: Option<&str>,
+    ffmpeg: Option<&Path>,
+    lyrics_cache_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    let lrc_path = media_path.with_extension("lrc");
-    if lrc_path.is_file() {
-        return Some(lrc_path);
+    let lrc_existing = media_path.with_extension("lrc");
+    if lrc_existing.is_file() {
+        return Some(lrc_existing);
     }
-    let parent = media_path.parent()?;
-    let stem = media_path.file_stem()?.to_str()?;
-    let output_tpl = parent.join(format!("{stem}.%(ext)s"));
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "downplay_ytcaps_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let output_tpl = tmp_dir.join("cap.%(ext)s");
 
     let mut cmd = tokio::process::Command::new(yt_dlp);
     #[cfg(target_os = "windows")]
@@ -532,27 +564,633 @@ pub async fn fetch_yt_captions_fallback(
             .output(),
     )
     .await
-    .ok()?
-    .ok()?;
+    .ok()
+    .and_then(|r| r.ok());
 
-    let _ = output.status;
-    let discovered = discover_sidecars(media_path);
     let mut converted_lrc: Option<String> = None;
-    for (_lang, vtt_path) in &discovered.subtitles {
-        if converted_lrc.is_none() {
-            if let Ok(content) = std::fs::read_to_string(vtt_path) {
-                converted_lrc = parse_vtt_to_lrc(&content);
+    if output.is_some() {
+        if let Ok(entries) = std::fs::read_dir(&tmp_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("vtt")).unwrap_or(false) {
+                    if let Ok(content) = std::fs::read_to_string(&p) {
+                        if let Some(lrc) = parse_vtt_to_lrc(&content) {
+                            converted_lrc = Some(lrc);
+                            break;
+                        }
+                    }
+                }
             }
         }
-        let _ = std::fs::remove_file(vtt_path);
     }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 
     let lrc_text = converted_lrc?;
-    if tokio::fs::write(&lrc_path, lrc_text).await.is_ok() {
-        Some(lrc_path)
+    if let Some(ff) = ffmpeg {
+        let ff_owned = ff.to_path_buf();
+        let mp_owned = media_path.to_path_buf();
+        let lrc_owned = lrc_text.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            embed_lyrics_in_audio(&ff_owned, &mp_owned, &lrc_owned)
+        })
+        .await;
+    }
+    if let Some(cache_dir) = lyrics_cache_dir {
+        if let Some(cached) = write_cached_lrc(cache_dir, media_path, &lrc_text) {
+            return Some(cached);
+        }
+    }
+    None
+}
+
+fn media_cache_hash(media_path: &Path) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = DefaultHasher::new();
+    media_path.to_string_lossy().hash(&mut hasher);
+    if let Ok(meta) = std::fs::metadata(media_path) {
+        meta.len().hash(&mut hasher);
+        if let Ok(mtime) = meta.modified() {
+            if let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) {
+                dur.as_secs().hash(&mut hasher);
+            }
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+pub fn parse_ffmpeg_subtitle_streams(stderr: &str) -> Vec<(usize, String)> {
+    static SUB_STREAM_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SUB_STREAM_RE.get_or_init(|| {
+        Regex::new(r"Stream #0:\d+(?:\[[^\]]+\])?(?:\(([^)]+)\))?: Subtitle:")
+            .expect("valid sub stream regex")
+    });
+    let mut out = Vec::new();
+    let mut seen_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (idx, line) in stderr.lines().filter_map(|l| re.captures(l)).enumerate() {
+        let raw_lang = line
+            .get(1)
+            .map(|m| m.as_str().trim())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("und"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("sub{}", idx + 1));
+        let count = seen_counts.entry(raw_lang.to_ascii_lowercase()).or_insert(0);
+        *count += 1;
+        let lang = if *count > 1 {
+            format!("{raw_lang}-{count}")
+        } else {
+            raw_lang
+        };
+        out.push((idx, lang));
+    }
+    out
+}
+
+pub fn probe_embedded_subtitle_streams(ffmpeg: &Path, video_path: &Path) -> Vec<(usize, String)> {
+    let mut cmd = std::process::Command::new(ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let Ok(output) = cmd
+        .args(["-hide_banner", "-i"])
+        .arg(video_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_ffmpeg_subtitle_streams(&stderr)
+}
+
+pub fn extract_embedded_subtitles_to_cache(
+    ffmpeg: &Path,
+    video_path: &Path,
+    cache_dir: &Path,
+) -> Vec<(String, PathBuf)> {
+    let _ = std::fs::create_dir_all(cache_dir);
+    let hash = media_cache_hash(video_path);
+    let manifest_path = cache_dir.join(format!("v2_{hash}.json"));
+
+    if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
+        if let Ok(entries) = serde_json::from_str::<Vec<(String, String)>>(&raw) {
+            let mut valid = Vec::new();
+            let mut all_ok = true;
+            for (lang, fname) in entries {
+                let p = cache_dir.join(&fname);
+                if p.is_file() {
+                    valid.push((lang, p));
+                } else {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if all_ok {
+                return valid;
+            }
+        }
+    }
+
+    let streams = probe_embedded_subtitle_streams(ffmpeg, video_path);
+    if streams.is_empty() {
+        let _ = std::fs::write(&manifest_path, "[]");
+        return Vec::new();
+    }
+
+    let mut cmd = std::process::Command::new(ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["-y", "-loglevel", "error", "-i"]).arg(video_path);
+
+    let mut targets: Vec<(String, String, PathBuf)> = Vec::new();
+    for (idx, lang) in streams {
+        let safe_lang: String = lang
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let fname = format!("{hash}_{idx}_{safe_lang}.vtt");
+        let out_path = cache_dir.join(&fname);
+        cmd.args(["-map", &format!("0:s:{idx}"), "-c:s", "webvtt"])
+            .arg(&out_path);
+        targets.push((lang, fname, out_path));
+    }
+
+    let _ = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+
+    let mut manifest_entries: Vec<(String, String)> = Vec::new();
+    let mut results: Vec<(String, PathBuf)> = Vec::new();
+    for (lang, fname, out_path) in targets {
+        if std::fs::metadata(&out_path).map(|m| m.len() > 0).unwrap_or(false) {
+            manifest_entries.push((lang.clone(), fname));
+            results.push((lang, out_path));
+        } else {
+            let _ = std::fs::remove_file(&out_path);
+        }
+    }
+    if let Ok(json) = serde_json::to_string(&manifest_entries) {
+        let _ = std::fs::write(&manifest_path, json);
+    }
+    results
+}
+
+fn to_iso639_2_sub_lang(raw: &str) -> String {
+    let primary = raw
+        .trim()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("und")
+        .to_ascii_lowercase();
+    match primary.as_str() {
+        "en" => "eng".to_string(),
+        "es" => "spa".to_string(),
+        "ko" => "kor".to_string(),
+        "ja" => "jpn".to_string(),
+        "fr" => "fra".to_string(),
+        "de" => "deu".to_string(),
+        "pt" => "por".to_string(),
+        "zh" => "zho".to_string(),
+        "it" => "ita".to_string(),
+        "ru" => "rus".to_string(),
+        "ar" => "ara".to_string(),
+        "hi" => "hin".to_string(),
+        _ if primary.len() == 3 => primary,
+        _ => "und".to_string(),
+    }
+}
+
+pub fn embed_vtt_subtitles_in_video(
+    ffmpeg: &Path,
+    video_path: &Path,
+    subs: &[(String, PathBuf)],
+) -> bool {
+    if subs.is_empty() {
+        return false;
+    }
+    let Some(parent) = video_path.parent() else {
+        return false;
+    };
+    let ext = video_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4");
+    let stem = video_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("video");
+    let sub_codec = if ext.eq_ignore_ascii_case("mkv") || ext.eq_ignore_ascii_case("webm") {
+        "webvtt"
+    } else {
+        "mov_text"
+    };
+
+    let tmp_out = parent.join(format!(".{stem}.subs_tmp.{ext}"));
+    let mut cmd = std::process::Command::new(ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["-y", "-loglevel", "error", "-i"]).arg(video_path);
+    for (_lang, p) in subs {
+        cmd.arg("-i").arg(p);
+    }
+    cmd.args(["-map", "0"]);
+    for i in 0..subs.len() {
+        cmd.args(["-map", &format!("{}:0", i + 1)]);
+    }
+    cmd.args(["-c", "copy", "-c:s", sub_codec]);
+    for (i, (lang, _p)) in subs.iter().enumerate() {
+        cmd.args([
+            &format!("-metadata:s:s:{i}"),
+            &format!("language={}", to_iso639_2_sub_lang(lang)),
+        ]);
+    }
+    cmd.arg(&tmp_out);
+
+    let ok = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    if !ok || !std::fs::metadata(&tmp_out).map(|m| m.len() > 0).unwrap_or(false) {
+        let _ = std::fs::remove_file(&tmp_out);
+        return false;
+    }
+    if std::fs::rename(&tmp_out, video_path).is_ok() {
+        return true;
+    }
+    if std::fs::copy(&tmp_out, video_path).is_ok() {
+        let _ = std::fs::remove_file(&tmp_out);
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp_out);
+    false
+}
+
+pub fn escape_ffmetadata_value(val: &str) -> String {
+    let mut out = String::with_capacity(val.len() + 16);
+    let normalized = val.replace("\r\n", "\n").replace('\r', "\n");
+    for ch in normalized.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '=' => out.push_str("\\="),
+            ';' => out.push_str("\\;"),
+            '#' => out.push_str("\\#"),
+            '\n' => out.push_str("\\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub fn embed_lyrics_in_audio(ffmpeg: &Path, audio_path: &Path, lrc_text: &str) -> bool {
+    let Some(parent) = audio_path.parent() else {
+        return false;
+    };
+    let ext = audio_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp3");
+    let stem = audio_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audio");
+
+    let meta_path = std::env::temp_dir().join(format!(
+        "downplay_ffmeta_{}_{}.txt",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let ffmeta_content = format!(";FFMETADATA1\nlyrics={}\n", escape_ffmetadata_value(lrc_text));
+    if std::fs::write(&meta_path, ffmeta_content).is_err() {
+        return false;
+    }
+
+    let tmp_out = parent.join(format!(".{stem}.lyrics_tmp.{ext}"));
+    let mut cmd = std::process::Command::new(ffmpeg);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["-y", "-loglevel", "error", "-i"])
+        .arg(audio_path)
+        .arg("-i")
+        .arg(&meta_path)
+        .args(["-map", "0", "-map_metadata", "0", "-map_metadata", "1", "-c", "copy"]);
+    if ext.eq_ignore_ascii_case("mp3") {
+        cmd.args(["-id3v2_version", "3"]);
+    }
+    cmd.arg(&tmp_out);
+
+    let ok = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let _ = std::fs::remove_file(&meta_path);
+
+    if !ok || !std::fs::metadata(&tmp_out).map(|m| m.len() > 0).unwrap_or(false) {
+        let _ = std::fs::remove_file(&tmp_out);
+        return false;
+    }
+
+    if std::fs::rename(&tmp_out, audio_path).is_ok() {
+        return true;
+    }
+    if std::fs::copy(&tmp_out, audio_path).is_ok() {
+        let _ = std::fs::remove_file(&tmp_out);
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp_out);
+    false
+}
+
+pub fn read_cached_lrc_path(cache_dir: &Path, media_path: &Path) -> Option<PathBuf> {
+    let hash = media_cache_hash(media_path);
+    let p = cache_dir.join(format!("{hash}.lrc"));
+    if p.is_file() {
+        Some(p)
     } else {
         None
     }
+}
+
+pub fn write_cached_lrc(cache_dir: &Path, media_path: &Path, lrc_text: &str) -> Option<PathBuf> {
+    let _ = std::fs::create_dir_all(cache_dir);
+    let hash = media_cache_hash(media_path);
+    let p = cache_dir.join(format!("{hash}.lrc"));
+    if std::fs::write(&p, lrc_text).is_ok() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+pub fn read_embedded_audio_lyrics(ffmpeg: Option<&Path>, audio_path: &Path) -> Option<String> {
+    let ff = ffmpeg?;
+    let mut cmd = std::process::Command::new(ff);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd
+        .args(["-v", "error", "-i"])
+        .arg(audio_path)
+        .args(["-f", "ffmetadata", "-"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let mut collecting = false;
+    let mut buf = String::new();
+    for line in raw.lines() {
+        if !collecting {
+            let lower = line.to_ascii_lowercase();
+            if let Some(rest) = lower
+                .strip_prefix("lyrics=")
+                .map(|_| &line["lyrics=".len()..])
+                .or_else(|| {
+                    if lower.starts_with("lyrics-") {
+                        line.split_once('=').map(|(_, v)| v)
+                    } else {
+                        None
+                    }
+                })
+            {
+                collecting = true;
+                if let Some(stripped) = rest.strip_suffix('\\') {
+                    buf.push_str(stripped);
+                    buf.push('\n');
+                } else {
+                    buf.push_str(rest);
+                    break;
+                }
+            }
+        } else if let Some(stripped) = line.strip_suffix('\\') {
+            buf.push_str(stripped);
+            buf.push('\n');
+        } else {
+            buf.push_str(line);
+            break;
+        }
+    }
+    if buf.trim().is_empty() {
+        return None;
+    }
+    let unescaped = buf
+        .replace("\\=", "=")
+        .replace("\\;", ";")
+        .replace("\\#", "#")
+        .replace("\\\\", "\\");
+    if unescaped.contains('[') && unescaped.contains(':') && unescaped.contains(']') {
+        Some(unescaped)
+    } else {
+        None
+    }
+}
+
+fn clean_artist_tag(raw: &str) -> Option<String> {
+    let trimmed = raw.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let cleaned = if lower.ends_with(" - topic") {
+        trimmed[..trimmed.len() - " - topic".len()].trim()
+    } else {
+        trimmed
+    };
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
+fn decode_id3_text_frame(payload: &[u8]) -> Option<String> {
+    if payload.is_empty() {
+        return None;
+    }
+    let encoding = payload[0];
+    let data = &payload[1..];
+    let raw = match encoding {
+        // ISO-8859-1 (Latin-1)
+        0 => data
+            .split(|&b| b == 0)
+            .map(|seg| seg.iter().map(|&b| b as char).collect::<String>())
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        // UTF-16 with BOM
+        1 => {
+            if data.len() < 2 {
+                return None;
+            }
+            let (is_le, body) = if data[0] == 0xFF && data[1] == 0xFE {
+                (true, &data[2..])
+            } else if data[0] == 0xFE && data[1] == 0xFF {
+                (false, &data[2..])
+            } else {
+                (true, data)
+            };
+            let units: Vec<u16> = body
+                .chunks_exact(2)
+                .map(|c| {
+                    if is_le {
+                        u16::from_le_bytes([c[0], c[1]])
+                    } else {
+                        u16::from_be_bytes([c[0], c[1]])
+                    }
+                })
+                .collect();
+            String::from_utf16_lossy(&units)
+                .split('\0')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        // UTF-16BE without BOM
+        2 => {
+            let units: Vec<u16> = data
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+                .split('\0')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        // UTF-8
+        3 => String::from_utf8_lossy(data)
+            .split('\0')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => return None,
+    };
+    clean_artist_tag(&raw)
+}
+
+/// Fast pure-Rust ID3v2 (`TPE1`/`TPE2`) artist reader for `.mp3` files.
+pub fn read_mp3_id3_artist(path: &Path) -> Option<String> {
+    use std::io::Read;
+
+    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    if ext != "mp3" {
+        return None;
+    }
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 10];
+    if file.read_exact(&mut header).is_err() {
+        return None;
+    }
+    if &header[0..3] != b"ID3" {
+        return None;
+    }
+    let ver = header[3];
+    if ver != 3 && ver != 4 {
+        return None;
+    }
+    let flags = header[5];
+    let tag_size = (((header[6] & 0x7f) as usize) << 21)
+        | (((header[7] & 0x7f) as usize) << 14)
+        | (((header[8] & 0x7f) as usize) << 7)
+        | ((header[9] & 0x7f) as usize);
+    if tag_size == 0 {
+        return None;
+    }
+
+    let read_len = tag_size.min(512 * 1024);
+    let mut buf = vec![0u8; read_len];
+    let n = file.read(&mut buf).ok()?;
+    buf.truncate(n);
+
+    let mut pos = 0usize;
+    if (flags & 0x40) != 0 && buf.len() >= 4 {
+        let ext_size = if ver == 4 {
+            (((buf[0] & 0x7f) as usize) << 21)
+                | (((buf[1] & 0x7f) as usize) << 14)
+                | (((buf[2] & 0x7f) as usize) << 7)
+                | ((buf[3] & 0x7f) as usize)
+        } else {
+            u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 4
+        };
+        pos = pos.saturating_add(ext_size);
+    }
+
+    let mut fallback_tpe2: Option<String> = None;
+    while pos + 10 <= buf.len() {
+        let frame_id = &buf[pos..pos + 4];
+        if frame_id == [0, 0, 0, 0] || !frame_id.iter().all(|b| b.is_ascii_alphanumeric()) {
+            break;
+        }
+        let frame_size = if ver == 4 {
+            (((buf[pos + 4] & 0x7f) as usize) << 21)
+                | (((buf[pos + 5] & 0x7f) as usize) << 14)
+                | (((buf[pos + 6] & 0x7f) as usize) << 7)
+                | ((buf[pos + 7] & 0x7f) as usize)
+        } else {
+            u32::from_be_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize
+        };
+        if frame_size == 0 || pos + 10 + frame_size > buf.len() {
+            break;
+        }
+        let payload = &buf[pos + 10..pos + 10 + frame_size];
+        if frame_id == b"TPE1" {
+            if let Some(artist) = decode_id3_text_frame(payload) {
+                return Some(artist);
+            }
+        } else if frame_id == b"TPE2" && fallback_tpe2.is_none() {
+            fallback_tpe2 = decode_id3_text_frame(payload);
+        }
+        pos += 10 + frame_size;
+    }
+
+    fallback_tpe2
+}
+
+pub fn infer_artist_from_stem(stem: &str) -> Option<String> {
+    for sep in [" - ", " – ", " — "] {
+        if let Some((left, _right)) = stem.split_once(sep) {
+            let trimmed = left.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -616,6 +1254,94 @@ mod tests {
         assert_eq!(
             pick_best_lrclib_record(recs, "Truth", "TWICE", Some(180.0)).as_deref(),
             Some("[00:01.00]Right artist")
+        );
+    }
+
+    fn build_id3_tag(ver: u8, frame_id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let frame_len = payload.len() as u32;
+        let frame_size_bytes = if ver == 4 {
+            [
+                ((frame_len >> 21) & 0x7f) as u8,
+                ((frame_len >> 14) & 0x7f) as u8,
+                ((frame_len >> 7) & 0x7f) as u8,
+                (frame_len & 0x7f) as u8,
+            ]
+        } else {
+            frame_len.to_be_bytes()
+        };
+        let tag_len = (10 + payload.len()) as u32;
+        let tag_size_bytes = [
+            ((tag_len >> 21) & 0x7f) as u8,
+            ((tag_len >> 14) & 0x7f) as u8,
+            ((tag_len >> 7) & 0x7f) as u8,
+            (tag_len & 0x7f) as u8,
+        ];
+        let mut out = Vec::new();
+        out.extend_from_slice(b"ID3");
+        out.push(ver);
+        out.push(0);
+        out.push(0);
+        out.extend_from_slice(&tag_size_bytes);
+        out.extend_from_slice(frame_id);
+        out.extend_from_slice(&frame_size_bytes);
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    #[test]
+    fn read_mp3_id3_artist_decodes_utf8_and_strips_topic() {
+        let mut payload = vec![3u8]; // UTF-8
+        payload.extend_from_slice(b"TWICE - Topic\0");
+        let bytes = build_id3_tag(4, b"TPE1", &payload);
+        let tmp = std::env::temp_dir().join("downplay_test_id3_utf8.mp3");
+        std::fs::write(&tmp, bytes).expect("write temp mp3");
+        let artist = read_mp3_id3_artist(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(artist.as_deref(), Some("TWICE"));
+    }
+
+    #[test]
+    fn read_mp3_id3_artist_decodes_utf16le_bom_and_falls_back_to_tpe2() {
+        let mut payload = vec![1u8, 0xFF, 0xFE]; // UTF-16LE with BOM
+        for unit in "트와이스".encode_utf16() {
+            payload.extend_from_slice(&unit.to_le_bytes());
+        }
+        let bytes = build_id3_tag(3, b"TPE2", &payload);
+        let tmp = std::env::temp_dir().join("downplay_test_id3_utf16.mp3");
+        std::fs::write(&tmp, bytes).expect("write temp mp3");
+        let artist = read_mp3_id3_artist(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(artist.as_deref(), Some("트와이스"));
+    }
+
+    #[test]
+    fn parse_ffmpeg_subtitle_streams_extracts_and_disambiguates_langs() {
+        let stderr = "\
+  Stream #0:0[0x1](und): Video: h264\n\
+  Stream #0:1[0x2](eng): Audio: aac\n\
+  Stream #0:2[0x3](eng): Subtitle: mov_text\n\
+  Stream #0:3[0x4](kor): Subtitle: mov_text\n\
+  Stream #0:4[0x5](kor): Subtitle: mov_text\n\
+  Stream #0:5[0x6]: Subtitle: mov_text\n";
+        let streams = parse_ffmpeg_subtitle_streams(stderr);
+        assert_eq!(
+            streams,
+            vec![
+                (0, "eng".to_string()),
+                (1, "kor".to_string()),
+                (2, "kor-2".to_string()),
+                (3, "sub4".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn escape_ffmetadata_value_escapes_special_chars_and_newlines() {
+        let raw = "[00:01.00] a=b; c#d\\e\r\n[00:02.00] next";
+        assert_eq!(
+            escape_ffmetadata_value(raw),
+            "[00:01.00] a\\=b\\; c\\#d\\\\e\\\n[00:02.00] next"
         );
     }
 }

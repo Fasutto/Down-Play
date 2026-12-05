@@ -406,7 +406,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           <div className="min-w-0">
             <TitleTooltip as="div" text={task.title} className="text-xs font-semibold truncate" />
             <div className="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
-              <span>{task.folderName || t.mediaModal.localAudioPlayback}</span>
+              <span>{task.channel || (task.format === 'audio' ? t.mediaModal.localAudioPlayback : task.folderName || t.mediaModal.localAudioPlayback)}</span>
               {playlist.length > 1 && currentIndex >= 0 && (
                 <span className="font-mono opacity-80">
                   • {currentIndex + 1}/{playlist.length}

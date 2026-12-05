@@ -30,8 +30,14 @@ const paletteCache = new Map<string, Rgb>();
 function splitTitleArtist(track: LyricsStageTrack): { song: string; artist: string } {
   const raw = track.title || '';
   const m = raw.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (track.channel) {
+    if (m && m[1].trim().toLowerCase() === track.channel.trim().toLowerCase()) {
+      return { artist: track.channel, song: m[2].trim() };
+    }
+    return { song: raw.replace(/_/g, ' '), artist: track.channel };
+  }
   if (m) return { artist: m[1].trim(), song: m[2].trim() };
-  return { song: raw.replace(/_/g, ' '), artist: track.channel || track.folderName || '' };
+  return { song: raw.replace(/_/g, ' '), artist: '' };
 }
 
 /** Saturation-weighted average color of an image (via small canvas). */

@@ -24,6 +24,7 @@ pub struct LibraryScanItem {
     pub size_bytes: u64,
     pub created_at: u64,
     pub folder_name: Option<String>,
+    pub artist: Option<String>,
 }
 
 #[tauri::command]
@@ -176,6 +177,12 @@ fn collect_media_from_dir(
         }
 
         let ext_upper = ext_lower.to_uppercase();
+        let artist = if is_audio {
+            lyrics::read_mp3_id3_artist(&path)
+                .or_else(|| lyrics::infer_artist_from_stem(&clean_title))
+        } else {
+            None
+        };
         items.push(LibraryScanItem {
             id: format!("local_{created_at}_{}", items.len()),
             title: clean_title,
@@ -192,6 +199,7 @@ fn collect_media_from_dir(
             size_bytes: meta.len(),
             created_at,
             folder_name: subfolder_name.map(|s| s.to_string()),
+            artist,
         });
     }
 }
@@ -267,7 +275,7 @@ struct SidecarMediaInfo {
 }
 
 #[tauri::command]
-fn find_sidecar_media(file_path: String) -> Result<SidecarMediaInfo, String> {
+async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<SidecarMediaInfo, String> {
     let p = Path::new(&file_path);
     let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(p) else {
         return Ok(SidecarMediaInfo {
@@ -276,7 +284,7 @@ fn find_sidecar_media(file_path: String) -> Result<SidecarMediaInfo, String> {
         });
     };
     let discovered = lyrics::discover_sidecars(&canonical);
-    let subtitles = discovered
+    let mut subtitles: Vec<SidecarSubtitleItem> = discovered
         .subtitles
         .into_iter()
         .map(|(lang, sub_path)| SidecarSubtitleItem {
@@ -284,9 +292,58 @@ fn find_sidecar_media(file_path: String) -> Result<SidecarMediaInfo, String> {
             url: media_protocol::to_local_media_url(&sub_path),
         })
         .collect();
-    let lrc_url = discovered
-        .lrc
-        .map(|lrc_path| media_protocol::to_local_media_url(&lrc_path));
+    let mut lrc_path_opt = discovered.lrc;
+
+    let ext_lower = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_video = matches!(ext_lower.as_str(), "mp4" | "mkv" | "webm" | "avi" | "mov");
+    let is_audio = matches!(ext_lower.as_str(), "mp3" | "m4a" | "wav" | "flac" | "aac" | "ogg");
+
+    if subtitles.is_empty() && is_video {
+        if let (Some(ffmpeg), Ok(cache_dir)) = (
+            downloader::resolve_binary_path(&app, "ffmpeg"),
+            app.path().app_cache_dir(),
+        ) {
+            let subs_cache = cache_dir.join("subs");
+            let canonical_clone = canonical.clone();
+            if let Ok(extracted) = tokio::task::spawn_blocking(move || {
+                lyrics::extract_embedded_subtitles_to_cache(&ffmpeg, &canonical_clone, &subs_cache)
+            })
+            .await
+            {
+                subtitles = extracted
+                    .into_iter()
+                    .map(|(lang, sub_path)| SidecarSubtitleItem {
+                        lang,
+                        url: media_protocol::to_local_media_url(&sub_path),
+                    })
+                    .collect();
+            }
+        }
+    }
+
+    if lrc_path_opt.is_none() && is_audio {
+        if let Ok(cache_dir) = app.path().app_cache_dir() {
+            let lyrics_cache = cache_dir.join("lyrics");
+            if let Some(cached) = lyrics::read_cached_lrc_path(&lyrics_cache, &canonical) {
+                lrc_path_opt = Some(cached);
+            } else if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
+                let canonical_clone = canonical.clone();
+                if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
+                    lyrics::read_embedded_audio_lyrics(Some(&ffmpeg), &canonical_clone)
+                })
+                .await
+                {
+                    lrc_path_opt = lyrics::write_cached_lrc(&lyrics_cache, &canonical, &lrc_text);
+                }
+            }
+        }
+    }
+
+    let lrc_url = lrc_path_opt.map(|lrc_path| media_protocol::to_local_media_url(&lrc_path));
     Ok(SidecarMediaInfo { subtitles, lrc_url })
 }
 
@@ -469,6 +526,27 @@ async fn fetch_lyrics_for_file(
         return Ok(Some(media_protocol::to_local_media_url(&lrc_existing)));
     }
 
+    let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
+    let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    if let Some(ref cache_dir) = lyrics_cache_dir {
+        if let Some(cached) = lyrics::read_cached_lrc_path(cache_dir, &canonical) {
+            return Ok(Some(media_protocol::to_local_media_url(&cached)));
+        }
+        if let Some(ref ff) = ffmpeg {
+            let ff_clone = ff.clone();
+            let can_clone = canonical.clone();
+            if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
+                lyrics::read_embedded_audio_lyrics(Some(&ff_clone), &can_clone)
+            })
+            .await
+            {
+                if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, &lrc_text) {
+                    return Ok(Some(media_protocol::to_local_media_url(&cached)));
+                }
+            }
+        }
+    }
+
     let (fallback_track, fallback_artist) = lyrics::infer_track_artist_from_stem(
         canonical
             .file_stem()
@@ -503,7 +581,14 @@ async fn fetch_lyrics_for_file(
 
     let saved = tokio::time::timeout(
         std::time::Duration::from_secs(12),
-        lyrics::save_auto_lyrics_for_file(&canonical, &resolved_track, &resolved_artist, duration),
+        lyrics::save_auto_lyrics_for_file(
+            &canonical,
+            &resolved_track,
+            &resolved_artist,
+            duration,
+            ffmpeg.as_deref(),
+            lyrics_cache_dir.as_deref(),
+        ),
     )
     .await
     .ok()
@@ -610,6 +695,8 @@ pub fn run() {
             }
             if let Ok(cache_dir) = app.path().app_cache_dir() {
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("thumbs"));
+                let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("subs"));
+                let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("lyrics"));
             }
             if cfg!(debug_assertions) {
                 app.handle().plugin(

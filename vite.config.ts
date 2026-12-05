@@ -127,20 +127,49 @@ function validateSubtitleLang(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed || /^(off|none)$/i.test(trimmed)) return null;
-  return /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(trimmed) ? trimmed : null;
+  if (/^all$/i.test(trimmed)) return 'all';
+  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/;
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of trimmed.split(',')) {
+    const s = seg.trim();
+    if (!s) continue;
+    if (!re.test(s)) return null;
+    const key = s.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      parts.push(s);
+      if (parts.length >= 200) break;
+    }
+  }
+  return parts.length > 0 ? parts.join(',') : null;
 }
 
 function parseAvailableSubtitles(data: any): string[] | undefined {
   const langs = new Set<string>();
-  for (const field of ['subtitles', 'automatic_captions']) {
-    const map = data?.[field];
-    if (map && typeof map === 'object') {
-      for (const k of Object.keys(map)) {
-        const clean = k.trim();
-        if (clean && clean.toLowerCase() !== 'live_chat') {
-          langs.add(clean);
-        }
+  const manualMap = data?.subtitles;
+  if (manualMap && typeof manualMap === 'object') {
+    for (const k of Object.keys(manualMap)) {
+      const clean = k.trim();
+      if (clean && clean.toLowerCase() !== 'live_chat') {
+        langs.add(clean);
       }
+    }
+  }
+  const autoMap = data?.automatic_captions;
+  if (autoMap && typeof autoMap === 'object') {
+    const validAuto = Object.keys(autoMap)
+      .map((k) => k.trim())
+      .filter((k) => k && k.toLowerCase() !== 'live_chat');
+    const origAuto = validAuto.filter((k) => k.toLowerCase().endsWith('-orig'));
+    if (origAuto.length > 0) {
+      for (const k of origAuto) langs.add(k);
+    } else if (typeof data?.language === 'string' && data.language.trim()) {
+      const target = data.language.trim().toLowerCase();
+      const found = validAuto.find((k) => k.toLowerCase() === target);
+      if (found) langs.add(found);
+    } else if (validAuto.length <= 5) {
+      for (const k of validAuto) langs.add(k);
     }
   }
   if (langs.size === 0) return undefined;
@@ -150,7 +179,7 @@ function parseAvailableSubtitles(data: any): string[] | undefined {
     if (langs.delete(p)) ordered.push(p);
   }
   ordered.push(...Array.from(langs).sort());
-  return ordered.slice(0, 30);
+  return ordered.slice(0, 50);
 }
 
 function parseVttToLrcNode(vtt: string): string | null {
@@ -327,16 +356,212 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
   }
 }
 
+function mediaCacheHashNode(mediaPath: string): string {
+  let extra = '';
+  try {
+    const st = fs.statSync(mediaPath);
+    extra = `|${st.size}|${Math.floor(st.mtimeMs)}`;
+  } catch {}
+  return crypto.createHash('sha1').update(`${mediaPath}${extra}`).digest('hex').slice(0, 16);
+}
+
+function parseFfmpegSubtitleStreamsNode(stderr: string): { idx: number; lang: string }[] {
+  const re = /Stream #0:\d+(?:\[[^\]]+\])?(?:\(([^)]+)\))?: Subtitle:/g;
+  const out: { idx: number; lang: string }[] = [];
+  const counts = new Map<string, number>();
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = re.exec(stderr)) !== null) {
+    const raw = (match[1] || '').trim();
+    const base = raw && raw.toLowerCase() !== 'und' ? raw : `sub${idx + 1}`;
+    const key = base.toLowerCase();
+    const c = (counts.get(key) || 0) + 1;
+    counts.set(key, c);
+    out.push({ idx, lang: c > 1 ? `${base}-${c}` : base });
+    idx++;
+  }
+  return out;
+}
+
+function probeEmbeddedSubtitleStreamsNode(ffmpegPath: string | null, videoPath: string): { idx: number; lang: string }[] {
+  if (!ffmpegPath) return [];
+  try {
+    const res = spawnSync(ffmpegPath, ['-hide_banner', '-i', videoPath], {
+      encoding: 'utf8',
+      timeout: 8000,
+      stdio: ['ignore', 'ignore', 'pipe']
+    });
+    return parseFfmpegSubtitleStreamsNode(res.stderr || '');
+  } catch {
+    return [];
+  }
+}
+
+function extractEmbeddedSubtitlesNode(
+  ffmpegPath: string | null,
+  videoPath: string,
+  cacheDir: string
+): { lang: string; filePath: string }[] {
+  if (!ffmpegPath) return [];
+  try { fs.mkdirSync(cacheDir, { recursive: true }); } catch {}
+  const hash = mediaCacheHashNode(videoPath);
+  const manifestPath = path.join(cacheDir, `v2_${hash}.json`);
+  try {
+    if (fs.existsSync(manifestPath)) {
+      const entries = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as [string, string][];
+      if (Array.isArray(entries)) {
+        const valid: { lang: string; filePath: string }[] = [];
+        let ok = true;
+        for (const [lang, fname] of entries) {
+          const fp = path.join(cacheDir, fname);
+          if (fs.existsSync(fp)) valid.push({ lang, filePath: fp });
+          else { ok = false; break; }
+        }
+        if (ok) return valid;
+      }
+    }
+  } catch {}
+
+  const streams = probeEmbeddedSubtitleStreamsNode(ffmpegPath, videoPath);
+  if (streams.length === 0) {
+    try { fs.writeFileSync(manifestPath, '[]', 'utf8'); } catch {}
+    return [];
+  }
+
+  const args = ['-y', '-loglevel', 'error', '-i', videoPath];
+  const targets: { lang: string; fname: string; outPath: string }[] = [];
+  for (const s of streams) {
+    const safeLang = s.lang.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const fname = `${hash}_${s.idx}_${safeLang}.vtt`;
+    const outPath = path.join(cacheDir, fname);
+    args.push('-map', `0:s:${s.idx}`, '-c:s', 'webvtt', outPath);
+    targets.push({ lang: s.lang, fname, outPath });
+  }
+  try {
+    spawnSync(ffmpegPath, args, { timeout: 20000, stdio: 'ignore' });
+  } catch {}
+
+  const manifest: [string, string][] = [];
+  const results: { lang: string; filePath: string }[] = [];
+  for (const t of targets) {
+    try {
+      if (fs.existsSync(t.outPath) && fs.statSync(t.outPath).size > 0) {
+        manifest.push([t.lang, t.fname]);
+        results.push({ lang: t.lang, filePath: t.outPath });
+      } else {
+        fs.unlinkSync(t.outPath);
+      }
+    } catch {}
+  }
+  try { fs.writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8'); } catch {}
+  return results;
+}
+
+function escapeFfmetadataNode(val: string): string {
+  return val
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\\/g, '\\\\')
+    .replace(/=/g, '\\=')
+    .replace(/;/g, '\\;')
+    .replace(/#/g, '\\#')
+    .replace(/\n/g, '\\\n');
+}
+
+function embedLyricsInAudioNode(ffmpegPath: string | null, audioPath: string, lrcText: string): boolean {
+  if (!ffmpegPath) return false;
+  const dir = path.dirname(audioPath);
+  const ext = path.extname(audioPath) || '.mp3';
+  const stem = path.basename(audioPath, ext);
+  const metaPath = path.join(os.tmpdir(), `downplay_ffmeta_${process.pid}_${Date.now()}.txt`);
+  const tmpOut = path.join(dir, `.${stem}.lyrics_tmp${ext}`);
+  try {
+    fs.writeFileSync(metaPath, `;FFMETADATA1\nlyrics=${escapeFfmetadataNode(lrcText)}\n`, 'utf8');
+    const args = [
+      '-y', '-loglevel', 'error', '-i', audioPath, '-i', metaPath,
+      '-map', '0', '-map_metadata', '0', '-map_metadata', '1', '-c', 'copy'
+    ];
+    if (ext.toLowerCase() === '.mp3') args.push('-id3v2_version', '3');
+    args.push(tmpOut);
+    const res = spawnSync(ffmpegPath, args, { timeout: 15000, stdio: 'ignore' });
+    if (res.status !== 0 || !fs.existsSync(tmpOut) || fs.statSync(tmpOut).size === 0) {
+      try { fs.unlinkSync(tmpOut); } catch {}
+      return false;
+    }
+    try {
+      fs.renameSync(tmpOut, audioPath);
+      return true;
+    } catch {
+      fs.copyFileSync(tmpOut, audioPath);
+      try { fs.unlinkSync(tmpOut); } catch {}
+      return true;
+    }
+  } catch {
+    try { fs.unlinkSync(tmpOut); } catch {}
+    return false;
+  } finally {
+    try { fs.unlinkSync(metaPath); } catch {}
+  }
+}
+
+function readEmbeddedLyricsNode(ffmpegPath: string | null, audioPath: string): string | null {
+  if (!ffmpegPath) return null;
+  try {
+    const res = spawnSync(ffmpegPath, ['-v', 'error', '-i', audioPath, '-f', 'ffmetadata', '-'], {
+      encoding: 'utf8',
+      timeout: 8000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    if (res.status !== 0 || !res.stdout) return null;
+    const lines = res.stdout.split(/\r?\n/);
+    let collecting = false;
+    let buf = '';
+    for (const line of lines) {
+      if (!collecting) {
+        const lower = line.toLowerCase();
+        if (lower.startsWith('lyrics=') || lower.startsWith('lyrics-')) {
+          const eq = line.indexOf('=');
+          if (eq !== -1) {
+            collecting = true;
+            const rest = line.slice(eq + 1);
+            if (rest.endsWith('\\')) buf += `${rest.slice(0, -1)}\n`;
+            else { buf += rest; break; }
+          }
+        }
+      } else if (line.endsWith('\\')) {
+        buf += `${line.slice(0, -1)}\n`;
+      } else {
+        buf += line;
+        break;
+      }
+    }
+    if (!buf.trim()) return null;
+    const unescaped = buf
+      .replace(/\\=/g, '=')
+      .replace(/\\;/g, ';')
+      .replace(/\\#/g, '#')
+      .replace(/\\\\/g, '\\');
+    return unescaped.includes('[') && unescaped.includes(':') && unescaped.includes(']') ? unescaped : null;
+  } catch {
+    return null;
+  }
+}
+
 async function saveAutoLyricsNode(
   mediaPath: string,
   track: string,
   artist: string,
-  durationSecs?: number
+  durationSecs?: number,
+  ffmpegPath?: string | null,
+  lyricsCacheDir?: string
 ): Promise<string | null> {
   const lrcPath = mediaPath.replace(/\.[^.]+$/, '') + '.lrc';
   try {
     if (fs.existsSync(lrcPath) && fs.statSync(lrcPath).isFile()) return lrcPath;
   } catch {}
+  const cacheFile = lyricsCacheDir ? path.join(lyricsCacheDir, `${mediaCacheHashNode(mediaPath)}.lrc`) : null;
+  if (cacheFile && fs.existsSync(cacheFile)) return cacheFile;
+
   let synced = await fetchLrclibSyncedNode(track, artist, durationSecs);
   if (!synced) {
     const { subtitles } = discoverSidecarsNode(mediaPath);
@@ -351,12 +576,148 @@ async function saveAutoLyricsNode(
     }
   }
   if (!synced) return null;
-  try {
-    fs.writeFileSync(lrcPath, synced, 'utf-8');
-    return lrcPath;
-  } catch {
-    return null;
+  if (ffmpegPath) {
+    embedLyricsInAudioNode(ffmpegPath, mediaPath, synced);
   }
+  if (cacheFile && lyricsCacheDir) {
+    try {
+      fs.mkdirSync(lyricsCacheDir, { recursive: true });
+      fs.writeFileSync(cacheFile, synced, 'utf-8');
+      return cacheFile;
+    } catch {}
+  }
+  return null;
+}
+
+function cleanArtistTagNode(raw: string): string | undefined {
+  const trimmed = raw.replace(/\0/g, '').trim();
+  if (!trimmed) return undefined;
+  const cleaned = / - topic$/i.test(trimmed)
+    ? trimmed.slice(0, trimmed.length - ' - topic'.length).trim()
+    : trimmed;
+  return cleaned || undefined;
+}
+
+function decodeId3TextFrameNode(payload: Buffer): string | undefined {
+  if (!payload.length) return undefined;
+  const enc = payload[0];
+  const data = payload.subarray(1);
+  let raw = '';
+  if (enc === 0) {
+    raw = data.toString('latin1');
+  } else if (enc === 1) {
+    if (data.length < 2) return undefined;
+    let isLe = true;
+    let body = data;
+    if (data[0] === 0xff && data[1] === 0xfe) {
+      isLe = true;
+      body = data.subarray(2);
+    } else if (data[0] === 0xfe && data[1] === 0xff) {
+      isLe = false;
+      body = data.subarray(2);
+    }
+    if (!isLe) {
+      const swapped = Buffer.allocUnsafe(body.length - (body.length % 2));
+      for (let i = 0; i + 1 < body.length; i += 2) {
+        swapped[i] = body[i + 1];
+        swapped[i + 1] = body[i];
+      }
+      raw = swapped.toString('utf16le');
+    } else {
+      raw = body.subarray(0, body.length - (body.length % 2)).toString('utf16le');
+    }
+  } else if (enc === 2) {
+    const swapped = Buffer.allocUnsafe(data.length - (data.length % 2));
+    for (let i = 0; i + 1 < data.length; i += 2) {
+      swapped[i] = data[i + 1];
+      swapped[i + 1] = data[i];
+    }
+    raw = swapped.toString('utf16le');
+  } else if (enc === 3) {
+    raw = data.toString('utf8');
+  } else {
+    return undefined;
+  }
+  const joined = raw
+    .split('\0')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(', ');
+  return cleanArtistTagNode(joined);
+}
+
+function readMp3Id3ArtistNode(filePath: string): string | undefined {
+  if (path.extname(filePath).toLowerCase() !== '.mp3') return undefined;
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const header = Buffer.allocUnsafe(10);
+    if (fs.readSync(fd, header, 0, 10, 0) < 10) return undefined;
+    if (header.toString('ascii', 0, 3) !== 'ID3') return undefined;
+    const ver = header[3];
+    if (ver !== 3 && ver !== 4) return undefined;
+    const flags = header[5];
+    const tagSize =
+      ((header[6] & 0x7f) << 21) |
+      ((header[7] & 0x7f) << 14) |
+      ((header[8] & 0x7f) << 7) |
+      (header[9] & 0x7f);
+    if (tagSize <= 0) return undefined;
+
+    const readLen = Math.min(tagSize, 512 * 1024);
+    const buf = Buffer.allocUnsafe(readLen);
+    const n = fs.readSync(fd, buf, 0, readLen, 10);
+    const tagBuf = buf.subarray(0, n);
+
+    let pos = 0;
+    if ((flags & 0x40) !== 0 && tagBuf.length >= 4) {
+      const extSize =
+        ver === 4
+          ? ((tagBuf[0] & 0x7f) << 21) | ((tagBuf[1] & 0x7f) << 14) | ((tagBuf[2] & 0x7f) << 7) | (tagBuf[3] & 0x7f)
+          : tagBuf.readUInt32BE(0) + 4;
+      pos += extSize;
+    }
+
+    let fallbackTpe2: string | undefined;
+    while (pos + 10 <= tagBuf.length) {
+      const frameId = tagBuf.toString('ascii', pos, pos + 4);
+      if (!/^[A-Za-z0-9]{4}$/.test(frameId)) break;
+      const frameSize =
+        ver === 4
+          ? ((tagBuf[pos + 4] & 0x7f) << 21) |
+            ((tagBuf[pos + 5] & 0x7f) << 14) |
+            ((tagBuf[pos + 6] & 0x7f) << 7) |
+            (tagBuf[pos + 7] & 0x7f)
+          : tagBuf.readUInt32BE(pos + 4);
+      if (frameSize <= 0 || pos + 10 + frameSize > tagBuf.length) break;
+      const payload = tagBuf.subarray(pos + 10, pos + 10 + frameSize);
+      if (frameId === 'TPE1') {
+        const artist = decodeId3TextFrameNode(payload);
+        if (artist) return artist;
+      } else if (frameId === 'TPE2' && !fallbackTpe2) {
+        fallbackTpe2 = decodeId3TextFrameNode(payload);
+      }
+      pos += 10 + frameSize;
+    }
+    return fallbackTpe2;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function inferArtistFromStemNode(stem: string): string | undefined {
+  for (const sep of [' - ', ' – ', ' — ']) {
+    const idx = stem.indexOf(sep);
+    if (idx > 0) {
+      const left = stem.slice(0, idx).trim();
+      if (left) return left;
+    }
+  }
+  return undefined;
 }
 
 const AMAZON_MUSIC_HOSTS_NODE = new Set([
@@ -1325,11 +1686,15 @@ function ytDownloaderApiPlugin(): Plugin {
       };
 
       const thumbsCacheDir = path.join(os.tmpdir(), 'downplay-thumbs');
-      try {
-        fs.mkdirSync(thumbsCacheDir, { recursive: true });
-        allowedRoots.add(fs.realpathSync(thumbsCacheDir));
-      } catch {
-        // ignore if tmpdir unavailable
+      const subsCacheDir = path.join(os.tmpdir(), 'downplay-subs');
+      const lyricsCacheDir = path.join(os.tmpdir(), 'downplay-lyrics');
+      for (const d of [thumbsCacheDir, subsCacheDir, lyricsCacheDir]) {
+        try {
+          fs.mkdirSync(d, { recursive: true });
+          allowedRoots.add(fs.realpathSync(d));
+        } catch {
+          // ignore if tmpdir unavailable
+        }
       }
 
       if (fs.existsSync(defaultDownloads)) {
@@ -1984,12 +2349,37 @@ function ytDownloaderApiPlugin(): Plugin {
           return;
         }
         const discovered = discoverSidecarsNode(safePath);
+        let subtitles = discovered.subtitles;
+        let lrcPath = discovered.lrcPath;
+        const ext = path.extname(safePath).toLowerCase();
+        const isVideo = ['.mp4', '.mkv', '.webm', '.avi', '.mov'].includes(ext);
+        const isAudio = ['.mp3', '.m4a', '.wav', '.flac', '.aac', '.ogg'].includes(ext);
+
+        if (subtitles.length === 0 && isVideo) {
+          subtitles = extractEmbeddedSubtitlesNode(ffmpegPath, safePath, subsCacheDir);
+        }
+        if (!lrcPath && isAudio) {
+          const cachedLrc = path.join(lyricsCacheDir, `${mediaCacheHashNode(safePath)}.lrc`);
+          if (fs.existsSync(cachedLrc)) {
+            lrcPath = cachedLrc;
+          } else {
+            const embedded = readEmbeddedLyricsNode(ffmpegPath, safePath);
+            if (embedded) {
+              try {
+                fs.mkdirSync(lyricsCacheDir, { recursive: true });
+                fs.writeFileSync(cachedLrc, embedded, 'utf8');
+                lrcPath = cachedLrc;
+              } catch {}
+            }
+          }
+        }
+
         res.end(JSON.stringify({
-          subtitles: discovered.subtitles.map((s) => ({
+          subtitles: subtitles.map((s) => ({
             lang: s.lang,
             url: `/api/stream?path=${encodeURIComponent(s.filePath)}`
           })),
-          lrcUrl: discovered.lrcPath ? `/api/stream?path=${encodeURIComponent(discovered.lrcPath)}` : null
+          lrcUrl: lrcPath ? `/api/stream?path=${encodeURIComponent(lrcPath)}` : null
         }));
       });
 
@@ -2017,7 +2407,17 @@ function ytDownloaderApiPlugin(): Plugin {
         const artist = (urlObj.searchParams.get('artist') || '').trim() || fbArtist;
         const durRaw = parseFloat(urlObj.searchParams.get('duration') || '');
         const duration = Number.isFinite(durRaw) && durRaw > 0 ? durRaw : undefined;
-        const saved = await saveAutoLyricsNode(safePath, track, artist, duration);
+        const embedded = readEmbeddedLyricsNode(ffmpegPath, safePath);
+        if (embedded) {
+          const cachedLrc = path.join(lyricsCacheDir, `${mediaCacheHashNode(safePath)}.lrc`);
+          try {
+            fs.mkdirSync(lyricsCacheDir, { recursive: true });
+            fs.writeFileSync(cachedLrc, embedded, 'utf8');
+            res.end(JSON.stringify({ lrcUrl: `/api/stream?path=${encodeURIComponent(cachedLrc)}` }));
+            return;
+          } catch {}
+        }
+        const saved = await saveAutoLyricsNode(safePath, track, artist, duration, ffmpegPath, lyricsCacheDir);
         res.end(JSON.stringify({ lrcUrl: saved ? `/api/stream?path=${encodeURIComponent(saved)}` : null }));
       });
 
@@ -2199,7 +2599,7 @@ function ytDownloaderApiPlugin(): Plugin {
             }
             const stat = fs.statSync(filePath);
             const hash = crypto.createHash('sha1').update(`${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}`).digest('hex').slice(0, 16);
-            const mp4Path = path.join(thumbsCacheDir, `pip_v1_${hash}.mp4`);
+            const mp4Path = path.join(thumbsCacheDir, `pip_v4_${hash}.mp4`);
             if (fs.existsSync(mp4Path) && fs.statSync(mp4Path).size > 0) {
               res.end(JSON.stringify({ url: `/api/stream?path=${encodeURIComponent(mp4Path)}` }));
               return;
@@ -2218,15 +2618,15 @@ function ytDownloaderApiPlugin(): Plugin {
               }
               if (fs.existsSync(cachedThumb) && fs.statSync(cachedThumb).size > 0) coverPath = cachedThumb;
             }
-            const tmpPath = path.join(thumbsCacheDir, `pip_v1_${hash}.tmp.mp4`);
+            const tmpPath = path.join(thumbsCacheDir, `pip_v4_${hash}_${process.pid}_${Date.now()}.tmp.mp4`);
             const extLower = path.extname(filePath).toLowerCase();
             const ffArgs = ['-y', '-loglevel', 'error'];
-            if (coverPath) ffArgs.push('-loop', '1', '-framerate', '0.5', '-i', coverPath);
-            else ffArgs.push('-f', 'lavfi', '-i', 'color=c=#0b0d14:s=480x480:r=0.5');
+            if (coverPath) ffArgs.push('-loop', '1', '-framerate', '2', '-i', coverPath);
+            else ffArgs.push('-f', 'lavfi', '-i', 'color=c=#0b0d14:s=480x480:r=2');
             ffArgs.push('-i', filePath);
-            if (extLower === '.mp3' || extLower === '.m4a') ffArgs.push('-c:a', 'copy');
+            if (extLower === '.m4a') ffArgs.push('-c:a', 'copy');
             else ffArgs.push('-c:a', 'aac', '-b:a', '192k');
-            ffArgs.push('-map', '0:v:0', '-map', '1:a:0', '-vf', "scale='min(480,iw)':-2,pad=ceil(iw/2)*2:ceil(ih/2)*2", '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'stillimage', '-r', '0.5', '-g', '1', '-pix_fmt', 'yuv420p', '-shortest', '-movflags', '+faststart', tmpPath);
+            ffArgs.push('-map', '0:v:0', '-map', '1:a:0', '-vf', "crop=min(iw\\,ih):min(iw\\,ih),scale=480:480,format=yuv420p", '-c:v', 'libx264', '-profile:v', 'main', '-level', '3.1', '-preset', 'ultrafast', '-tune', 'stillimage', '-r', '2', '-g', '2', '-pix_fmt', 'yuv420p', '-shortest', '-movflags', '+faststart', tmpPath);
             const r = spawnSync(ffmpegPath, ffArgs, { timeout: 15000, stdio: 'ignore' });
             if (r.status === 0 && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
               fs.renameSync(tmpPath, mp4Path);
@@ -2414,9 +2814,14 @@ function ytDownloaderApiPlugin(): Plugin {
                     }
                   }
 
+                  const artist = isAudio
+                    ? (readMp3Id3ArtistNode(fullPath) || inferArtistFromStemNode(cleanTitle))
+                    : undefined;
+
                   items.push({
                     id: `local_${stat.ino || Math.random().toString(36).slice(2, 11)}_${stat.mtimeMs}_${items.length}`,
                     title: cleanTitle,
+                    artist,
                     fileName: entry.name,
                     filePath: fullPath,
                     thumbnail: thumbUrl,
@@ -2603,8 +3008,13 @@ function ytDownloaderApiPlugin(): Plugin {
                 args.push('-S', 'res,fps,vcodec:av01');
               }
               const validSubLang = validateSubtitleLang(subtitleLang);
-              if (validSubLang) {
+              if (validSubLang === 'all') {
+                args.push('--write-subs', '--sub-langs', 'all,-live_chat', '--convert-subs', 'vtt', '--embed-subs', '--sleep-subtitles', '2');
+              } else if (validSubLang) {
                 args.push('--write-subs', '--write-auto-subs', '--sub-langs', validSubLang, '--convert-subs', 'vtt', '--embed-subs');
+                if (validSubLang.includes(',')) {
+                  args.push('--sleep-subtitles', '2');
+                }
               }
             }
 
@@ -2802,16 +3212,27 @@ function ytDownloaderApiPlugin(): Plugin {
                   const resolvedFile = (printedPath && fs.existsSync(printedPath)) ? printedPath : savedPath;
                   const finalPath = resolvedFile || path.join(targetDir, 'descarga_completada');
                   savedPath = resolvedFile;
+                  if (!isAudio && savedPath && fs.existsSync(savedPath)) {
+                    const streams = probeEmbeddedSubtitleStreamsNode(ffmpegPath, savedPath);
+                    if (streams.length > 0) {
+                      const { subtitles } = discoverSidecarsNode(savedPath);
+                      for (const sub of subtitles) {
+                        try { fs.unlinkSync(sub.filePath); } catch {}
+                      }
+                    }
+                  }
                   if (isAudio && savedPath && fs.existsSync(savedPath)) {
                     const stem = path.basename(savedPath, path.extname(savedPath)).replace(/_/g, ' ').trim();
                     const trackName = parsedTrackMeta?.track || stem;
                     const artistName = parsedTrackMeta?.artist || '';
                     if (trackName) {
-                      const savedLrc = await saveAutoLyricsNode(savedPath, trackName, artistName, parsedTrackMeta?.durationSecs);
+                      const savedLrc = await saveAutoLyricsNode(savedPath, trackName, artistName, parsedTrackMeta?.durationSecs, ffmpegPath, lyricsCacheDir);
                       if (!savedLrc && ytDlpPath) {
                         const captionCookies = allowCookieRetry ? validCookiesBrowser : null;
+                        const capTmpDir = path.join(os.tmpdir(), `downplay_ytcaps_${process.pid}_${Date.now()}`);
+                        try { fs.mkdirSync(capTmpDir, { recursive: true }); } catch {}
                         await new Promise<void>((resolveCap) => {
-                          const outTpl = path.join(path.dirname(savedPath), `${path.basename(savedPath, path.extname(savedPath))}.%(ext)s`);
+                          const outTpl = path.join(capTmpDir, 'cap.%(ext)s');
                           const capArgs = [
                             '--skip-download', '--write-subs', '--write-auto-subs',
                             '--sub-langs', 'es,en', '--convert-subs', 'vtt',
@@ -2823,23 +3244,20 @@ function ytDownloaderApiPlugin(): Plugin {
                           const timer = setTimeout(() => { try { capProc.kill(); } catch {} resolveCap(); }, 5000);
                           capProc.on('close', () => {
                             clearTimeout(timer);
-                            const { subtitles } = discoverSidecarsNode(savedPath);
-                            for (const sub of subtitles) {
-                              try {
-                                const parsed = parseVttToLrcNode(fs.readFileSync(sub.filePath, 'utf-8'));
+                            try {
+                              for (const fname of fs.readdirSync(capTmpDir)) {
+                                if (!fname.toLowerCase().endsWith('.vtt')) continue;
+                                const parsed = parseVttToLrcNode(fs.readFileSync(path.join(capTmpDir, fname), 'utf-8'));
                                 if (parsed) {
-                                  fs.writeFileSync(savedPath.replace(/\.[^.]+$/, '') + '.lrc', parsed, 'utf-8');
+                                  embedLyricsInAudioNode(ffmpegPath, savedPath, parsed);
                                   break;
                                 }
-                              } catch {}
-                              try { fs.unlinkSync(sub.filePath); } catch {}
-                            }
-                            for (const sub of subtitles) {
-                              try { fs.unlinkSync(sub.filePath); } catch {}
-                            }
+                              }
+                            } catch {}
+                            try { fs.rmSync(capTmpDir, { recursive: true, force: true }); } catch {}
                             resolveCap();
                           });
-                          capProc.on('error', () => { clearTimeout(timer); resolveCap(); });
+                          capProc.on('error', () => { clearTimeout(timer); try { fs.rmSync(capTmpDir, { recursive: true, force: true }); } catch {} resolveCap(); });
                         });
                       }
                     }

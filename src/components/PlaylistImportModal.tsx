@@ -20,6 +20,7 @@ import {
 import { DownloadFormat, VideoCodec, VideoQuality } from '../types';
 import { sanitizeFolderName } from '../utils/playlist';
 import { useLanguage } from '../i18n/LanguageContext';
+import { formatSubtitleLanguageName } from '../utils/subtitleStyle';
 import { TitleTooltip } from './TitleTooltip';
 
 interface PlaylistImportModalProps {
@@ -37,6 +38,7 @@ interface PlaylistImportModalProps {
     format: DownloadFormat;
     quality: VideoQuality;
     codec: VideoCodec;
+    subtitleLang?: string;
     outputSubdir: string;
   }) => void;
 }
@@ -61,7 +63,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   onClose,
   onConfirmDownload
 }) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [inputTab, setInputTab] = useState<'url' | 'text'>('url');
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [textInput, setTextInput] = useState('');
@@ -76,6 +78,8 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const [matchProgress, setMatchProgress] = useState({ completed: 0, total: 0 });
   const [matches, setMatches] = useState<MatchedTrack[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [subMode, setSubMode] = useState<'none' | 'all' | 'custom'>('none');
+  const [subLangs, setSubLangs] = useState<string[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionRef = useRef<string>('');
@@ -289,11 +293,20 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     if (entries.length === 0) return;
 
     stopActiveMatching(true);
+    const subtitleLang =
+      matchMode === 'video'
+        ? subMode === 'all'
+          ? 'all'
+          : subLangs.length > 0
+            ? subLangs.join(',')
+            : undefined
+        : undefined;
     onConfirmDownload({
       entries,
       format: matchMode,
       quality: matchMode === 'audio' ? 'best' : defaultQuality,
       codec: defaultCodec,
+      subtitleLang,
       outputSubdir: sanitizeFolderName(folderName || playlist.title)
     });
     onClose();
@@ -626,6 +639,85 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   {allSelected ? t.importModal.deselectAll : t.importModal.selectAll}
                 </button>
               </div>
+
+              {matchMode === 'video' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-300">
+                      {t.analyzer.subtitlesLabel}
+                      {subMode === 'all' ? (
+                        <span className="ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
+                          {t.analyzer.playlistSubtitlesAll}
+                        </span>
+                      ) : subLangs.length > 0 ? (
+                        <span className="ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
+                          {subLangs.length}
+                        </span>
+                      ) : null}
+                    </span>
+                    {subMode !== 'none' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSubMode('none');
+                          setSubLangs([]);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-white transition-colors"
+                      >
+                        {t.analyzer.subtitlesNone}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (subMode === 'all') {
+                          setSubMode('none');
+                        } else {
+                          setSubMode('all');
+                          setSubLangs([]);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors border ${
+                        subMode === 'all'
+                          ? 'bg-rose-500/25 border-rose-500/50 text-white font-semibold'
+                          : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.06] text-slate-300'
+                      }`}
+                    >
+                      {t.analyzer.playlistSubtitlesAll}
+                    </button>
+                    {['en', 'es', 'ko', 'ja', 'pt', 'fr', 'de', 'zh'].map((lang) => {
+                      const active = subMode === 'custom' && subLangs.includes(lang);
+                      const langLabel = formatSubtitleLanguageName(lang, language);
+                      return (
+                        <TitleTooltip key={lang} text={langLabel}>
+                          <button
+                            type="button"
+                            aria-label={`${langLabel} (${lang})`}
+                            onClick={() => {
+                              setSubLangs((prev) => {
+                                const next = prev.includes(lang)
+                                  ? prev.filter((l) => l !== lang)
+                                  : [...prev, lang];
+                                setSubMode(next.length > 0 ? 'custom' : 'none');
+                                return next;
+                              });
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors border ${
+                              active
+                                ? 'bg-rose-500/25 border-rose-500/50 text-white font-semibold'
+                                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.06] text-slate-300'
+                            }`}
+                          >
+                            {lang}
+                          </button>
+                        </TitleTooltip>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
                 {matches.map((item) => {

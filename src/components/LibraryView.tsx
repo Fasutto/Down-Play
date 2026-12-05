@@ -287,12 +287,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const normalizeKey = (p: string) => p.replace(/\\/g, '/').toLowerCase();
     const sessionThumbMap = new Map<string, string>();
     const sessionFolderMap = new Map<string, string>();
+    const sessionChannelMap = new Map<string, string>();
     for (const task of completedTasks) {
       if (task.filePath) {
         const key = normalizeKey(task.filePath);
         if (task.thumbnail) sessionThumbMap.set(key, task.thumbnail);
         const folder = task.folderName || task.outputSubdir;
         if (folder) sessionFolderMap.set(key, folder);
+        if (task.channel) sessionChannelMap.set(key, task.channel);
       }
     }
 
@@ -302,6 +304,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         id: f.id,
         url: '',
         title: f.title,
+        channel: f.artist || sessionChannelMap.get(key) || undefined,
         thumbnail: f.thumbnail || sessionThumbMap.get(key) || '',
         format: f.format === 'audio' ? 'audio' : 'video',
         quality: 'best',
@@ -319,7 +322,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (typeFilter !== 'all' && item.format !== typeFilter) return false;
-      if (q && !item.title.toLowerCase().includes(q) && !(item.folderName || '').toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.title.toLowerCase().includes(q) &&
+        !(item.channel || '').toLowerCase().includes(q) &&
+        !(item.folderName || '').toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;

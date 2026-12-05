@@ -591,6 +591,8 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                                     &meta.track,
                                     &meta.artist,
                                     meta.duration_secs,
+                                    None,
+                                    None,
                                 ),
                             )
                             .await
@@ -612,6 +614,8 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                                     Path::new(&final_path),
                                     &url_for_lyrics,
                                     caption_cookies,
+                                    None,
+                                    None,
                                     None,
                                 ),
                             )
@@ -1010,7 +1014,7 @@ async fn lyrics_for_file(Query(q): Query<LyricsQuery>) -> Response {
     }
     let saved = tokio::time::timeout(
         std::time::Duration::from_secs(6),
-        save_auto_lyrics_for_file(&canonical, &track, &artist, q.duration),
+        save_auto_lyrics_for_file(&canonical, &track, &artist, q.duration, None, None),
     )
     .await
     .ok()

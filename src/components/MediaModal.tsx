@@ -244,7 +244,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 src={PlatformService.getStreamUrl(task.filePath)}
                 filePath={task.filePath}
                 title={task.title}
-                channel={task.channel || task.folderName}
+                channel={task.channel}
                 poster={task.thumbnail}
                 mediaKey={task.filePath}
                 isAudio={task.format === 'audio'}

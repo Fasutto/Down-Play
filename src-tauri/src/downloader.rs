@@ -287,9 +287,19 @@ pub fn prepare_or_get_cached_audio_pip_video(
     media_path.to_string_lossy().hash(&mut hasher);
     size_bytes.hash(&mut hasher);
     created_at.hash(&mut hasher);
-    let key = format!("pip_v1_{:016x}", hasher.finish());
+    let key = format!("pip_v4_{:016x}", hasher.finish());
 
     let mp4_path = cache_dir.join(format!("{key}.mp4"));
+    if mp4_path.is_file() {
+        if let Ok(meta) = mp4_path.metadata() {
+            if meta.len() > 0 {
+                return Some(mp4_path);
+            }
+        }
+    }
+
+    static PIP_BUILD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = PIP_BUILD_LOCK.get_or_init(|| Mutex::new(())).lock().ok();
     if mp4_path.is_file() {
         if let Ok(meta) = mp4_path.metadata() {
             if meta.len() > 0 {
@@ -322,13 +332,17 @@ pub fn prepare_or_get_cached_audio_pip_video(
         );
     }
 
-    let tmp_path = cache_dir.join(format!("{key}.tmp.mp4"));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = cache_dir.join(format!("{key}.{}.{}.tmp.mp4", std::process::id(), nanos));
     let mut cmd = new_std_command(ffmpeg_bin);
     cmd.arg("-y").arg("-loglevel").arg("error");
     if let Some(ref cover) = cover_path {
-        cmd.args(["-loop", "1", "-framerate", "0.5", "-i"]).arg(cover);
+        cmd.args(["-loop", "1", "-framerate", "2", "-i"]).arg(cover);
     } else {
-        cmd.args(["-f", "lavfi", "-i", "color=c=#0b0d14:s=480x480:r=0.5"]);
+        cmd.args(["-f", "lavfi", "-i", "color=c=#0b0d14:s=480x480:r=2"]);
     }
     cmd.arg("-i").arg(media_path);
 
@@ -337,7 +351,7 @@ pub fn prepare_or_get_cached_audio_pip_video(
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    if ext_lower == "mp3" || ext_lower == "m4a" {
+    if ext_lower == "m4a" {
         cmd.args(["-c:a", "copy"]);
     } else {
         cmd.args(["-c:a", "aac", "-b:a", "192k"]);
@@ -346,12 +360,14 @@ pub fn prepare_or_get_cached_audio_pip_video(
     cmd.args([
         "-map", "0:v:0",
         "-map", "1:a:0",
-        "-vf", "scale='min(480,iw)':-2,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=480:480,format=yuv420p",
         "-c:v", "libx264",
+        "-profile:v", "main",
+        "-level", "3.1",
         "-preset", "ultrafast",
         "-tune", "stillimage",
-        "-r", "0.5",
-        "-g", "1",
+        "-r", "2",
+        "-g", "2",
         "-pix_fmt", "yuv420p",
         "-shortest",
         "-movflags", "+faststart",
@@ -460,7 +476,7 @@ pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> Option<PathBuf
 
 pub fn new_command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
-    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8:replace");
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     cmd
@@ -468,7 +484,7 @@ pub fn new_command(program: &Path) -> Command {
 
 fn new_std_command(program: &Path) -> StdCommand {
     let mut cmd = StdCommand::new(program);
-    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8:replace");
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -678,17 +694,38 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
 
 pub fn parse_available_subtitles(raw: &serde_json::Value) -> Option<Vec<String>> {
     let mut langs = std::collections::BTreeSet::new();
-    for field in ["subtitles", "automatic_captions"] {
-        if let Some(obj) = raw[field].as_object() {
-            for key in obj.keys() {
-                let k = key.trim();
-                if k.is_empty() || k.eq_ignore_ascii_case("live_chat") {
-                    continue;
-                }
-                langs.insert(k.to_string());
+    if let Some(obj) = raw["subtitles"].as_object() {
+        for key in obj.keys() {
+            let k = key.trim();
+            if k.is_empty() || k.eq_ignore_ascii_case("live_chat") {
+                continue;
             }
+            langs.insert(k.to_string());
         }
     }
+
+    if let Some(obj) = raw["automatic_captions"].as_object() {
+        let valid_auto: Vec<String> = obj
+            .keys()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty() && !k.eq_ignore_ascii_case("live_chat"))
+            .collect();
+        let orig_auto: Vec<String> = valid_auto
+            .iter()
+            .filter(|k| k.to_ascii_lowercase().ends_with("-orig"))
+            .cloned()
+            .collect();
+        if !orig_auto.is_empty() {
+            langs.extend(orig_auto);
+        } else if let Some(video_lang) = raw["language"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(found) = valid_auto.iter().find(|k| k.eq_ignore_ascii_case(video_lang)) {
+                langs.insert(found.clone());
+            }
+        } else if valid_auto.len() <= 5 {
+            langs.extend(valid_auto);
+        }
+    }
+
     if langs.is_empty() {
         return None;
     }
@@ -701,7 +738,7 @@ pub fn parse_available_subtitles(raw: &serde_json::Value) -> Option<Vec<String>>
         }
     }
     ordered.extend(langs);
-    ordered.truncate(30);
+    ordered.truncate(50);
     Some(ordered)
 }
 
@@ -713,14 +750,34 @@ pub fn validate_subtitle_lang(raw: &str) -> Option<String> {
     {
         return None;
     }
+    if trimmed.eq_ignore_ascii_case("all") {
+        return Some("all".to_string());
+    }
     static SUB_RE: OnceLock<Regex> = OnceLock::new();
     let re = SUB_RE.get_or_init(|| {
-        Regex::new(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$").expect("valid subtitle lang regex")
+        Regex::new(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$").expect("valid subtitle lang regex")
     });
-    if re.is_match(trimmed) {
-        Some(trimmed.to_string())
-    } else {
+    let mut parts: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for seg in trimmed.split(',') {
+        let s = seg.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if !re.is_match(s) {
+            return None;
+        }
+        if seen.insert(s.to_ascii_lowercase()) {
+            parts.push(s.to_string());
+            if parts.len() >= 200 {
+                break;
+            }
+        }
+    }
+    if parts.is_empty() {
         None
+    } else {
+        Some(parts.join(","))
     }
 }
 
@@ -1454,26 +1511,30 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
 
+        let escape_tpl = |s: &str| s.replace('%', "%%");
         let unique_template = if let Some(ref stem) = custom_stem {
             let parent = Path::new(&output_dir);
             let ext = if is_audio { "mp3" } else { "mp4" };
             let initial = parent.join(format!("{stem}.{ext}"));
+            let escaped_dir = escape_tpl(&output_dir);
+            let escaped_stem = escape_tpl(stem);
             if !initial.exists() {
-                parent.join(format!("{stem}.%(ext)s")).to_string_lossy().to_string()
+                Path::new(&escaped_dir).join(format!("{escaped_stem}.%(ext)s")).to_string_lossy().to_string()
             } else {
-                let mut chosen = parent.join(format!("{stem}.%(ext)s")).to_string_lossy().to_string();
+                let mut chosen = Path::new(&escaped_dir).join(format!("{escaped_stem}.%(ext)s")).to_string_lossy().to_string();
                 for n in 1..=999 {
                     let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
                     let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
                     if !cand_mp4.exists() && !cand_mp3.exists() {
-                        chosen = parent.join(format!("{stem} ({n}).%(ext)s")).to_string_lossy().to_string();
+                        chosen = Path::new(&escaped_dir).join(format!("{escaped_stem} ({n}).%(ext)s")).to_string_lossy().to_string();
                         break;
                     }
                 }
                 chosen
             }
         } else {
-            let raw_template = Path::new(&output_dir).join("%(title)s.%(ext)s");
+            let escaped_dir = escape_tpl(&output_dir);
+            let raw_template = Path::new(&escaped_dir).join("%(title)s.%(ext)s");
             resolve_unique_output_template(
                 &yt_dlp,
                 &raw_template.to_string_lossy(),
@@ -1576,15 +1637,32 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 args.extend(["-S".into(), sort_order.into()]);
             }
             if let Some(sub_lang) = options.subtitle_lang.as_deref().and_then(validate_subtitle_lang) {
-                args.extend([
-                    "--write-subs".into(),
-                    "--write-auto-subs".into(),
-                    "--sub-langs".into(),
-                    sub_lang,
-                    "--convert-subs".into(),
-                    "vtt".into(),
-                    "--embed-subs".into(),
-                ]);
+                if sub_lang == "all" {
+                    args.extend([
+                        "--write-subs".into(),
+                        "--sub-langs".into(),
+                        "all,-live_chat".into(),
+                        "--convert-subs".into(),
+                        "vtt".into(),
+                        "--embed-subs".into(),
+                        "--sleep-subtitles".into(),
+                        "2".into(),
+                    ]);
+                } else {
+                    let multi = sub_lang.contains(',');
+                    args.extend([
+                        "--write-subs".into(),
+                        "--write-auto-subs".into(),
+                        "--sub-langs".into(),
+                        sub_lang,
+                        "--convert-subs".into(),
+                        "vtt".into(),
+                        "--embed-subs".into(),
+                    ]);
+                    if multi {
+                        args.extend(["--sleep-subtitles".into(), "2".into()]);
+                    }
+                }
             }
         }
 
@@ -1672,11 +1750,16 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 let stderr_handle = std::thread::spawn(move || {
                     let mut err_buf = String::new();
                     if let Some(se) = stderr {
-                        for line in StdBufReader::new(se).lines().map_while(Result::ok) {
-                            if !line.contains("WARNING:") {
-                                err_buf.push_str(&line);
+                        let mut reader = StdBufReader::new(se);
+                        let mut raw_line = Vec::new();
+                        while reader.read_until(b'\n', &mut raw_line).unwrap_or(0) > 0 {
+                            let line = String::from_utf8_lossy(&raw_line);
+                            let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                            if !trimmed.contains("WARNING:") {
+                                err_buf.push_str(trimmed);
                                 err_buf.push('\n');
                             }
+                            raw_line.clear();
                         }
                     }
                     err_buf
@@ -1688,7 +1771,12 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 let mut max_progress: f64 = 0.0;
                 let mut parsed_meta: Option<ParsedTrackMeta> = None;
                 if let Some(so) = stdout {
-                    for line in StdBufReader::new(so).lines().map_while(Result::ok) {
+                    let mut reader = StdBufReader::new(so);
+                    let mut raw_line = Vec::new();
+                    while reader.read_until(b'\n', &mut raw_line).unwrap_or(0) > 0 {
+                        let line_cow = String::from_utf8_lossy(&raw_line);
+                        let line = line_cow.trim_end_matches(&['\r', '\n'][..]).to_string();
+                        raw_line.clear();
                         if let Some(meta) = parse_track_meta_line(&line) {
                             parsed_meta = Some(meta);
                             continue;
@@ -1825,6 +1913,33 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         .await;
 
         if let Ok(Some((final_path, track_meta, is_music, used_cookies))) = done {
+            let ffmpeg_for_post = resolve_binary_path(&app_done, "ffmpeg");
+            let lyrics_cache_dir = app_done
+                .path()
+                .app_cache_dir()
+                .ok()
+                .map(|d| d.join("lyrics"));
+
+            if !is_audio {
+                if let Some(ref ff) = ffmpeg_for_post {
+                    let media_p = Path::new(&final_path);
+                    let sidecars = crate::lyrics::discover_sidecars(media_p);
+                    if !sidecars.subtitles.is_empty() {
+                        let mut streams = crate::lyrics::probe_embedded_subtitle_streams(ff, media_p);
+                        if streams.is_empty()
+                            && crate::lyrics::embed_vtt_subtitles_in_video(ff, media_p, &sidecars.subtitles)
+                        {
+                            streams = crate::lyrics::probe_embedded_subtitle_streams(ff, media_p);
+                        }
+                        if !streams.is_empty() {
+                            for (_lang, vtt_p) in sidecars.subtitles {
+                                let _ = std::fs::remove_file(vtt_p);
+                            }
+                        }
+                    }
+                }
+            }
+
             if is_audio {
                 let meta = track_meta.unwrap_or_else(|| ParsedTrackMeta {
                     is_music: true,
@@ -1844,6 +1959,8 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             &meta.track,
                             &meta.artist,
                             meta.duration_secs,
+                            ffmpeg_for_post.as_deref(),
+                            lyrics_cache_dir.as_deref(),
                         ),
                     )
                     .await
@@ -1866,6 +1983,8 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             &url_for_lyrics,
                             caption_cookies,
                             cookies_file_for_lyrics.as_deref(),
+                            ffmpeg_for_post.as_deref(),
+                            lyrics_cache_dir.as_deref(),
                         ),
                     )
                     .await;
@@ -2167,26 +2286,33 @@ mod tests {
             "id": "v_sub",
             "title": "Song",
             "subtitles": {
-                "fr": [],
+                "en-US": [],
+                "ko": [],
                 "live_chat": []
             },
             "automatic_captions": {
+                "ko-orig": [],
                 "en": [],
                 "es": [],
+                "fr": [],
+                "de": [],
+                "ja": [],
                 "zz": []
             }
         });
         let meta = parse_metadata(&raw);
         let subs = meta.available_subtitles.expect("available subtitles");
-        assert_eq!(subs[0], "es");
-        assert_eq!(subs[1], "en");
-        assert_eq!(subs[2], "fr");
+        assert_eq!(subs, vec!["ko", "en-US", "ko-orig"]);
         assert!(!subs.iter().any(|l| l == "live_chat"));
 
         assert_eq!(validate_subtitle_lang("es"), Some("es".to_string()));
         assert_eq!(validate_subtitle_lang("pt-BR"), Some("pt-BR".to_string()));
+        assert_eq!(validate_subtitle_lang("en-US-orig"), Some("en-US-orig".to_string()));
+        assert_eq!(validate_subtitle_lang("en-US, ko, ko-orig"), Some("en-US,ko,ko-orig".to_string()));
+        assert_eq!(validate_subtitle_lang("all"), Some("all".to_string()));
         assert_eq!(validate_subtitle_lang("off"), None);
         assert_eq!(validate_subtitle_lang("es --exec calc"), None);
+        assert_eq!(validate_subtitle_lang("en, es --exec calc"), None);
 
         let parsed = parse_track_meta_line(
             r#"DOWNPLAY_META:["Music"]|Blinding Lights|The Weeknd|Synthwave|TheWeekndVEVO|200.5|Official Audio"#,

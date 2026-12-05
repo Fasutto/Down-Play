@@ -143,6 +143,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!playbackSession || playbackSession.task.format !== 'audio') closeLyrics();
   }, [playbackSession, closeLyrics]);
+  useEffect(() => {
+    document.addEventListener('enterpictureinpicture', closeLyrics, true);
+    return () => document.removeEventListener('enterpictureinpicture', closeLyrics, true);
+  }, [closeLyrics]);
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -649,6 +653,7 @@ export const App: React.FC = () => {
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
+    subtitleLang?: string;
     outputSubdir: string;
   }) => {
     if (options.entries.length === 0) return;
@@ -666,6 +671,7 @@ export const App: React.FC = () => {
         quality: entryFormat === 'audio' ? 'best' : options.quality,
         qualityLabel: entryFormat === 'audio' ? undefined : options.qualityLabel,
         codec: options.codec,
+        subtitleLang: entryFormat === 'video' ? options.subtitleLang : undefined,
         outputSubdir: options.outputSubdir,
         folderName: options.outputSubdir,
         status: 'pending',
@@ -1073,7 +1079,16 @@ export const App: React.FC = () => {
             }}
             onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
             lyricsOpen={lyricsOpen}
-            onToggleLyrics={() => (lyricsOpen ? closeLyrics() : setLyricsOpen(true))}
+            onToggleLyrics={() => {
+              if (lyricsOpen) {
+                closeLyrics();
+              } else {
+                if (document.pictureInPictureElement) {
+                  document.exitPictureInPicture?.().catch(() => {});
+                }
+                setLyricsOpen(true);
+              }
+            }}
           />
         )}
 
