@@ -13,13 +13,16 @@ import {
   Play,
   AlertCircle,
   Check,
-  RotateCcw
+  RotateCcw,
+  Scissors,
+  ListTree
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../types';
 import { PlatformService } from '../services/platform';
 import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
+import { formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange';
 import { useLanguage } from '../i18n/LanguageContext';
 import { TitleTooltip } from './TitleTooltip';
 
@@ -49,6 +52,10 @@ interface AnalyzerViewProps {
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
+    clipStart?: number;
+    clipEnd?: number;
+    splitChapters?: boolean;
+    outputSubdir?: string;
   }) => void;
   onAddPlaylistDownloads: (options: {
     entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
@@ -94,10 +101,16 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
+  const [trimEnabled, setTrimEnabled] = useState(false);
+  const [clipStartInput, setClipStartInput] = useState('0:00');
+  const [clipEndInput, setClipEndInput] = useState('0:00');
+  const [trimError, setTrimError] = useState<string | null>(null);
+  const [splitChapters, setSplitChapters] = useState(false);
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
   const playlistEntries = metadata?.entries || [];
+  const chapters = metadata?.chapters || [];
 
   const codecOptions: { value: VideoCodec; label: string }[] = [
     { value: 'H264', label: t.analyzer.codecH264 },
@@ -127,7 +140,12 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   useEffect(() => {
     setIsPlayingPreview(false);
-  }, [metadata?.id]);
+    setTrimEnabled(false);
+    setTrimError(null);
+    setSplitChapters(false);
+    setClipStartInput('0:00');
+    setClipEndInput(formatSecondsToTimestamp(metadata?.duration || 0));
+  }, [metadata?.id, metadata?.duration]);
 
   useEffect(() => {
     if (quality !== null) {
@@ -229,16 +247,38 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     }
 
     const trimmedCustom = customTitle.trim();
+    let clipStart: number | undefined;
+    let clipEnd: number | undefined;
+    if (trimEnabled && !splitChapters) {
+      const check = validateClipRange(clipStartInput, clipEndInput, metadata.duration);
+      if (!check.valid) {
+        setTrimError(t.analyzer.trimInvalidError);
+        return;
+      }
+      clipStart = check.startSec;
+      clipEnd = check.endSec;
+    }
+    setTrimError(null);
+
+    const chapterSubdir =
+      splitChapters && chapters.length > 1
+        ? sanitizeFolderName(trimmedCustom || metadata.title)
+        : undefined;
+
     onAddDownload({
       url: currentUrl || inputUrl.trim(),
       title: trimmedCustom || metadata.title,
       customTitle: trimmedCustom && trimmedCustom !== metadata.title ? trimmedCustom : undefined,
       thumbnail: metadata.thumbnail,
-      duration: metadata.duration,
+      duration: clipStart !== undefined && clipEnd !== undefined ? clipEnd - clipStart : metadata.duration,
       format: format || 'video',
       quality: chosenQuality,
       qualityLabel,
-      codec: codec || 'H264'
+      codec: codec || 'H264',
+      clipStart,
+      clipEnd,
+      splitChapters: splitChapters && chapters.length > 1 ? true : undefined,
+      outputSubdir: chapterSubdir
     });
   };
 
@@ -615,6 +655,98 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {/* Recorte / Capítulos (solo videos individuales) */}
+              {!isPlaylist && (
+                <div className="space-y-2.5">
+                  <div className="ws-panel-subtle p-3 space-y-2.5">
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="flex items-center gap-2 text-xs font-medium">
+                        <Scissors className="w-3.5 h-3.5 text-rose-400" />
+                        <span>{t.analyzer.trimClipToggle}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={trimEnabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setTrimEnabled(checked);
+                          setTrimError(null);
+                          if (checked) setSplitChapters(false);
+                        }}
+                        className="w-4 h-4 accent-rose-500"
+                      />
+                    </label>
+                    {trimEnabled && (
+                      <div className="space-y-2 pt-1">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-slate-400">{t.analyzer.trimStartLabel}</label>
+                            <input
+                              type="text"
+                              value={clipStartInput}
+                              onChange={(e) => {
+                                setClipStartInput(e.target.value);
+                                setTrimError(null);
+                              }}
+                              placeholder="0:00"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-slate-400">{t.analyzer.trimEndLabel}</label>
+                            <input
+                              type="text"
+                              value={clipEndInput}
+                              onChange={(e) => {
+                                setClipEndInput(e.target.value);
+                                setTrimError(null);
+                              }}
+                              placeholder={formatSecondsToTimestamp(metadata.duration)}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+                            />
+                          </div>
+                        </div>
+                        {trimError && (
+                          <div className="text-[11px] text-rose-400 flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3 flex-shrink-0" />
+                            <span>{trimError}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {chapters.length > 1 && (
+                    <label className="ws-panel-subtle p-3 flex items-center justify-between gap-2 cursor-pointer">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <ListTree className="w-3.5 h-3.5 text-sky-400 flex-shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium">
+                            {t.analyzer.splitChaptersLabel(chapters.length)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {t.analyzer.splitChaptersHint}
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={splitChapters}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSplitChapters(checked);
+                          if (checked) {
+                            setTrimEnabled(false);
+                            setTrimError(null);
+                          }
+                        }}
+                        className="w-4 h-4 accent-rose-500 flex-shrink-0"
+                      />
+                    </label>
+                  )}
                 </div>
               )}
 

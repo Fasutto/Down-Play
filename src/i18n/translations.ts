@@ -76,6 +76,12 @@ export interface TranslationSchema {
     playlistDeselectAll: string;
     playlistSelectedCount: (selected: number, total: number) => string;
     playlistDownloadSelected: (count: number) => string;
+    trimClipToggle: string;
+    trimStartLabel: string;
+    trimEndLabel: string;
+    trimInvalidError: string;
+    splitChaptersLabel: (count: number) => string;
+    splitChaptersHint: string;
   };
   queue: {
     speedLabel: string;
@@ -306,6 +312,12 @@ export const translations: Record<Language, TranslationSchema> = {
       playlistDeselectAll: 'Deseleccionar todo',
       playlistSelectedCount: (selected, total) => `${selected} de ${total} seleccionados`,
       playlistDownloadSelected: (count) => `Descargar seleccionados (${count})`,
+      trimClipToggle: 'Recortar fragmento (rango de tiempo)',
+      trimStartLabel: 'Inicio',
+      trimEndLabel: 'Fin',
+      trimInvalidError: 'Revisa el rango: usa formato MM:SS o HH:MM:SS y asegúrate que Fin > Inicio.',
+      splitChaptersLabel: (count) => `Dividir en ${count} capítulos`,
+      splitChaptersHint: 'Guarda cada capítulo como un archivo separado en una subcarpeta.',
     },
     queue: {
       speedLabel: 'Velocidad',
@@ -446,7 +458,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.1.0',
+      version: 'Versión 1.2.0',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -537,6 +549,12 @@ export const translations: Record<Language, TranslationSchema> = {
       playlistDeselectAll: 'Deselect all',
       playlistSelectedCount: (selected, total) => `${selected} of ${total} selected`,
       playlistDownloadSelected: (count) => `Download selected (${count})`,
+      trimClipToggle: 'Trim clip (time range)',
+      trimStartLabel: 'Start',
+      trimEndLabel: 'End',
+      trimInvalidError: 'Invalid range: use MM:SS or HH:MM:SS and make sure End > Start.',
+      splitChaptersLabel: (count) => `Split into ${count} chapters`,
+      splitChaptersHint: 'Saves each chapter as its own numbered file in a subfolder.',
     },
     queue: {
       speedLabel: 'Speed',
@@ -677,7 +695,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.1.0',
+      version: 'Version 1.2.0',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',

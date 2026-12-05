@@ -194,6 +194,9 @@ export const App: React.FC = () => {
         customTitle: t.customTitle,
         folderName: t.folderName,
         duration: t.duration,
+        clipStart: t.clipStart,
+        clipEnd: t.clipEnd,
+        splitChapters: t.splitChapters,
         totalBytes: t.totalBytes,
         status: t.status,
         progress: t.status === 'completed' ? 100 : 0,
@@ -534,6 +537,10 @@ export const App: React.FC = () => {
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
+    clipStart?: number;
+    clipEnd?: number;
+    splitChapters?: boolean;
+    outputSubdir?: string;
   }) => {
     const newTask: DownloadTask = {
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
@@ -546,6 +553,11 @@ export const App: React.FC = () => {
       quality: options.quality,
       qualityLabel: options.qualityLabel,
       codec: options.codec,
+      clipStart: options.clipStart,
+      clipEnd: options.clipEnd,
+      splitChapters: options.splitChapters,
+      outputSubdir: options.outputSubdir,
+      folderName: options.outputSubdir,
       status: 'pending',
       progress: 0,
       createdAt: Date.now()

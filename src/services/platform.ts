@@ -215,7 +215,10 @@ export class PlatformService {
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
           sponsorBlock: settings?.sponsorBlock,
-          cookiesBrowser: settings?.cookiesBrowser
+          cookiesBrowser: settings?.cookiesBrowser,
+          clipStart: task.clipStart,
+          clipEnd: task.clipEnd,
+          splitChapters: task.splitChapters
         }
       });
       return;
@@ -241,7 +244,10 @@ export class PlatformService {
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
           sponsorBlock: settings?.sponsorBlock,
-          cookiesBrowser: settings?.cookiesBrowser
+          cookiesBrowser: settings?.cookiesBrowser,
+          clipStart: task.clipStart,
+          clipEnd: task.clipEnd,
+          splitChapters: task.splitChapters
         })
       });
 

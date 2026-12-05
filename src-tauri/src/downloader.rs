@@ -36,6 +36,14 @@ pub struct PlaylistEntry {
     pub uploader: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoChapter {
+    pub title: String,
+    pub start_time: f64,
+    pub end_time: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoMetadata {
@@ -47,6 +55,7 @@ pub struct VideoMetadata {
     pub channel_avatar: Option<String>,
     pub upload_date: Option<String>,
     pub formats: Vec<VideoFormat>,
+    pub chapters: Option<Vec<VideoChapter>>,
     pub is_playlist: Option<bool>,
     pub entries: Option<Vec<PlaylistEntry>>,
 }
@@ -65,6 +74,9 @@ pub struct DownloadOptions {
     pub custom_title: Option<String>,
     pub sponsor_block: Option<String>,
     pub cookies_browser: Option<String>,
+    pub clip_start: Option<f64>,
+    pub clip_end: Option<f64>,
+    pub split_chapters: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -520,12 +532,14 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
             channel_avatar: None,
             upload_date: None,
             formats: Vec::new(),
+            chapters: None,
             is_playlist: Some(true),
             entries: Some(entries),
         };
     }
 
     let formats = parse_formats(raw);
+    let chapters = parse_chapters(raw);
 
     let upload_date = raw["upload_date"].as_str().map(|d| {
         if d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()) {
@@ -549,9 +563,56 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
         channel_avatar,
         upload_date,
         formats,
+        chapters,
         is_playlist: Some(false),
         entries: None,
     }
+}
+
+pub fn parse_chapters(raw: &serde_json::Value) -> Option<Vec<VideoChapter>> {
+    let arr = raw["chapters"].as_array()?;
+    let list: Vec<VideoChapter> = arr
+        .iter()
+        .filter_map(|c| {
+            let start_time = c["start_time"].as_f64()?;
+            let end_time = c["end_time"].as_f64()?;
+            if !start_time.is_finite() || !end_time.is_finite() || end_time <= start_time {
+                return None;
+            }
+            let title = c["title"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Chapter".to_string());
+            Some(VideoChapter {
+                title,
+                start_time,
+                end_time,
+            })
+        })
+        .collect();
+    if list.is_empty() { None } else { Some(list) }
+}
+
+fn format_trim_seconds(val: f64) -> String {
+    let rounded = (val * 1000.0).round() / 1000.0;
+    if (rounded.fract()).abs() < 1e-6 {
+        format!("{}", rounded as u64)
+    } else {
+        let s = format!("{rounded:.3}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+pub fn format_download_section(start: f64, end: f64) -> Option<String> {
+    if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+        return None;
+    }
+    Some(format!(
+        "*{}-{}",
+        format_trim_seconds(start),
+        format_trim_seconds(end)
+    ))
 }
 
 /// Validates a SponsorBlock preset against a strict allowlist.
@@ -1136,6 +1197,22 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             unique_template,
         ]);
 
+        if options.split_chapters.unwrap_or(false) {
+            let chapter_tpl = Path::new(&output_dir)
+                .join("%(section_number)02d - %(section_title)s.%(ext)s")
+                .to_string_lossy()
+                .to_string();
+            args.push("--split-chapters".into());
+            args.push("-o".into());
+            args.push(format!("chapter:{chapter_tpl}"));
+        } else if let (Some(cs), Some(ce)) = (options.clip_start, options.clip_end) {
+            if let Some(section) = format_download_section(cs, ce) {
+                args.push("--download-sections".into());
+                args.push(section);
+                args.push("--force-keyframes-at-cuts".into());
+            }
+        }
+
         if let Some(ffmpeg_path) = ffmpeg {
             args.push("--ffmpeg-location".into());
             args.push(ffmpeg_path.to_string_lossy().to_string());
@@ -1261,6 +1338,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                         || line.starts_with("[EmbedThumbnail]")
                         || line.starts_with("[Metadata]")
                         || line.starts_with("[ModifyChapters]")
+                        || line.starts_with("[SplitChapters]")
                     {
                         max_progress = max_progress.max(99.0);
                         let _ = app_clone.emit(
@@ -1597,5 +1675,28 @@ mod tests {
 
         let enriched = enrich_yt_dlp_error("ERROR: Could not copy Chrome cookie database");
         assert!(enriched.contains("Firefox"));
+    }
+
+    #[test]
+    fn parse_chapters_and_format_download_section_validate_inputs() {
+        let raw = json!({
+            "id": "v_ch",
+            "title": "Album Mix",
+            "chapters": [
+                { "title": "Intro", "start_time": 0.0, "end_time": 65.0 },
+                { "title": "", "start_time": 65.0, "end_time": 120.0 },
+                { "title": "Bad", "start_time": 200.0, "end_time": 100.0 }
+            ]
+        });
+        let meta = parse_metadata(&raw);
+        let chs = meta.chapters.expect("chapters");
+        assert_eq!(chs.len(), 2);
+        assert_eq!(chs[0].title, "Intro");
+        assert_eq!(chs[1].title, "Chapter");
+
+        assert_eq!(format_download_section(30.0, 95.0), Some("*30-95".to_string()));
+        assert_eq!(format_download_section(12.5, 45.25), Some("*12.5-45.25".to_string()));
+        assert_eq!(format_download_section(90.0, 90.0), None);
+        assert_eq!(format_download_section(-5.0, 20.0), None);
     }
 }

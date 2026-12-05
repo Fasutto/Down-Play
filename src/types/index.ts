@@ -10,6 +10,12 @@ export interface PlaylistEntry {
   uploader?: string;
 }
 
+export interface VideoChapter {
+  title: string;
+  startTime: number;
+  endTime: number;
+}
+
 export interface VideoMetadata {
   id: string;
   title: string;
@@ -24,6 +30,7 @@ export interface VideoMetadata {
   audioInfo?: string;
   contentId?: string;
   tags?: string[];
+  chapters?: VideoChapter[];
   isPlaylist?: boolean;
   entries?: PlaylistEntry[];
   formats?: {
@@ -56,6 +63,9 @@ export interface DownloadTask {
   customTitle?: string;
   folderName?: string;
   duration?: number;
+  clipStart?: number;
+  clipEnd?: number;
+  splitChapters?: boolean;
   stage?: 'downloading' | 'merging';
   status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
   progress: number;

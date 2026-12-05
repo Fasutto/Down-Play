@@ -1,8 +1,8 @@
 use app_lib::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, build_format_filter, build_format_sort,
-    enrich_yt_dlp_error, find_in_system_path, parse_is_music_meta_line, parse_metadata,
-    parse_progress_line, sanitize_filename, validate_cookies_browser, validate_http_url,
-    validate_speed_limit, validate_sponsorblock_mode,
+    enrich_yt_dlp_error, find_in_system_path, format_download_section, parse_is_music_meta_line,
+    parse_metadata, parse_progress_line, sanitize_filename, validate_cookies_browser,
+    validate_http_url, validate_speed_limit, validate_sponsorblock_mode,
 };
 use app_lib::media_protocol::{
     canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
@@ -79,6 +79,9 @@ struct DownloadRequest {
     custom_title: Option<String>,
     sponsor_block: Option<String>,
     cookies_browser: Option<String>,
+    clip_start: Option<f64>,
+    clip_end: Option<f64>,
+    split_chapters: Option<bool>,
 }
 
 fn default_downloads_dir() -> PathBuf {
@@ -320,6 +323,22 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             template.to_string_lossy().to_string(),
         ]);
 
+        if req.split_chapters.unwrap_or(false) {
+            let chapter_tpl = Path::new(&target_dir)
+                .join("%(section_number)02d - %(section_title)s.%(ext)s")
+                .to_string_lossy()
+                .to_string();
+            args.push("--split-chapters".to_string());
+            args.push("-o".to_string());
+            args.push(format!("chapter:{chapter_tpl}"));
+        } else if let (Some(cs), Some(ce)) = (req.clip_start, req.clip_end) {
+            if let Some(section) = format_download_section(cs, ce) {
+                args.push("--download-sections".to_string());
+                args.push(section);
+                args.push("--force-keyframes-at-cuts".to_string());
+            }
+        }
+
         if let Some(ffmpeg_path) = ffmpeg {
             args.push("--ffmpeg-location".to_string());
             args.push(ffmpeg_path.to_string_lossy().to_string());
@@ -413,6 +432,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                     || line.starts_with("[EmbedThumbnail]")
                     || line.starts_with("[Metadata]")
                     || line.starts_with("[ModifyChapters]")
+                    || line.starts_with("[SplitChapters]")
                 {
                     max_progress = max_progress.max(99.0);
                     let payload = serde_json::json!({

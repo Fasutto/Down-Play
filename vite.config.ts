@@ -398,12 +398,23 @@ function ytDownloaderApiPlugin(): Plugin {
                 return;
               }
 
+              const chapters = Array.isArray(data.chapters)
+                ? data.chapters
+                    .filter((c: any) => c && Number.isFinite(c.start_time) && Number.isFinite(c.end_time) && c.end_time > c.start_time)
+                    .map((c: any) => ({
+                      title: (c.title && String(c.title).trim()) || 'Chapter',
+                      startTime: c.start_time,
+                      endTime: c.end_time
+                    }))
+                : undefined;
+
               res.end(JSON.stringify({
                 id: data.id,
                 title: data.title,
                 thumbnail: data.thumbnail,
                 duration: data.duration,
                 uploader: data.uploader || 'YouTube',
+                chapters: chapters && chapters.length > 0 ? chapters : undefined,
                 isPlaylist: false,
                 formats: (data.formats || []).map((f: any) => ({
                   formatId: f.format_id,
@@ -852,7 +863,10 @@ function ytDownloaderApiPlugin(): Plugin {
               embedMetadata,
               customTitle,
               sponsorBlock,
-              cookiesBrowser
+              cookiesBrowser,
+              clipStart,
+              clipEnd,
+              splitChapters
             } = JSON.parse(body);
 
             if (!isValidHttpUrl(url)) {
@@ -942,6 +956,21 @@ function ytDownloaderApiPlugin(): Plugin {
             const validSponsorBlock = validateSponsorBlockMode(sponsorBlock);
             if (validSponsorBlock) {
               args.push('--sponsorblock-remove', validSponsorBlock);
+            }
+
+            if (splitChapters) {
+              const chapterTpl = path.join(targetDir, '%(section_number)02d - %(section_title)s.%(ext)s');
+              args.push('--split-chapters', '-o', `chapter:${chapterTpl}`);
+            } else if (
+              typeof clipStart === 'number' &&
+              typeof clipEnd === 'number' &&
+              Number.isFinite(clipStart) &&
+              Number.isFinite(clipEnd) &&
+              clipStart >= 0 &&
+              clipEnd > clipStart
+            ) {
+              const fmt = (n: number) => Number(n.toFixed(3)).toString();
+              args.push('--download-sections', `*${fmt(clipStart)}-${fmt(clipEnd)}`, '--force-keyframes-at-cuts');
             }
 
             if (embedMetadata) {
@@ -1039,7 +1068,8 @@ function ytDownloaderApiPlugin(): Plugin {
                   trimmed.startsWith('[ExtractAudio]') ||
                   trimmed.startsWith('[EmbedThumbnail]') ||
                   trimmed.startsWith('[Metadata]') ||
-                  trimmed.startsWith('[ModifyChapters]')
+                  trimmed.startsWith('[ModifyChapters]') ||
+                  trimmed.startsWith('[SplitChapters]')
                 ) {
                   maxProgress = Math.max(maxProgress, 99);
                   sendEvent({

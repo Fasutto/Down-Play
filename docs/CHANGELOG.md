@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.2.0]` — `chang_dev` Branch
+
+### Added
+- **Trim clip (time range)** on single-video downloads (`--download-sections` + `--force-keyframes-at-cuts`) with `MM:SS` / `HH:MM:SS` validation (`src/utils/timeRange.ts`).
+- **Split by chapters**: detects YouTube chapters in video metadata and splits multi-chapter uploads into numbered files inside a dedicated subfolder (`--split-chapters`), grouped cleanly in Library.
+
+---
+
 ## `[1.1.0]` — `chang_dev` Branch
 
 ### Added
