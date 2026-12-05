@@ -71,18 +71,48 @@ function validateCookiesBrowser(raw: unknown): string | null {
   return ['chrome', 'edge', 'firefox', 'brave', 'opera'].includes(v) ? v : null;
 }
 
-function enrichYtDlpError(raw: string): string {
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.includes('could not copy chrome cookie database') ||
+function isCookieDbLockError(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  return (
+    (lower.includes('could not copy') && lower.includes('cookie database')) ||
     lower.includes('failed to decrypt') ||
     lower.includes('dpapi') ||
     (lower.includes('cookie') && lower.includes('database') && lower.includes('lock'))
-  ) {
-    return `${trimmed}\n\nSugerencia: Cierra el navegador un momento o selecciona Firefox en Ajustes → Cookies del navegador.`;
+  );
+}
+
+function stripCookiesArgs(args: string[]): string[] {
+  const cleaned: string[] = [];
+  let skipNext = false;
+  for (const arg of args) {
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
+    if (arg === '--cookies-from-browser') {
+      skipNext = true;
+      continue;
+    }
+    cleaned.push(arg);
   }
-  return trimmed;
+  return cleaned;
+}
+
+function enrichYtDlpError(raw: string): string {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    lines.push(trimmed);
+  }
+  const deduped = lines.join('\n');
+  if (!deduped) return '';
+  if (isCookieDbLockError(deduped)) {
+    return `${deduped}\n\nTip: Close the browser temporarily, set Browser Cookies to None for public links, or use Firefox in Settings -> Browser Cookies.`;
+  }
+  return deduped;
 }
 
 function validateSubtitleLang(raw: unknown): string | null {
@@ -1301,7 +1331,7 @@ function ytDownloaderApiPlugin(): Plugin {
           return;
         }
 
-        const args = [
+        const baseArgs = [
           '--dump-single-json',
           '--no-warnings',
           noPlaylist ? '--no-playlist' : '--flat-playlist',
@@ -1309,120 +1339,127 @@ function ytDownloaderApiPlugin(): Plugin {
           '--',
           videoUrl
         ];
-        const proc = spawn(ytDlpPath, args, {
-          env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
-        });
+        const runMetadata = (runArgs: string[], allowCookieRetry: boolean) => {
+          const proc = spawn(ytDlpPath, runArgs, {
+            env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
+          });
 
-        let stdout = '';
-        let stderr = '';
-        let responded = false;
+          let stdout = '';
+          let stderr = '';
+          let responded = false;
 
-        proc.stdout.on('data', (d) => (stdout += d.toString()));
-        proc.stderr.on('data', (d) => (stderr += d.toString()));
+          proc.stdout.on('data', (d) => (stdout += d.toString()));
+          proc.stderr.on('data', (d) => (stderr += d.toString()));
 
-        proc.on('error', (err) => {
-          if (responded) return;
-          responded = true;
-          res.statusCode = 500;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: `No se pudo ejecutar yt-dlp: ${err.message}` }));
-        });
+          proc.on('error', (err) => {
+            if (responded) return;
+            responded = true;
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: `No se pudo ejecutar yt-dlp: ${err.message}` }));
+          });
 
-        proc.on('close', (code) => {
-          if (responded) return;
-          responded = true;
-          res.setHeader('Content-Type', 'application/json');
-          if (code === 0) {
-            try {
-              const data = JSON.parse(stdout);
-              res.statusCode = 200;
+          proc.on('close', (code) => {
+            if (responded) return;
+            responded = true;
+            if (code !== 0 && allowCookieRetry && isCookieDbLockError(stderr)) {
+              runMetadata(stripCookiesArgs(runArgs), false);
+              return;
+            }
+            res.setHeader('Content-Type', 'application/json');
+            if (code === 0) {
+              try {
+                const data = JSON.parse(stdout);
+                res.statusCode = 200;
 
-              if (data._type === 'playlist' && Array.isArray(data.entries)) {
-                const extractor = String(data.extractor_key || data.extractor || '').toLowerCase();
-                const entries = data.entries
-                  .filter((e: any) => e && e.title && e.title !== '[Deleted video]' && e.title !== '[Private video]')
-                  .map((e: any) => {
-                    const id = e.id || '';
-                    const entryUrl = e.url || e.webpage_url || (id && extractor.includes('youtube') ? `https://www.youtube.com/watch?v=${id}` : '');
-                    const thumb = e.thumbnail || (Array.isArray(e.thumbnails) && e.thumbnails.length > 0 ? e.thumbnails[e.thumbnails.length - 1]?.url : undefined);
-                    return {
-                      id,
-                      title: String(e.title).trim(),
-                      url: entryUrl,
-                      duration: typeof e.duration === 'number' ? e.duration : undefined,
-                      thumbnail: thumb,
-                      uploader: e.uploader || e.channel || undefined
-                    };
-                  })
-                  .filter((e: any) => isValidHttpUrl(e.url))
-                  .filter(function (this: Set<string>, e: any) {
-                    // YouTube Mixes (RD...) return overlapping pages: skip repeated videos
-                    const key = e.id || e.url;
-                    if (this.has(key)) return false;
-                    this.add(key);
-                    return true;
-                  }, new Set<string>());
+                if (data._type === 'playlist' && Array.isArray(data.entries)) {
+                  const extractor = String(data.extractor_key || data.extractor || '').toLowerCase();
+                  const entries = data.entries
+                    .filter((e: any) => e && e.title && e.title !== '[Deleted video]' && e.title !== '[Private video]')
+                    .map((e: any) => {
+                      const id = e.id || '';
+                      const entryUrl = e.url || e.webpage_url || (id && extractor.includes('youtube') ? `https://www.youtube.com/watch?v=${id}` : '');
+                      const thumb = e.thumbnail || (Array.isArray(e.thumbnails) && e.thumbnails.length > 0 ? e.thumbnails[e.thumbnails.length - 1]?.url : undefined);
+                      return {
+                        id,
+                        title: String(e.title).trim(),
+                        url: entryUrl,
+                        duration: typeof e.duration === 'number' ? e.duration : undefined,
+                        thumbnail: thumb,
+                        uploader: e.uploader || e.channel || undefined
+                      };
+                    })
+                    .filter((e: any) => isValidHttpUrl(e.url))
+                    .filter(function (this: Set<string>, e: any) {
+                      // YouTube Mixes (RD...) return overlapping pages: skip repeated videos
+                      const key = e.id || e.url;
+                      if (this.has(key)) return false;
+                      this.add(key);
+                      return true;
+                    }, new Set<string>());
 
-                const playlistThumb =
-                  data.thumbnail ||
-                  (Array.isArray(data.thumbnails) && data.thumbnails.length > 0 ? data.thumbnails[data.thumbnails.length - 1]?.url : undefined) ||
-                  entries[0]?.thumbnail ||
-                  '';
+                  const playlistThumb =
+                    data.thumbnail ||
+                    (Array.isArray(data.thumbnails) && data.thumbnails.length > 0 ? data.thumbnails[data.thumbnails.length - 1]?.url : undefined) ||
+                    entries[0]?.thumbnail ||
+                    '';
+
+                  res.end(JSON.stringify({
+                    id: data.id || '',
+                    title: (data.title && String(data.title).trim()) || 'Playlist',
+                    thumbnail: playlistThumb,
+                    duration: entries.reduce((acc: number, e: any) => acc + (e.duration || 0), 0),
+                    uploader: data.uploader || data.channel || 'YouTube',
+                    formats: [],
+                    isPlaylist: true,
+                    entries
+                  }));
+                  return;
+                }
+
+                const chapters = Array.isArray(data.chapters)
+                  ? data.chapters
+                      .filter((c: any) => c && Number.isFinite(c.start_time) && Number.isFinite(c.end_time) && c.end_time > c.start_time)
+                      .map((c: any) => ({
+                        title: (c.title && String(c.title).trim()) || 'Chapter',
+                        startTime: c.start_time,
+                        endTime: c.end_time
+                      }))
+                  : undefined;
 
                 res.end(JSON.stringify({
-                  id: data.id || '',
-                  title: (data.title && String(data.title).trim()) || 'Playlist',
-                  thumbnail: playlistThumb,
-                  duration: entries.reduce((acc: number, e: any) => acc + (e.duration || 0), 0),
-                  uploader: data.uploader || data.channel || 'YouTube',
-                  formats: [],
-                  isPlaylist: true,
-                  entries
+                  id: data.id,
+                  title: data.title,
+                  thumbnail: data.thumbnail,
+                  duration: data.duration,
+                  uploader: data.uploader || 'YouTube',
+                  chapters: chapters && chapters.length > 0 ? chapters : undefined,
+                  availableSubtitles: parseAvailableSubtitles(data),
+                  isPlaylist: false,
+                  formats: (data.formats || []).map((f: any) => ({
+                    formatId: f.format_id,
+                    resolution: f.resolution || (f.height ? `${f.height}p` : 'audio'),
+                    ext: f.ext,
+                    hasVideo: f.vcodec !== 'none' && f.vcodec !== 'images' && f.ext !== 'mhtml',
+                    hasAudio: f.acodec !== 'none',
+                    filesizeApprox: f.filesize || f.filesize_approx,
+                    width: f.width,
+                    height: f.height,
+                    fps: f.fps,
+                    formatNote: f.format_note
+                  }))
                 }));
-                return;
+              } catch {
+                res.statusCode = 500;
+                res.end(JSON.stringify({ error: 'Error procesando metadatos del video' }));
               }
-
-              const chapters = Array.isArray(data.chapters)
-                ? data.chapters
-                    .filter((c: any) => c && Number.isFinite(c.start_time) && Number.isFinite(c.end_time) && c.end_time > c.start_time)
-                    .map((c: any) => ({
-                      title: (c.title && String(c.title).trim()) || 'Chapter',
-                      startTime: c.start_time,
-                      endTime: c.end_time
-                    }))
-                : undefined;
-
-              res.end(JSON.stringify({
-                id: data.id,
-                title: data.title,
-                thumbnail: data.thumbnail,
-                duration: data.duration,
-                uploader: data.uploader || 'YouTube',
-                chapters: chapters && chapters.length > 0 ? chapters : undefined,
-                availableSubtitles: parseAvailableSubtitles(data),
-                isPlaylist: false,
-                formats: (data.formats || []).map((f: any) => ({
-                  formatId: f.format_id,
-                  resolution: f.resolution || (f.height ? `${f.height}p` : 'audio'),
-                  ext: f.ext,
-                  hasVideo: f.vcodec !== 'none' && f.vcodec !== 'images' && f.ext !== 'mhtml',
-                  hasAudio: f.acodec !== 'none',
-                  filesizeApprox: f.filesize || f.filesize_approx,
-                  width: f.width,
-                  height: f.height,
-                  fps: f.fps,
-                  formatNote: f.format_note
-                }))
-              }));
-            } catch {
+            } else {
               res.statusCode = 500;
-              res.end(JSON.stringify({ error: 'Error procesando metadatos del video' }));
+              res.end(JSON.stringify({ error: enrichYtDlpError(stderr) || 'yt-dlp no pudo procesar el enlace' }));
             }
-          } else {
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: enrichYtDlpError(stderr) || 'yt-dlp no pudo procesar el enlace' }));
-          }
-        });
+          });
+        };
+        runMetadata(baseArgs, Boolean(cookiesBrowser));
       });
 
       // Middleware for /api/default-dir
@@ -2333,16 +2370,8 @@ function ytDownloaderApiPlugin(): Plugin {
 
             args.push('--', url.trim());
 
-            const proc = spawn(ytDlpPath, args, {
-              env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
-            });
-            let stderr = '';
-            let savedPath = '';
-            let streamPass = 0;
-            let maxProgress = 0;
-            let detectedIsMusic = false;
-            let parsedTrackMeta: { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null = null;
             const isAudio = format === 'audio';
+            let activeProc: ReturnType<typeof spawn> | null = null;
 
             const parseIsMusicMeta = (line: string): { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null => {
               const marker = 'DOWNPLAY_META:';
@@ -2382,203 +2411,223 @@ function ytDownloaderApiPlugin(): Plugin {
               };
             };
 
-            proc.on('error', (err) => {
-              sendEvent({
-                type: 'error',
-                error: `No se pudo iniciar yt-dlp: ${err.message}`
+            const runDownload = (runArgs: string[], allowCookieRetry: boolean) => {
+              const proc = spawn(ytDlpPath, runArgs, {
+                env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }
               });
-              res.end();
-            });
+              activeProc = proc;
+              let stderr = '';
+              let savedPath = '';
+              let streamPass = 0;
+              let maxProgress = 0;
+              let detectedIsMusic = false;
+              let parsedTrackMeta: { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null = null;
 
-            proc.stdout.on('data', (d) => {
-              const text = d.toString();
-              const lines = text.split('\n');
+              proc.on('error', (err) => {
+                sendEvent({
+                  type: 'error',
+                  error: `No se pudo iniciar yt-dlp: ${err.message}`
+                });
+                res.end();
+              });
 
-              for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed) continue;
+              proc.stdout.on('data', (d) => {
+                const text = d.toString();
+                const lines = text.split('\n');
 
-                const parsedMusic = parseIsMusicMeta(trimmed);
-                if (parsedMusic !== null) {
-                  parsedTrackMeta = parsedMusic;
-                  detectedIsMusic = parsedMusic.isMusic;
-                  continue;
-                }
+                for (const line of lines) {
+                  const trimmed = line.trim();
+                  if (!trimmed) continue;
 
-                if (trimmed.startsWith('[download] Destination:')) {
-                  streamPass += 1;
-                }
+                  const parsedMusic = parseIsMusicMeta(trimmed);
+                  if (parsedMusic !== null) {
+                    parsedTrackMeta = parsedMusic;
+                    detectedIsMusic = parsedMusic.isMusic;
+                    continue;
+                  }
 
-                if (
-                  trimmed.startsWith('[Merger]') ||
-                  trimmed.startsWith('[ExtractAudio]') ||
-                  trimmed.startsWith('[EmbedThumbnail]') ||
-                  trimmed.startsWith('[Metadata]') ||
-                  trimmed.startsWith('[ModifyChapters]') ||
-                  trimmed.startsWith('[SplitChapters]')
-                ) {
-                  maxProgress = Math.max(maxProgress, 99);
-                  sendEvent({
-                    type: 'progress',
-                    progress: maxProgress,
-                    speed: '',
-                    eta: '',
-                    stage: 'merging'
-                  });
-                }
+                  if (trimmed.startsWith('[download] Destination:')) {
+                    streamPass += 1;
+                  }
 
-                const pipeIdx = trimmed.indexOf('DOWNPLAY_PROGRESS|');
-                if (pipeIdx !== -1) {
-                  const parts = trimmed.slice(pipeIdx + 'DOWNPLAY_PROGRESS|'.length).split('|');
-                  if (parts.length >= 6) {
-                    const parseIntOpt = (s: string) => {
-                      const n = parseInt(s.trim(), 10);
-                      return Number.isFinite(n) && n > 0 ? n : undefined;
-                    };
-                    const parseFloatOpt = (s: string) => {
-                      const n = parseFloat(s.trim());
-                      return Number.isFinite(n) && n >= 0 ? n : undefined;
-                    };
-                    const downloadedBytes = parseIntOpt(parts[0]);
-                    const totalBytes = parseIntOpt(parts[1]) ?? parseIntOpt(parts[2]);
-                    const speedBytes = parseFloatOpt(parts[3]);
-                    const etaSecs = parseIntOpt(parts[4]);
-                    const pctRaw = parseFloat(parts[5].replace('%', '').trim());
-
-                    let rawProgress = Number.isFinite(pctRaw) ? Math.min(pctRaw, 100) : 0;
-                    if (rawProgress <= 0 && downloadedBytes && totalBytes) {
-                      rawProgress = Math.min((downloadedBytes / totalBytes) * 100, 100);
-                    }
-                    const scaled = isAudio
-                      ? rawProgress * 0.98
-                      : streamPass <= 1
-                        ? rawProgress * 0.9
-                        : 90 + rawProgress * 0.09;
-                    maxProgress = Math.max(maxProgress, Math.min(scaled, 99));
-
-                    const speedStr = speedBytes
-                      ? speedBytes >= 1048576
-                        ? `${(speedBytes / 1048576).toFixed(2)} MiB/s`
-                        : `${(speedBytes / 1024).toFixed(0)} KiB/s`
-                      : 'Calculando...';
-                    const etaStr = etaSecs !== undefined
-                      ? `${String(Math.floor(etaSecs / 60)).padStart(2, '0')}:${String(etaSecs % 60).padStart(2, '0')}`
-                      : '--:--';
-
+                  if (
+                    trimmed.startsWith('[Merger]') ||
+                    trimmed.startsWith('[ExtractAudio]') ||
+                    trimmed.startsWith('[EmbedThumbnail]') ||
+                    trimmed.startsWith('[Metadata]') ||
+                    trimmed.startsWith('[ModifyChapters]') ||
+                    trimmed.startsWith('[SplitChapters]')
+                  ) {
+                    maxProgress = Math.max(maxProgress, 99);
                     sendEvent({
                       type: 'progress',
                       progress: maxProgress,
-                      speed: speedStr,
-                      eta: etaStr,
-                      downloadedBytes,
-                      totalBytes,
-                      speedBytes,
-                      stage: 'downloading'
+                      speed: '',
+                      eta: '',
+                      stage: 'merging'
                     });
-                    continue;
                   }
-                }
 
-                const progressMatch = trimmed.match(/\[download\]\s+(\d+\.?\d*)%(?:.*?at\s+([^\s]+))?(?:.*?ETA\s+([^\s]+))?/);
-                if (progressMatch) {
-                  sendEvent({
-                    type: 'progress',
-                    progress: parseFloat(progressMatch[1]),
-                    speed: progressMatch[2] || 'Calculando...',
-                    eta: progressMatch[3] || '--:--'
-                  });
-                }
+                  const pipeIdx = trimmed.indexOf('DOWNPLAY_PROGRESS|');
+                  if (pipeIdx !== -1) {
+                    const parts = trimmed.slice(pipeIdx + 'DOWNPLAY_PROGRESS|'.length).split('|');
+                    if (parts.length >= 6) {
+                      const parseIntOpt = (s: string) => {
+                        const n = parseInt(s.trim(), 10);
+                        return Number.isFinite(n) && n > 0 ? n : undefined;
+                      };
+                      const parseFloatOpt = (s: string) => {
+                        const n = parseFloat(s.trim());
+                        return Number.isFinite(n) && n >= 0 ? n : undefined;
+                      };
+                      const downloadedBytes = parseIntOpt(parts[0]);
+                      const totalBytes = parseIntOpt(parts[1]) ?? parseIntOpt(parts[2]);
+                      const speedBytes = parseFloatOpt(parts[3]);
+                      const etaSecs = parseIntOpt(parts[4]);
+                      const pctRaw = parseFloat(parts[5].replace('%', '').trim());
 
-                const destMatch = trimmed.match(/\[download\] Destination:\s+(.+)/) ||
-                                  trimmed.match(/\[Merger\] Merging formats into "(.+)"/) ||
-                                  trimmed.match(/\[ExtractAudio\] Destination:\s+(.+)/);
-                if (destMatch) {
-                  savedPath = destMatch[1].trim();
-                }
+                      let rawProgress = Number.isFinite(pctRaw) ? Math.min(pctRaw, 100) : 0;
+                      if (rawProgress <= 0 && downloadedBytes && totalBytes) {
+                        rawProgress = Math.min((downloadedBytes / totalBytes) * 100, 100);
+                      }
+                      const scaled = isAudio
+                        ? rawProgress * 0.98
+                        : streamPass <= 1
+                          ? rawProgress * 0.9
+                          : 90 + rawProgress * 0.09;
+                      maxProgress = Math.max(maxProgress, Math.min(scaled, 99));
 
-                const alreadyMatch = trimmed.match(/\[download\]\s+(.+)\s+has already been downloaded/);
-                if (alreadyMatch) {
-                  savedPath = alreadyMatch[1].trim();
-                }
-              }
-            });
+                      const speedStr = speedBytes
+                        ? speedBytes >= 1048576
+                          ? `${(speedBytes / 1048576).toFixed(2)} MiB/s`
+                          : `${(speedBytes / 1024).toFixed(0)} KiB/s`
+                        : 'Calculando...';
+                      const etaStr = etaSecs !== undefined
+                        ? `${String(Math.floor(etaSecs / 60)).padStart(2, '0')}:${String(etaSecs % 60).padStart(2, '0')}`
+                        : '--:--';
 
-            proc.stderr.on('data', (d) => {
-              const str = d.toString();
-              if (!str.includes('WARNING:')) {
-                stderr += str;
-              }
-            });
-
-            proc.on('close', async (code) => {
-              if (code === 0) {
-                const finalPath = savedPath || path.join(targetDir, 'descarga_completada');
-                if (isAudio && savedPath && fs.existsSync(savedPath)) {
-                  const stem = path.basename(savedPath, path.extname(savedPath)).replace(/_/g, ' ').trim();
-                  const trackName = parsedTrackMeta?.track || stem;
-                  const artistName = parsedTrackMeta?.artist || '';
-                  if (trackName) {
-                    const savedLrc = await saveAutoLyricsNode(savedPath, trackName, artistName, parsedTrackMeta?.durationSecs);
-                    if (!savedLrc && ytDlpPath) {
-                      await new Promise<void>((resolveCap) => {
-                        const outTpl = path.join(path.dirname(savedPath), `${path.basename(savedPath, path.extname(savedPath))}.%(ext)s`);
-                        const capArgs = [
-                          '--skip-download', '--write-subs', '--write-auto-subs',
-                          '--sub-langs', 'es,en', '--convert-subs', 'vtt',
-                          '--no-warnings', '--no-playlist', '-o', outTpl,
-                          ...(validCookiesBrowser ? ['--cookies-from-browser', validCookiesBrowser] : []),
-                          '--', url.trim()
-                        ];
-                        const capProc = spawn(ytDlpPath, capArgs, { stdio: 'ignore' });
-                        const timer = setTimeout(() => { try { capProc.kill(); } catch {} resolveCap(); }, 5000);
-                        capProc.on('close', () => {
-                          clearTimeout(timer);
-                          const { subtitles } = discoverSidecarsNode(savedPath);
-                          for (const sub of subtitles) {
-                            try {
-                              const parsed = parseVttToLrcNode(fs.readFileSync(sub.filePath, 'utf-8'));
-                              if (parsed) {
-                                fs.writeFileSync(savedPath.replace(/\.[^.]+$/, '') + '.lrc', parsed, 'utf-8');
-                                break;
-                              }
-                            } catch {}
-                            try { fs.unlinkSync(sub.filePath); } catch {}
-                          }
-                          for (const sub of subtitles) {
-                            try { fs.unlinkSync(sub.filePath); } catch {}
-                          }
-                          resolveCap();
-                        });
-                        capProc.on('error', () => { clearTimeout(timer); resolveCap(); });
+                      sendEvent({
+                        type: 'progress',
+                        progress: maxProgress,
+                        speed: speedStr,
+                        eta: etaStr,
+                        downloadedBytes,
+                        totalBytes,
+                        speedBytes,
+                        stage: 'downloading'
                       });
+                      continue;
                     }
                   }
+
+                  const progressMatch = trimmed.match(/\[download\]\s+(\d+\.?\d*)%(?:.*?at\s+([^\s]+))?(?:.*?ETA\s+([^\s]+))?/);
+                  if (progressMatch) {
+                    sendEvent({
+                      type: 'progress',
+                      progress: parseFloat(progressMatch[1]),
+                      speed: progressMatch[2] || 'Calculando...',
+                      eta: progressMatch[3] || '--:--'
+                    });
+                  }
+
+                  const destMatch = trimmed.match(/\[download\] Destination:\s+(.+)/) ||
+                                    trimmed.match(/\[Merger\] Merging formats into "(.+)"/) ||
+                                    trimmed.match(/\[ExtractAudio\] Destination:\s+(.+)/);
+                  if (destMatch) {
+                    savedPath = destMatch[1].trim();
+                  }
+
+                  const alreadyMatch = trimmed.match(/\[download\]\s+(.+)\s+has already been downloaded/);
+                  if (alreadyMatch) {
+                    savedPath = alreadyMatch[1].trim();
+                  }
                 }
-                sendEvent({
-                  type: 'complete',
-                  filePath: finalPath,
-                  isMusic: isAudio || detectedIsMusic
-                });
-              } else {
-                sendEvent({
-                  type: 'error',
-                  error: enrichYtDlpError(stderr) || `Error en yt-dlp (código ${code})`
-                });
-              }
-              res.end();
-            });
+              });
+
+              proc.stderr.on('data', (d) => {
+                const str = d.toString();
+                if (!str.includes('WARNING:')) {
+                  stderr += str;
+                }
+              });
+
+              proc.on('close', async (code) => {
+                if (code !== 0 && allowCookieRetry && !res.writableEnded && isCookieDbLockError(stderr)) {
+                  runDownload(stripCookiesArgs(runArgs), false);
+                  return;
+                }
+                if (code === 0) {
+                  const finalPath = savedPath || path.join(targetDir, 'descarga_completada');
+                  if (isAudio && savedPath && fs.existsSync(savedPath)) {
+                    const stem = path.basename(savedPath, path.extname(savedPath)).replace(/_/g, ' ').trim();
+                    const trackName = parsedTrackMeta?.track || stem;
+                    const artistName = parsedTrackMeta?.artist || '';
+                    if (trackName) {
+                      const savedLrc = await saveAutoLyricsNode(savedPath, trackName, artistName, parsedTrackMeta?.durationSecs);
+                      if (!savedLrc && ytDlpPath) {
+                        const captionCookies = allowCookieRetry ? validCookiesBrowser : null;
+                        await new Promise<void>((resolveCap) => {
+                          const outTpl = path.join(path.dirname(savedPath), `${path.basename(savedPath, path.extname(savedPath))}.%(ext)s`);
+                          const capArgs = [
+                            '--skip-download', '--write-subs', '--write-auto-subs',
+                            '--sub-langs', 'es,en', '--convert-subs', 'vtt',
+                            '--no-warnings', '--no-playlist', '-o', outTpl,
+                            ...(captionCookies ? ['--cookies-from-browser', captionCookies] : []),
+                            '--', url.trim()
+                          ];
+                          const capProc = spawn(ytDlpPath, capArgs, { stdio: 'ignore' });
+                          const timer = setTimeout(() => { try { capProc.kill(); } catch {} resolveCap(); }, 5000);
+                          capProc.on('close', () => {
+                            clearTimeout(timer);
+                            const { subtitles } = discoverSidecarsNode(savedPath);
+                            for (const sub of subtitles) {
+                              try {
+                                const parsed = parseVttToLrcNode(fs.readFileSync(sub.filePath, 'utf-8'));
+                                if (parsed) {
+                                  fs.writeFileSync(savedPath.replace(/\.[^.]+$/, '') + '.lrc', parsed, 'utf-8');
+                                  break;
+                                }
+                              } catch {}
+                              try { fs.unlinkSync(sub.filePath); } catch {}
+                            }
+                            for (const sub of subtitles) {
+                              try { fs.unlinkSync(sub.filePath); } catch {}
+                            }
+                            resolveCap();
+                          });
+                          capProc.on('error', () => { clearTimeout(timer); resolveCap(); });
+                        });
+                      }
+                    }
+                  }
+                  sendEvent({
+                    type: 'complete',
+                    filePath: finalPath,
+                    isMusic: isAudio || detectedIsMusic
+                  });
+                } else {
+                  sendEvent({
+                    type: 'error',
+                    error: enrichYtDlpError(stderr) || `Error en yt-dlp (código ${code})`
+                  });
+                }
+                res.end();
+              });
+            };
 
             res.on('close', () => {
-              if (!res.writableEnded) {
+              if (!res.writableEnded && activeProc) {
                 try {
-                  if (process.platform === 'win32' && proc.pid) {
-                    spawn('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore' });
+                  if (process.platform === 'win32' && activeProc.pid) {
+                    spawn('taskkill', ['/F', '/T', '/PID', String(activeProc.pid)], { stdio: 'ignore' });
                   } else {
-                    proc.kill('SIGKILL');
+                    activeProc.kill('SIGKILL');
                   }
                 } catch {}
               }
             });
+
+            runDownload(args, Boolean(validCookiesBrowser));
           } catch {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json');

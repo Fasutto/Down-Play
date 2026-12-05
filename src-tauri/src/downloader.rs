@@ -690,20 +690,60 @@ pub fn validate_cookies_browser(browser: &str) -> Option<&'static str> {
     }
 }
 
-/// Enriches raw `yt-dlp` error output with an actionable hint when Chromium locks Windows cookies.
-pub fn enrich_yt_dlp_error(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("could not copy chrome cookie database")
+/// Returns `true` when `yt-dlp` stderr indicates Chromium/Windows locked or failed to decrypt the cookie DB.
+pub fn is_cookie_db_lock_error(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    (lower.contains("could not copy") && lower.contains("cookie database"))
         || lower.contains("failed to decrypt")
         || lower.contains("dpapi")
         || (lower.contains("cookie") && lower.contains("database") && lower.contains("lock"))
-    {
+}
+
+/// Returns a copy of `args` without `--cookies-from-browser` and its browser value.
+pub fn strip_cookies_args(args: &[String]) -> Vec<String> {
+    let mut cleaned = Vec::with_capacity(args.len());
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--cookies-from-browser" {
+            skip_next = true;
+            continue;
+        }
+        cleaned.push(arg.clone());
+    }
+    cleaned
+}
+
+fn dedupe_error_lines(raw: &str) -> String {
+    let mut seen = HashSet::new();
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed) {
+            lines.push(trimmed);
+        }
+    }
+    lines.join("\n")
+}
+
+/// Deduplicates repeated `yt-dlp` error lines and appends an actionable hint when Chromium locks Windows cookies.
+pub fn enrich_yt_dlp_error(raw: &str) -> String {
+    let deduped = dedupe_error_lines(raw);
+    if deduped.is_empty() {
+        return String::new();
+    }
+    if is_cookie_db_lock_error(&deduped) {
         format!(
-            "{trimmed}\n\nSugerencia: Cierra el navegador un momento o selecciona Firefox en Ajustes → Cookies del navegador."
+            "{deduped}\n\nTip: Close the browser temporarily, set Browser Cookies to None for public links, or use Firefox in Settings -> Browser Cookies."
         )
     } else {
-        trimmed.to_string()
+        deduped
     }
 }
 
@@ -723,18 +763,36 @@ pub async fn fetch_info(
     } else {
         "--flat-playlist"
     };
-    let mut args = vec!["--dump-single-json", "--no-warnings", playlist_flag];
+    let mut args = vec![
+        "--dump-single-json".to_string(),
+        "--no-warnings".to_string(),
+        playlist_flag.to_string(),
+    ];
+    let has_cookies = cookies_browser.and_then(validate_cookies_browser).is_some();
     if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
-        args.push("--cookies-from-browser");
-        args.push(browser);
+        args.push("--cookies-from-browser".to_string());
+        args.push(browser.to_string());
     }
-    args.extend(["--", &clean_url]);
+    args.push("--".to_string());
+    args.push(clean_url);
 
-    let output = new_command(&yt_dlp)
+    let mut output = new_command(&yt_dlp)
         .args(&args)
         .output()
         .await
         .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
+
+    if !output.status.success() && has_cookies {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if is_cookie_db_lock_error(&stderr) {
+            let fallback_args = strip_cookies_args(&args);
+            output = new_command(&yt_dlp)
+                .args(&fallback_args)
+                .output()
+                .await
+                .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1360,6 +1418,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         args.push("--".into());
         let yt_dlp_for_lyrics = yt_dlp.clone();
         let url_for_lyrics = clean_url.clone();
+        let has_cookies_browser = valid_cookies_browser.is_some();
         let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
         args.push(clean_url);
 
@@ -1369,7 +1428,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         let app_done = app.clone();
         let output_dir_clone = output_dir.clone();
 
-        let done = tokio::task::spawn_blocking(move || -> Option<(String, Option<ParsedTrackMeta>, bool)> {
+        let done = tokio::task::spawn_blocking(move || -> Option<(String, Option<ParsedTrackMeta>, bool, bool)> {
             let _hold_lock = read_guard;
 
             if cancelled_tasks()
@@ -1384,184 +1443,209 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 return None;
             }
 
-            let mut child = match new_std_command(&yt_dlp)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-            {
-                Ok(c) => c,
-                Err(e) => {
+            let mut current_args = args;
+            let mut used_cookies = has_cookies_browser;
+
+            for attempt in 0..2 {
+                if attempt == 1
+                    && cancelled_tasks()
+                        .lock()
+                        .map(|mut set| set.remove(&task_id))
+                        .unwrap_or(false)
+                {
                     let _ = app_clone.emit(
-                        "download-error",
-                        DownloadErrorPayload {
-                            task_id,
-                            error: format!("No se pudo iniciar yt-dlp: {e}"),
-                        },
+                        "download-cancelled",
+                        DownloadCancelledPayload { task_id },
                     );
                     return None;
                 }
-            };
 
-            let pid = child.id();
-            if let Ok(mut map) = active_pids().lock() {
-                map.insert(task_id.clone(), pid);
-            }
-            if cancelled_tasks()
-                .lock()
-                .map(|set| set.contains(&task_id))
-                .unwrap_or(false)
-            {
-                kill_process_tree(pid);
-            }
+                let mut child = match new_std_command(&yt_dlp)
+                    .args(&current_args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = app_clone.emit(
+                            "download-error",
+                            DownloadErrorPayload {
+                                task_id,
+                                error: format!("No se pudo iniciar yt-dlp: {e}"),
+                            },
+                        );
+                        return None;
+                    }
+                };
 
-            let stdout = child.stdout.take();
-            let stderr = child.stderr.take();
+                let pid = child.id();
+                if let Ok(mut map) = active_pids().lock() {
+                    map.insert(task_id.clone(), pid);
+                }
+                if cancelled_tasks()
+                    .lock()
+                    .map(|set| set.contains(&task_id))
+                    .unwrap_or(false)
+                {
+                    kill_process_tree(pid);
+                }
 
-            let stderr_handle = std::thread::spawn(move || {
-                let mut err_buf = String::new();
-                if let Some(se) = stderr {
-                    for line in StdBufReader::new(se).lines().map_while(Result::ok) {
-                        if !line.contains("WARNING:") {
-                            err_buf.push_str(&line);
-                            err_buf.push('\n');
+                let stdout = child.stdout.take();
+                let stderr = child.stderr.take();
+
+                let stderr_handle = std::thread::spawn(move || {
+                    let mut err_buf = String::new();
+                    if let Some(se) = stderr {
+                        for line in StdBufReader::new(se).lines().map_while(Result::ok) {
+                            if !line.contains("WARNING:") {
+                                err_buf.push_str(&line);
+                                err_buf.push('\n');
+                            }
+                        }
+                    }
+                    err_buf
+                });
+
+                let mut last_file_path = String::new();
+                let mut stream_pass: u32 = 0;
+                let mut max_progress: f64 = 0.0;
+                let mut parsed_meta: Option<ParsedTrackMeta> = None;
+                if let Some(so) = stdout {
+                    for line in StdBufReader::new(so).lines().map_while(Result::ok) {
+                        if let Some(meta) = parse_track_meta_line(&line) {
+                            parsed_meta = Some(meta);
+                            continue;
+                        }
+                        if line.starts_with("[download] Destination: ") {
+                            stream_pass = stream_pass.saturating_add(1);
+                        }
+                        if line.starts_with("[Merger]")
+                            || line.starts_with("[ExtractAudio]")
+                            || line.starts_with("[EmbedThumbnail]")
+                            || line.starts_with("[Metadata]")
+                            || line.starts_with("[ModifyChapters]")
+                            || line.starts_with("[SplitChapters]")
+                        {
+                            max_progress = max_progress.max(99.0);
+                            let _ = app_clone.emit(
+                                "download-progress",
+                                DownloadProgressPayload {
+                                    task_id: task_id.clone(),
+                                    progress: max_progress,
+                                    speed: String::new(),
+                                    eta: String::new(),
+                                    downloaded_bytes: None,
+                                    total_bytes: None,
+                                    speed_bytes: None,
+                                    stage: Some("merging".to_string()),
+                                },
+                            );
+                        }
+                        if let Some(parsed) = parse_progress_line(&line) {
+                            let scaled = if is_audio {
+                                parsed.progress * 0.98
+                            } else if stream_pass <= 1 {
+                                parsed.progress * 0.90
+                            } else {
+                                90.0 + parsed.progress * 0.09
+                            };
+                            max_progress = max_progress.max(scaled.min(99.0));
+                            let _ = app_clone.emit(
+                                "download-progress",
+                                DownloadProgressPayload {
+                                    task_id: task_id.clone(),
+                                    progress: max_progress,
+                                    speed: parsed.speed,
+                                    eta: parsed.eta,
+                                    downloaded_bytes: parsed.downloaded_bytes,
+                                    total_bytes: parsed.total_bytes,
+                                    speed_bytes: parsed.speed_bytes,
+                                    stage: Some("downloading".to_string()),
+                                },
+                            );
+                        }
+                        if let Some(dest) = parse_destination_path(&line) {
+                            last_file_path = dest;
                         }
                     }
                 }
-                err_buf
-            });
 
-            let mut last_file_path = String::new();
-            let mut stream_pass: u32 = 0;
-            let mut max_progress: f64 = 0.0;
-            let mut parsed_meta: Option<ParsedTrackMeta> = None;
-            if let Some(so) = stdout {
-                for line in StdBufReader::new(so).lines().map_while(Result::ok) {
-                    if let Some(meta) = parse_track_meta_line(&line) {
-                        parsed_meta = Some(meta);
-                        continue;
+                let status = child.wait();
+                if let Ok(mut map) = active_pids().lock() {
+                    map.remove(&task_id);
+                }
+                let was_cancelled = cancelled_tasks()
+                    .lock()
+                    .map(|mut set| set.remove(&task_id))
+                    .unwrap_or(false);
+                let stderr_text = stderr_handle.join().unwrap_or_default();
+
+                if was_cancelled {
+                    if !last_file_path.is_empty() {
+                        let _ = std::fs::remove_file(format!("{last_file_path}.part"));
+                        let _ = std::fs::remove_file(format!("{last_file_path}.ytdl"));
                     }
-                    if line.starts_with("[download] Destination: ") {
-                        stream_pass = stream_pass.saturating_add(1);
+                    let _ = app_clone.emit(
+                        "download-cancelled",
+                        DownloadCancelledPayload { task_id },
+                    );
+                    return None;
+                }
+
+                match status {
+                    Ok(s) if s.success() => {
+                        let mut final_path = last_file_path;
+                        let p = Path::new(&final_path);
+                        if final_path.is_empty() || !p.exists() || p.is_dir() {
+                            if let Some(newest) = find_newest_media_file(&output_dir_clone) {
+                                final_path = newest;
+                            } else {
+                                final_path = output_dir_clone;
+                            }
+                        }
+                        let is_music =
+                            is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
+                        return Some((final_path, parsed_meta, is_music, used_cookies));
                     }
-                    if line.starts_with("[Merger]")
-                        || line.starts_with("[ExtractAudio]")
-                        || line.starts_with("[EmbedThumbnail]")
-                        || line.starts_with("[Metadata]")
-                        || line.starts_with("[ModifyChapters]")
-                        || line.starts_with("[SplitChapters]")
-                    {
-                        max_progress = max_progress.max(99.0);
-                        let _ = app_clone.emit(
-                            "download-progress",
-                            DownloadProgressPayload {
-                                task_id: task_id.clone(),
-                                progress: max_progress,
-                                speed: String::new(),
-                                eta: String::new(),
-                                downloaded_bytes: None,
-                                total_bytes: None,
-                                speed_bytes: None,
-                                stage: Some("merging".to_string()),
-                            },
-                        );
-                    }
-                    if let Some(parsed) = parse_progress_line(&line) {
-                        let scaled = if is_audio {
-                            parsed.progress * 0.98
-                        } else if stream_pass <= 1 {
-                            parsed.progress * 0.90
+                    Ok(s) => {
+                        if attempt == 0 && used_cookies && is_cookie_db_lock_error(&stderr_text) {
+                            current_args = strip_cookies_args(&current_args);
+                            used_cookies = false;
+                            continue;
+                        }
+                        let msg = if stderr_text.trim().is_empty() {
+                            format!("Descarga finalizó con código {:?}", s.code())
                         } else {
-                            90.0 + parsed.progress * 0.09
+                            enrich_yt_dlp_error(&stderr_text)
                         };
-                        max_progress = max_progress.max(scaled.min(99.0));
                         let _ = app_clone.emit(
-                            "download-progress",
-                            DownloadProgressPayload {
-                                task_id: task_id.clone(),
-                                progress: max_progress,
-                                speed: parsed.speed,
-                                eta: parsed.eta,
-                                downloaded_bytes: parsed.downloaded_bytes,
-                                total_bytes: parsed.total_bytes,
-                                speed_bytes: parsed.speed_bytes,
-                                stage: Some("downloading".to_string()),
+                            "download-error",
+                            DownloadErrorPayload {
+                                task_id,
+                                error: msg,
                             },
                         );
+                        return None;
                     }
-                    if let Some(dest) = parse_destination_path(&line) {
-                        last_file_path = dest;
+                    Err(e) => {
+                        let _ = app_clone.emit(
+                            "download-error",
+                            DownloadErrorPayload {
+                                task_id,
+                                error: e.to_string(),
+                            },
+                        );
+                        return None;
                     }
                 }
             }
-
-            let status = child.wait();
-            if let Ok(mut map) = active_pids().lock() {
-                map.remove(&task_id);
-            }
-            let was_cancelled = cancelled_tasks()
-                .lock()
-                .map(|mut set| set.remove(&task_id))
-                .unwrap_or(false);
-            let stderr_text = stderr_handle.join().unwrap_or_default();
-
-            if was_cancelled {
-                if !last_file_path.is_empty() {
-                    let _ = std::fs::remove_file(format!("{last_file_path}.part"));
-                    let _ = std::fs::remove_file(format!("{last_file_path}.ytdl"));
-                }
-                let _ = app_clone.emit(
-                    "download-cancelled",
-                    DownloadCancelledPayload { task_id },
-                );
-                return None;
-            }
-
-            match status {
-                Ok(s) if s.success() => {
-                    let mut final_path = last_file_path;
-                    let p = Path::new(&final_path);
-                    if final_path.is_empty() || !p.exists() || p.is_dir() {
-                        if let Some(newest) = find_newest_media_file(&output_dir_clone) {
-                            final_path = newest;
-                        } else {
-                            final_path = output_dir_clone;
-                        }
-                    }
-                    let is_music = is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
-                    Some((final_path, parsed_meta, is_music))
-                }
-                Ok(s) => {
-                    let msg = if stderr_text.trim().is_empty() {
-                        format!("Descarga finalizó con código {:?}", s.code())
-                    } else {
-                        enrich_yt_dlp_error(&stderr_text)
-                    };
-                    let _ = app_clone.emit(
-                        "download-error",
-                        DownloadErrorPayload {
-                            task_id,
-                            error: msg,
-                        },
-                    );
-                    None
-                }
-                Err(e) => {
-                    let _ = app_clone.emit(
-                        "download-error",
-                        DownloadErrorPayload {
-                            task_id,
-                            error: e.to_string(),
-                        },
-                    );
-                    None
-                }
-            }
+            None
         })
         .await;
 
-        if let Ok(Some((final_path, track_meta, is_music))) = done {
+        if let Ok(Some((final_path, track_meta, is_music, used_cookies))) = done {
             if is_audio {
                 let meta = track_meta.unwrap_or_else(|| ParsedTrackMeta {
                     is_music: true,
@@ -1590,13 +1674,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     None
                 };
                 if saved_lrc.is_none() {
+                    let caption_cookies = if used_cookies {
+                        cookies_for_lyrics.as_deref()
+                    } else {
+                        None
+                    };
                     let _ = tokio::time::timeout(
                         std::time::Duration::from_secs(5),
                         crate::lyrics::fetch_yt_captions_fallback(
                             &yt_dlp_for_lyrics,
                             Path::new(&final_path),
                             &url_for_lyrics,
-                            cookies_for_lyrics.as_deref(),
+                            caption_cookies,
                         ),
                     )
                     .await;
@@ -1835,6 +1924,38 @@ mod tests {
 
         let enriched = enrich_yt_dlp_error("ERROR: Could not copy Chrome cookie database");
         assert!(enriched.contains("Firefox"));
+    }
+
+    #[test]
+    fn cookie_lock_detection_deduplication_and_arg_stripping() {
+        assert!(is_cookie_db_lock_error("ERROR: Could not copy Chrome cookie database"));
+        assert!(is_cookie_db_lock_error("ERROR: Could not copy Edge cookie database"));
+        assert!(is_cookie_db_lock_error("Failed to decrypt with DPAPI"));
+        assert!(is_cookie_db_lock_error("cookie database is locked"));
+        assert!(!is_cookie_db_lock_error("ERROR: Video unavailable"));
+
+        let duped = "ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271\nERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271\n";
+        let enriched = enrich_yt_dlp_error(duped);
+        assert_eq!(enriched.matches("Could not copy Chrome cookie database").count(), 1);
+        assert!(enriched.contains("Firefox"));
+
+        let args = vec![
+            "--newline".to_string(),
+            "--cookies-from-browser".to_string(),
+            "chrome".to_string(),
+            "--no-playlist".to_string(),
+            "--".to_string(),
+            "https://music.youtube.com/watch?v=Z8ehh3ANZak".to_string(),
+        ];
+        assert_eq!(
+            strip_cookies_args(&args),
+            vec![
+                "--newline".to_string(),
+                "--no-playlist".to_string(),
+                "--".to_string(),
+                "https://music.youtube.com/watch?v=Z8ehh3ANZak".to_string(),
+            ]
+        );
     }
 
     #[test]

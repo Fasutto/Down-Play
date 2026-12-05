@@ -1,8 +1,9 @@
 use app_lib::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
-    enrich_yt_dlp_error, find_in_system_path, format_download_section, parse_metadata,
-    parse_progress_line, parse_track_meta_line, sanitize_filename, validate_cookies_browser,
-    validate_http_url, validate_speed_limit, validate_sponsorblock_mode, validate_subtitle_lang,
+    enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
+    parse_metadata, parse_progress_line, parse_track_meta_line, sanitize_filename,
+    strip_cookies_args, validate_cookies_browser, validate_http_url, validate_speed_limit,
+    validate_sponsorblock_mode, validate_subtitle_lang,
 };
 use app_lib::lyrics::{
     discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
@@ -239,14 +240,20 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
     } else {
         "--flat-playlist"
     };
-    let mut info_args = vec!["--dump-single-json", "--no-warnings", playlist_flag];
+    let mut info_args = vec![
+        "--dump-single-json".to_string(),
+        "--no-warnings".to_string(),
+        playlist_flag.to_string(),
+    ];
+    let has_cookies = q.cookies_browser.as_deref().and_then(validate_cookies_browser).is_some();
     if let Some(browser) = q.cookies_browser.as_deref().and_then(validate_cookies_browser) {
-        info_args.push("--cookies-from-browser");
-        info_args.push(browser);
+        info_args.push("--cookies-from-browser".to_string());
+        info_args.push(browser.to_string());
     }
-    info_args.extend(["--", &clean_url]);
+    info_args.push("--".to_string());
+    info_args.push(clean_url);
 
-    let output = match new_cmd(&yt_dlp)
+    let mut output = match new_cmd(&yt_dlp)
         .args(&info_args)
         .output()
         .await
@@ -260,6 +267,16 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
                 .into_response();
         }
     };
+
+    if !output.status.success() && has_cookies {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if is_cookie_db_lock_error(&stderr) {
+            let fallback_args = strip_cookies_args(&info_args);
+            if let Ok(o) = new_cmd(&yt_dlp).args(&fallback_args).output().await {
+                output = o;
+            }
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -428,6 +445,11 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             }
         }
         let url_for_lyrics = clean_url.clone();
+        let has_cookies_browser = req
+            .cookies_browser
+            .as_deref()
+            .and_then(validate_cookies_browser)
+            .is_some();
         let cookies_for_lyrics = req
             .cookies_browser
             .as_deref()
@@ -436,150 +458,193 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         args.push("--".to_string());
         args.push(clean_url);
 
-        let Ok(mut child) = new_cmd(&yt_dlp)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        else {
-            let _ = tx
-                .send(Ok(Event::default().data(
-                    r#"{"type":"error","error":"No se pudo iniciar yt-dlp"}"#,
-                )))
-                .await;
-            return;
-        };
-
         let is_audio = req.format.as_deref() == Some("audio");
-        let mut last_path = String::new();
-        let mut stream_pass: u32 = 0;
-        let mut max_progress: f64 = 0.0;
-        let mut parsed_meta: Option<ParsedTrackMeta> = None;
-        if let Some(so) = child.stdout.take() {
-            let mut lines = BufReader::new(so).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(meta) = parse_track_meta_line(&line) {
-                    parsed_meta = Some(meta);
-                    continue;
+        let mut current_args = args;
+        let mut used_cookies = has_cookies_browser;
+
+        for attempt in 0..2 {
+            let Ok(mut child) = new_cmd(&yt_dlp)
+                .args(&current_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            else {
+                let _ = tx
+                    .send(Ok(Event::default().data(
+                        r#"{"type":"error","error":"No se pudo iniciar yt-dlp"}"#,
+                    )))
+                    .await;
+                return;
+            };
+
+            let stderr_task = child.stderr.take().map(|se| {
+                tokio::spawn(async move {
+                    let mut err_buf = String::new();
+                    let mut err_lines = BufReader::new(se).lines();
+                    while let Ok(Some(line)) = err_lines.next_line().await {
+                        if !line.contains("WARNING:") {
+                            err_buf.push_str(&line);
+                            err_buf.push('\n');
+                        }
+                    }
+                    err_buf
+                })
+            });
+
+            let mut last_path = String::new();
+            let mut stream_pass: u32 = 0;
+            let mut max_progress: f64 = 0.0;
+            let mut parsed_meta: Option<ParsedTrackMeta> = None;
+            if let Some(so) = child.stdout.take() {
+                let mut lines = BufReader::new(so).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if let Some(meta) = parse_track_meta_line(&line) {
+                        parsed_meta = Some(meta);
+                        continue;
+                    }
+                    if line.starts_with("[download] Destination: ") {
+                        stream_pass = stream_pass.saturating_add(1);
+                    }
+                    if line.starts_with("[Merger]")
+                        || line.starts_with("[ExtractAudio]")
+                        || line.starts_with("[EmbedThumbnail]")
+                        || line.starts_with("[Metadata]")
+                        || line.starts_with("[ModifyChapters]")
+                        || line.starts_with("[SplitChapters]")
+                    {
+                        max_progress = max_progress.max(99.0);
+                        let payload = serde_json::json!({
+                            "type": "progress",
+                            "progress": max_progress,
+                            "speed": "",
+                            "eta": "",
+                            "stage": "merging",
+                        });
+                        let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
+                    }
+                    if let Some(parsed) = parse_progress_line(&line) {
+                        let scaled = if is_audio {
+                            parsed.progress * 0.98
+                        } else if stream_pass <= 1 {
+                            parsed.progress * 0.90
+                        } else {
+                            90.0 + parsed.progress * 0.09
+                        };
+                        max_progress = max_progress.max(scaled.min(99.0));
+                        let payload = serde_json::json!({
+                            "type": "progress",
+                            "progress": max_progress,
+                            "speed": parsed.speed,
+                            "eta": parsed.eta,
+                            "downloadedBytes": parsed.downloaded_bytes,
+                            "totalBytes": parsed.total_bytes,
+                            "speedBytes": parsed.speed_bytes,
+                            "stage": "downloading",
+                        });
+                        let _ = tx
+                            .send(Ok(Event::default().data(payload.to_string())))
+                            .await;
+                    }
+                    if let Some(dest) = line
+                        .strip_prefix("[download] Destination: ")
+                        .or_else(|| line.strip_prefix("[Merger] Merging formats into "))
+                        .or_else(|| line.strip_prefix("[ExtractAudio] Destination: "))
+                    {
+                        last_path = dest.trim().trim_matches('"').to_string();
+                    }
                 }
-                if line.starts_with("[download] Destination: ") {
-                    stream_pass = stream_pass.saturating_add(1);
-                }
-                if line.starts_with("[Merger]")
-                    || line.starts_with("[ExtractAudio]")
-                    || line.starts_with("[EmbedThumbnail]")
-                    || line.starts_with("[Metadata]")
-                    || line.starts_with("[ModifyChapters]")
-                    || line.starts_with("[SplitChapters]")
-                {
-                    max_progress = max_progress.max(99.0);
+            }
+
+            let status = child.wait().await;
+            let stderr_text = match stderr_task {
+                Some(h) => h.await.unwrap_or_default(),
+                None => String::new(),
+            };
+
+            match status {
+                Ok(s) if s.success() => {
+                    let final_path = if last_path.is_empty() { target_dir } else { last_path };
+                    let is_music = is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
+                    if is_audio && Path::new(&final_path).is_file() {
+                        let meta = parsed_meta.unwrap_or_else(|| {
+                            let (t, a) = infer_track_artist_from_stem(
+                                Path::new(&final_path)
+                                    .file_stem()
+                                    .and_then(|st| st.to_str())
+                                    .unwrap_or_default(),
+                            );
+                            ParsedTrackMeta {
+                                is_music: true,
+                                track: t,
+                                artist: a,
+                                duration_secs: None,
+                            }
+                        });
+                        let saved_lrc = if !meta.track.trim().is_empty() {
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                save_auto_lyrics_for_file(
+                                    Path::new(&final_path),
+                                    &meta.track,
+                                    &meta.artist,
+                                    meta.duration_secs,
+                                ),
+                            )
+                            .await
+                            .ok()
+                            .flatten()
+                        } else {
+                            None
+                        };
+                        if saved_lrc.is_none() {
+                            let caption_cookies = if used_cookies {
+                                cookies_for_lyrics.as_deref()
+                            } else {
+                                None
+                            };
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                fetch_yt_captions_fallback(
+                                    &yt_dlp,
+                                    Path::new(&final_path),
+                                    &url_for_lyrics,
+                                    caption_cookies,
+                                ),
+                            )
+                            .await;
+                        }
+                    }
                     let payload = serde_json::json!({
-                        "type": "progress",
-                        "progress": max_progress,
-                        "speed": "",
-                        "eta": "",
-                        "stage": "merging",
-                    });
-                    let _ = tx.send(Ok(Event::default().data(payload.to_string()))).await;
-                }
-                if let Some(parsed) = parse_progress_line(&line) {
-                    let scaled = if is_audio {
-                        parsed.progress * 0.98
-                    } else if stream_pass <= 1 {
-                        parsed.progress * 0.90
-                    } else {
-                        90.0 + parsed.progress * 0.09
-                    };
-                    max_progress = max_progress.max(scaled.min(99.0));
-                    let payload = serde_json::json!({
-                        "type": "progress",
-                        "progress": max_progress,
-                        "speed": parsed.speed,
-                        "eta": parsed.eta,
-                        "downloadedBytes": parsed.downloaded_bytes,
-                        "totalBytes": parsed.total_bytes,
-                        "speedBytes": parsed.speed_bytes,
-                        "stage": "downloading",
+                        "type": "complete",
+                        "filePath": final_path,
+                        "isMusic": is_music
                     });
                     let _ = tx
                         .send(Ok(Event::default().data(payload.to_string())))
                         .await;
+                    break;
                 }
-                if let Some(dest) = line
-                    .strip_prefix("[download] Destination: ")
-                    .or_else(|| line.strip_prefix("[Merger] Merging formats into "))
-                    .or_else(|| line.strip_prefix("[ExtractAudio] Destination: "))
-                {
-                    last_path = dest.trim().trim_matches('"').to_string();
-                }
-            }
-        }
-
-        let status = child.wait().await;
-        match status {
-            Ok(s) if s.success() => {
-                let final_path = if last_path.is_empty() { target_dir } else { last_path };
-                let is_music = is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
-                if is_audio && Path::new(&final_path).is_file() {
-                    let meta = parsed_meta.unwrap_or_else(|| {
-                        let (t, a) = infer_track_artist_from_stem(
-                            Path::new(&final_path)
-                                .file_stem()
-                                .and_then(|st| st.to_str())
-                                .unwrap_or_default(),
-                        );
-                        ParsedTrackMeta {
-                            is_music: true,
-                            track: t,
-                            artist: a,
-                            duration_secs: None,
-                        }
-                    });
-                    let saved_lrc = if !meta.track.trim().is_empty() {
-                        tokio::time::timeout(
-                            std::time::Duration::from_secs(5),
-                            save_auto_lyrics_for_file(
-                                Path::new(&final_path),
-                                &meta.track,
-                                &meta.artist,
-                                meta.duration_secs,
-                            ),
-                        )
-                        .await
-                        .ok()
-                        .flatten()
-                    } else {
-                        None
-                    };
-                    if saved_lrc.is_none() {
-                        let _ = tokio::time::timeout(
-                            std::time::Duration::from_secs(5),
-                            fetch_yt_captions_fallback(
-                                &yt_dlp,
-                                Path::new(&final_path),
-                                &url_for_lyrics,
-                                cookies_for_lyrics.as_deref(),
-                            ),
-                        )
-                        .await;
+                _ => {
+                    if attempt == 0 && used_cookies && is_cookie_db_lock_error(&stderr_text) {
+                        current_args = strip_cookies_args(&current_args);
+                        used_cookies = false;
+                        continue;
                     }
+                    let msg = if stderr_text.trim().is_empty() {
+                        "Error en la descarga".to_string()
+                    } else {
+                        enrich_yt_dlp_error(&stderr_text)
+                    };
+                    let payload = serde_json::json!({
+                        "type": "error",
+                        "error": msg
+                    });
+                    let _ = tx
+                        .send(Ok(Event::default().data(payload.to_string())))
+                        .await;
+                    break;
                 }
-                let payload = serde_json::json!({
-                    "type": "complete",
-                    "filePath": final_path,
-                    "isMusic": is_music
-                });
-                let _ = tx
-                    .send(Ok(Event::default().data(payload.to_string())))
-                    .await;
-            }
-            _ => {
-                let _ = tx
-                    .send(Ok(
-                        Event::default().data(r#"{"type":"error","error":"Error en la descarga"}"#)
-                    ))
-                    .await;
             }
         }
     });

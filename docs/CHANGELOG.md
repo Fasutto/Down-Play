@@ -17,6 +17,7 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 - **Fan-made MV rejection & YT Music fallback**: Rejects `FM/V`, `FMV`, fan channels, lyric/color-coded uploads, and unrequested language/edition tags (`Japanese Ver.`, `Remix`, `Live`); when Video mode finds no credible Official Music Video, automatically falls back cleanly to YouTube Music studio audio instead of fan-made videos.
 - **Large TXT playlist matching speed & SSE stability**: Uses pooled YouTube HTTP search (`var ytInitialData`) with `yt-dlp` fallback and 6 concurrent workers, fixes Unicode/CJK tokenization and premature SSE cancellation on 300+ song lists in Vite dev mode, and surfaces incomplete-stream errors with retry.
 - **Direct YouTube Music Songs API matching**: Queries YouTube Music's Songs Innertube endpoint (`music.youtube.com`) directly in Audio mode and Video-mode audio fallback so imported playlists receive clean official studio tracks instead of MVs, track videos, or fan-made edits (`SUBTITULADA AL ESPAÑOL`, `Empty Arena Effect`), and improves core title/edition scoring for Tune My Music TXT exports.
+- **Automatic cookie-less retry on Windows browser DB lock**: Automatically retries `yt-dlp` metadata and download runs without `--cookies-from-browser` when Chromium/Windows locks or fails DPAPI decryption on a browser cookie database, and deduplicates repeated stderr error lines.
 
 ---
 
