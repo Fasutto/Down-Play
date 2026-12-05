@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -16,16 +16,13 @@ import {
   Film,
   X,
   RotateCcw,
-  Mic2,
-  Loader2
+  Mic2
 } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
-import { PlatformService } from '../services/platform';
 import { getAdjacentTask } from '../utils/playerNavigation';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
 import { formatResumeTime, savePlaybackPosition } from '../utils/playbackProgress';
-import { parseLrc, findActiveLrcIndex, LrcLine } from '../utils/lrcParser';
 import { ResumePromptBridge } from './CustomVideoPlayer';
 import { TitleTooltip } from './TitleTooltip';
 
@@ -44,6 +41,8 @@ interface AudioPlayerBarProps {
   onMaximize: () => void;
   onClose: () => void;
   onOpenLocation: (filePath?: string) => void;
+  lyricsOpen?: boolean;
+  onToggleLyrics?: () => void;
 }
 
 function formatAudioTime(seconds: number): string {
@@ -83,19 +82,15 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   onSelectTask,
   onMaximize,
   onClose,
-  onOpenLocation
+  onOpenLocation,
+  lyricsOpen = false,
+  onToggleLyrics
 }) => {
   const { t } = useLanguage();
   const timelineRef = useRef<HTMLDivElement>(null);
   const initialVolumeState = useRef(loadSavedPlayerVolume());
   const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
   const isDraggingRef = useRef(false);
-  const activeLrcLineRef = useRef<HTMLButtonElement | null>(null);
-
-  const [showLyrics, setShowLyrics] = useState(false);
-  const [lyricsLoading, setLyricsLoading] = useState(false);
-  const [lyricsLines, setLyricsLines] = useState<LrcLine[]>([]);
-  const [lyricsMissing, setLyricsMissing] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(() => {
     const el = videoRef.current;
@@ -182,70 +177,6 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       el.removeEventListener('volumechange', onVolume);
     };
   }, [videoRef, task.id, task.filePath]);
-
-  const loadLyricsForCurrentTask = useCallback(
-    async (allowFetchFallback: boolean) => {
-      if (!task.filePath || task.format !== 'audio') {
-        setLyricsLines([]);
-        setLyricsMissing(true);
-        return;
-      }
-      setLyricsLoading(true);
-      setLyricsMissing(false);
-      try {
-        const sidecars = await PlatformService.getSidecarMedia(task.filePath);
-        let lrcUrl = sidecars.lrcUrl;
-        if (!lrcUrl && allowFetchFallback) {
-          lrcUrl = await PlatformService.fetchLyricsForFile(
-            task.filePath,
-            task.title,
-            undefined,
-            duration > 0 ? duration : task.duration
-          );
-        }
-        if (!lrcUrl) {
-          setLyricsLines([]);
-          setLyricsMissing(true);
-          return;
-        }
-        const res = await fetch(lrcUrl);
-        if (!res.ok) {
-          setLyricsLines([]);
-          setLyricsMissing(true);
-          return;
-        }
-        const raw = await res.text();
-        const parsed = parseLrc(raw);
-        setLyricsLines(parsed);
-        setLyricsMissing(parsed.length === 0);
-      } catch {
-        setLyricsLines([]);
-        setLyricsMissing(true);
-      } finally {
-        setLyricsLoading(false);
-      }
-    },
-    [task.filePath, task.format, task.title, task.duration, duration]
-  );
-
-  useEffect(() => {
-    setLyricsLines([]);
-    setLyricsMissing(false);
-    if (showLyrics && task.format === 'audio' && task.filePath) {
-      loadLyricsForCurrentTask(true);
-    }
-  }, [task.filePath, task.format, showLyrics, loadLyricsForCurrentTask]);
-
-  const activeLrcIndex = useMemo(
-    () => findActiveLrcIndex(lyricsLines, currentTime),
-    [lyricsLines, currentTime]
-  );
-
-  useEffect(() => {
-    if (showLyrics && activeLrcIndex >= 0 && activeLrcLineRef.current) {
-      activeLrcLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [showLyrics, activeLrcIndex]);
 
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
@@ -417,81 +348,6 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
   return (
     <div className="relative z-30 flex-shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-primary)] px-3 sm:px-5 py-2.5 shadow-2xl select-none">
-      {/* Collapsible synced lyrics drawer anchored above the bar */}
-      {showLyrics && task.format === 'audio' && (
-        <div className="absolute bottom-full right-3 sm:right-5 mb-2 z-40 w-[min(24rem,calc(100vw-1.5rem))] rounded-2xl bg-[var(--bg-card)]/95 backdrop-blur-xl border border-[var(--border-subtle)] shadow-2xl overflow-hidden flex flex-col max-h-72 animate-slide-up">
-          <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Mic2 className="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />
-              <span className="text-xs font-semibold truncate">{t.player.lyricsTitle}</span>
-            </div>
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {lyricsLines.length > 0 && (
-                <span className="text-[10px] text-slate-400 hidden sm:inline">
-                  {t.player.lyricsClickToSeek}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowLyrics(false)}
-                title={t.common.close}
-                aria-label={t.common.close}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-y-auto px-3 py-3 space-y-1.5 min-h-[7rem]">
-            {lyricsLoading ? (
-              <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
-                <Loader2 className="w-5 h-5 text-rose-400 animate-spin" />
-                <span>{t.player.lyricsLoading}</span>
-              </div>
-            ) : lyricsLines.length > 0 ? (
-              lyricsLines.map((line, idx) => {
-                const isActive = idx === activeLrcIndex;
-                return (
-                  <button
-                    key={`${line.time}_${idx}`}
-                    ref={isActive ? activeLrcLineRef : null}
-                    type="button"
-                    onClick={() => {
-                      const el = videoRef.current;
-                      if (el) {
-                        el.currentTime = line.time;
-                        setCurrentTime(line.time);
-                      }
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs leading-relaxed transition-all ${
-                      isActive
-                        ? 'bg-rose-500/15 text-rose-400 font-semibold'
-                        : 'text-slate-400 hover:text-[var(--text-primary)] hover:bg-white/[0.04]'
-                    }`}
-                  >
-                    {line.text}
-                  </button>
-                );
-              })
-            ) : (
-              <div className="py-6 text-center space-y-2.5 px-3">
-                <p className="text-xs text-slate-400">{t.player.lyricsNotFound}</p>
-                {lyricsMissing && task.filePath && (
-                  <button
-                    type="button"
-                    onClick={() => loadLyricsForCurrentTask(true)}
-                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-medium transition-colors"
-                  >
-                    {t.player.lyricsFetchBtn}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Resume prompt pill docked cleanly above the bar */}
       {resumePromptTime !== null && resumeBridge && (
         <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 z-40 px-4 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex items-center gap-3 animate-slide-up">
@@ -669,11 +525,11 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           {task.format === 'audio' && task.filePath && (
             <button
               type="button"
-              onClick={() => setShowLyrics((v) => !v)}
+              onClick={onToggleLyrics}
               title={t.player.lyricsTitle}
               aria-label={t.player.lyricsTitle}
               className={`p-2 rounded-lg border transition-colors ${
-                showLyrics
+                lyricsOpen
                   ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
                   : 'bg-white/[0.04] hover:bg-white/[0.1] border-[var(--border-subtle)] text-slate-300 hover:text-white'
               }`}

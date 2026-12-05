@@ -12,6 +12,7 @@ interface MediaModalProps {
   task: DownloadTask | null;
   playlist?: DownloadTask[];
   isMinimizedToBar?: boolean;
+  initialShowLyrics?: boolean;
   sharedVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
   skipResumePrompt?: boolean;
   resumePlayback?: ResumePlaybackMode;
@@ -28,6 +29,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   task,
   playlist = [],
   isMinimizedToBar = false,
+  initialShowLyrics = false,
   sharedVideoRef,
   skipResumePrompt = false,
   resumePlayback = 'non-music',
@@ -95,7 +97,9 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   }, [task?.filePath, onMinimizeToBar, onCloseCompletely]);
 
   useEffect(() => {
-    setIsMinimizedToPip(false);
+    if (!document.pictureInPictureElement) {
+      setIsMinimizedToPip(false);
+    }
   }, [task?.id]);
 
   useEffect(() => {
@@ -144,9 +148,11 @@ export const MediaModal: React.FC<MediaModalProps> = ({
 
     const onLeavePip = (e: Event) => {
       const video = e.target as HTMLVideoElement | null;
+      const activeMedia = sharedVideoRef?.current || video;
       setTimeout(() => {
-        if (video && !video.paused) {
+        if (activeMedia && !activeMedia.paused) {
           setIsMinimizedToPip(false);
+          PlatformService.focusAppWindow();
         } else {
           stopPipAndMedia();
           setIsMinimizedToPip(false);
@@ -238,9 +244,11 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 src={PlatformService.getStreamUrl(task.filePath)}
                 filePath={task.filePath}
                 title={task.title}
+                channel={task.channel || task.folderName}
                 poster={task.thumbnail}
                 mediaKey={task.filePath}
                 isAudio={task.format === 'audio'}
+                initialShowLyrics={initialShowLyrics}
                 isMinimized={isMinimizedToBar}
                 externalVideoRef={sharedVideoRef}
                 skipResumePrompt={skipResumePrompt}

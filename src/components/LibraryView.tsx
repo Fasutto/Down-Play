@@ -47,6 +47,11 @@ interface LibraryViewProps {
   onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
   onUpdatePath?: (newPath: string) => void;
+  selectedPlaylistFolder?: string | null;
+  onSelectPlaylistFolder?: (folder: string | null) => void;
+  selectedCustomId?: string | null;
+  onSelectCustomId?: (id: string | null) => void;
+  onFileDeleted?: (filePath: string) => void;
 }
 
 interface PlaylistGroup {
@@ -111,7 +116,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenLocation,
   onPlayMedia,
   onGoToAnalyzer,
-  onUpdatePath
+  onUpdatePath,
+  selectedPlaylistFolder: controlledPlaylistFolder,
+  onSelectPlaylistFolder,
+  selectedCustomId: controlledCustomId,
+  onSelectCustomId,
+  onFileDeleted
 }) => {
   const { t } = useLanguage();
   const [search, setSearch] = useState('');
@@ -126,14 +136,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
     return 'flatten';
   });
-  const [selectedPlaylistFolder, setSelectedPlaylistFolder] = useState<string | null>(null);
+  const [internalPlaylistFolder, setInternalPlaylistFolder] = useState<string | null>(null);
+  const selectedPlaylistFolder = controlledPlaylistFolder !== undefined ? controlledPlaylistFolder : internalPlaylistFolder;
+  const setSelectedPlaylistFolder = onSelectPlaylistFolder ?? setInternalPlaylistFolder;
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() => loadCustomPlaylists());
-  const [selectedCustomId, setSelectedCustomId] = useState<string | null>(null);
+  const [internalCustomId, setInternalCustomId] = useState<string | null>(null);
+  const selectedCustomId = controlledCustomId !== undefined ? controlledCustomId : internalCustomId;
+  const setSelectedCustomId = onSelectCustomId ?? setInternalCustomId;
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [openPopoverItemKey, setOpenPopoverItemKey] = useState<string | null>(null);
   const [popoverNewName, setPopoverNewName] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: 'file'; item: DownloadTask } | { kind: 'folder'; group: PlaylistGroup } | null
+  >(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const hasScannedRef = useRef(false);
   const [localFiles, setLocalFiles] = useState<any[]>([]);
   const [isScanning, setIsScanning] = useState(false);
@@ -170,10 +189,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [downloadPath]);
 
   useEffect(() => {
-    setSelectedPlaylistFolder(null);
-  }, [downloadPath]);
-
-  useEffect(() => {
     scanFolder();
   }, [scanFolder, completedTasks.length]);
 
@@ -198,6 +213,73 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const picked = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
     if (picked && onUpdatePath) {
       onUpdatePath(picked);
+    }
+  };
+
+  const handleDeleteFile = (item: DownloadTask) => {
+    if (!item.filePath) return;
+    setDeleteError(null);
+    setPendingDelete({ kind: 'file', item });
+  };
+
+  const handleDeleteFolder = (group: PlaylistGroup) => {
+    if (group.isSingle || !group.folderPath) return;
+    setDeleteError(null);
+    setPendingDelete({ kind: 'folder', group });
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete || isDeleting) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      if (pendingDelete.kind === 'file') {
+        const fp = pendingDelete.item.filePath;
+        if (!fp) return;
+        await PlatformService.deleteMediaFile(fp);
+        const deletedKey = normalizeMediaPathKey(fp);
+        setLocalFiles((prev) =>
+          prev.filter((f) => !f.filePath || normalizeMediaPathKey(f.filePath) !== deletedKey)
+        );
+        setCustomPlaylists((prev) =>
+          prev.map((pl) => ({
+            ...pl,
+            filePaths: pl.filePaths.filter((p) => normalizeMediaPathKey(p) !== deletedKey)
+          }))
+        );
+        onFileDeleted?.(fp);
+      } else {
+        const folderPath = pendingDelete.group.folderPath;
+        if (!folderPath) return;
+        await PlatformService.deleteMediaFolder(folderPath);
+        const deletedSet = new Set(
+          pendingDelete.group.items
+            .map((it) => it.filePath)
+            .filter((fp): fp is string => Boolean(fp))
+            .map((fp) => normalizeMediaPathKey(fp))
+        );
+        setLocalFiles((prev) =>
+          prev.filter((f) => !f.filePath || !deletedSet.has(normalizeMediaPathKey(f.filePath)))
+        );
+        setCustomPlaylists((prev) =>
+          prev.map((pl) => ({
+            ...pl,
+            filePaths: pl.filePaths.filter((p) => !deletedSet.has(normalizeMediaPathKey(p)))
+          }))
+        );
+        if (selectedPlaylistFolder === pendingDelete.group.key) {
+          setSelectedPlaylistFolder(null);
+        }
+        for (const it of pendingDelete.group.items) {
+          if (it.filePath) onFileDeleted?.(it.filePath);
+        }
+      }
+      setPendingDelete(null);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setDeleteError(msg || 'Error');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -286,10 +368,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   );
 
   useEffect(() => {
-    if (selectedPlaylistFolder && !activeGroup) {
+    if (hasScannedRef.current && !isScanning && selectedPlaylistFolder && !activeGroup) {
       setSelectedPlaylistFolder(null);
     }
-  }, [selectedPlaylistFolder, activeGroup]);
+  }, [isScanning, selectedPlaylistFolder, activeGroup, setSelectedPlaylistFolder]);
 
   // Auto-prune files inside the current scanned downloadPath that were deleted from disk
   useEffect(() => {
@@ -539,6 +621,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
+                  {item.filePath && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteFile(item)}
+                      title={t.library.deleteFileTitle}
+                      aria-label={t.library.deleteFileTitle}
+                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -612,6 +705,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               >
                 <FolderOpen className="w-3.5 h-3.5" />
               </button>
+              {item.filePath && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteFile(item)}
+                  title={t.library.deleteFileTitle}
+                  aria-label={t.library.deleteFileTitle}
+                  className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -979,14 +1083,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <span>{t.library.playPlaylist}</span>
               </button>
               {activeGroup.folderPath && (
-                <button
-                  type="button"
-                  onClick={() => onOpenLocation(activeGroup.items[0]?.filePath)}
-                  title={t.common.openFolder}
-                  className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLocation(activeGroup.items[0]?.filePath)}
+                    title={t.common.openFolder}
+                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                  {!activeGroup.isSingle && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteFolder(activeGroup)}
+                      title={t.library.deleteFileTitle}
+                      aria-label={t.library.deleteFileTitle}
+                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1045,6 +1162,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
+                  {!group.isSingle && group.folderPath && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteFolder(group)}
+                      title={t.library.deleteFileTitle}
+                      aria-label={t.library.deleteFileTitle}
+                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1089,9 +1217,69 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                 </button>
+                {!group.isSingle && group.folderPath && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteFolder(group)}
+                    title={t.library.deleteFileTitle}
+                    aria-label={t.library.deleteFileTitle}
+                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          onClick={() => !isDeleting && setPendingDelete(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 flex-shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">{t.library.deleteFileTitle}</h3>
+                <p className="text-xs text-slate-400 mt-1 break-words">
+                  {t.library.deleteFileConfirm(
+                    pendingDelete.kind === 'file'
+                      ? pendingDelete.item.title
+                      : pendingDelete.group.label
+                  )}
+                </p>
+                {deleteError && (
+                  <p className="text-xs text-rose-400 mt-2 break-words">{deleteError}</p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setPendingDelete(null)}
+                className="px-3.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors disabled:opacity-40"
+              >
+                {t.library.deleteFileCancelBtn}
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={confirmDelete}
+                className="px-3.5 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-colors disabled:opacity-40"
+              >
+                {t.library.deleteFileConfirmBtn}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-use crate::downloader::{PlaylistEntry, new_command, validate_cookies_browser};
+use crate::downloader::{PlaylistEntry, append_cookie_args, new_command};
 use regex::Regex;
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -1532,20 +1532,11 @@ fn is_topic_upload(cand: &MatchCandidate) -> bool {
         || desc_lower.contains("provided to youtube")
 }
 
-/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Song catalog / Topic / OAC
-/// studio tracks; "video" prefers Official Music Videos / official labels & artist channels).
-pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mode: &str) -> f64 {
-    let cand_title_lower = cand.title.to_lowercase();
-    let uploader_lower = cand.uploader.trim().to_lowercase();
-    let source_title_lower = track.title.to_lowercase();
-    let is_ytm_song = cand.url.starts_with("https://music.youtube.com/");
-
-    let full_tokens = normalized_tokens(&track.title);
-    let core_title = strip_parenthetical_metadata(&track.title);
+fn compute_title_match_ratio(track_title: &str, cand_title: &str) -> (f64, bool) {
+    let full_tokens = normalized_tokens(track_title);
+    let core_title = strip_parenthetical_metadata(track_title);
     let core_tokens = normalized_tokens(&core_title);
-    let cand_title_tokens: HashSet<String> = normalized_tokens(&cand.title).into_iter().collect();
-
-    let mut score = 0.0_f64;
+    let cand_title_tokens: HashSet<String> = normalized_tokens(cand_title).into_iter().collect();
 
     let full_ratio = if !full_tokens.is_empty() {
         full_tokens
@@ -1567,13 +1558,13 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
     };
     let mut best_ratio = full_ratio.max(core_ratio);
 
-    let full_comp = compact_alnum(&track.title);
+    let full_comp = compact_alnum(track_title);
     let core_comp = compact_alnum(if core_title.is_empty() {
-        &track.title
+        track_title
     } else {
         &core_title
     });
-    let cand_comp = compact_alnum(&cand.title);
+    let cand_comp = compact_alnum(cand_title);
     let mut exact_title_match = false;
     if !core_comp.is_empty()
         && (cand_comp == core_comp || (!full_comp.is_empty() && cand_comp == full_comp))
@@ -1583,14 +1574,29 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
     } else if core_comp.len() >= 4 && cand_comp.contains(&core_comp) {
         best_ratio = best_ratio.max(core_comp.len() as f64 / cand_comp.len().max(1) as f64);
     }
+    (best_ratio, exact_title_match)
+}
 
-    if !full_tokens.is_empty() || !core_tokens.is_empty() || !core_comp.is_empty() {
+/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Song catalog / Topic / OAC
+/// studio tracks; "video" prefers Official Music Videos / official labels & artist channels).
+pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mode: &str) -> f64 {
+    let cand_title_lower = cand.title.to_lowercase();
+    let uploader_lower = cand.uploader.trim().to_lowercase();
+    let source_title_lower = track.title.to_lowercase();
+    let is_ytm_song = cand.url.starts_with("https://music.youtube.com/");
+
+    let (best_ratio, exact_title_match) = compute_title_match_ratio(&track.title, &cand.title);
+    let has_title = !normalized_tokens(&track.title).is_empty() || !compact_alnum(&track.title).is_empty();
+
+    let mut score = 0.0_f64;
+
+    if has_title {
         score += best_ratio * 50.0;
         if exact_title_match {
             score += 15.0;
         }
         if best_ratio == 0.0 {
-            score -= if is_ytm_song { 90.0 } else { 40.0 };
+            score -= 120.0;
         }
     }
 
@@ -1694,6 +1700,20 @@ pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> 
     }
     if !has_official_mv_tag(&cand.title) {
         return false;
+    }
+    let has_title = !normalized_tokens(&track.title).is_empty() || !compact_alnum(&track.title).is_empty();
+    if has_title {
+        let (title_ratio, _) = compute_title_match_ratio(&track.title, &cand.title);
+        if title_ratio < 0.6 {
+            return false;
+        }
+    }
+    let artist_tokens = normalized_tokens(&track.artist);
+    if !artist_tokens.is_empty() {
+        let combined = format!("{} {}", cand.title.to_lowercase(), cand.uploader.to_lowercase());
+        if !artist_tokens.iter().any(|t| combined.contains(t.as_str())) {
+            return false;
+        }
     }
     let trusted_channel = is_official_label_or_artist_channel(&cand.uploader, &track.artist)
         || (cand.title.to_lowercase().contains("official")
@@ -1969,7 +1989,7 @@ fn collect_ytm_items_rec(val: &serde_json::Value, out: &mut Vec<MatchCandidate>)
                         .as_array()
                         .and_then(|a| a.last())
                         .and_then(|t| t["url"].as_str())
-                        .map(|s| s.to_string());
+                        .map(upgrade_ytm_thumbnail_url);
 
                     out.push(MatchCandidate {
                         id: id.clone(),
@@ -2069,28 +2089,27 @@ async fn search_youtube_candidates(
     yt_dlp: &Path,
     raw_query: &str,
     cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
 ) -> Vec<MatchCandidate> {
     let http_results = search_youtube_http(raw_query).await;
     if !http_results.is_empty() {
         return http_results;
     }
-    run_yt_dlp_search(yt_dlp, &format!("ytsearch5:{raw_query}"), cookies_browser).await
+    run_yt_dlp_search(yt_dlp, &format!("ytsearch5:{raw_query}"), cookies_browser, cookies_file).await
 }
 
 async fn run_yt_dlp_search(
     yt_dlp: &Path,
     query: &str,
     cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
 ) -> Vec<MatchCandidate> {
     let mut args = vec![
         "--dump-json".to_string(),
         "--flat-playlist".to_string(),
         "--no-warnings".to_string(),
     ];
-    if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
-        args.push("--cookies-from-browser".to_string());
-        args.push(browser.to_string());
-    }
+    append_cookie_args(&mut args, cookies_file, cookies_browser);
     args.push("--".to_string());
     args.push(query.to_string());
 
@@ -2192,6 +2211,7 @@ async fn find_best_audio_candidate(
     base_query: &str,
     yt_dlp: &Path,
     cookies: Option<&str>,
+    cookies_file: Option<&str>,
     cancel_flag: &AtomicBool,
     extra_pool: Vec<MatchCandidate>,
     include_audio_retry: bool,
@@ -2216,7 +2236,7 @@ async fn find_best_audio_candidate(
     if best.as_ref().map_or(true, |(s, _)| *s < 30.0) && !cancel_flag.load(Ordering::SeqCst) {
         let mut fb_pool = extra_pool;
         let topic_cands =
-            search_youtube_candidates(yt_dlp, &format!("{base_query} topic"), cookies).await;
+            search_youtube_candidates(yt_dlp, &format!("{base_query} topic"), cookies, cookies_file).await;
         merge_dedupe_candidates(&mut fb_pool, topic_cands);
 
         if include_audio_retry && !cancel_flag.load(Ordering::SeqCst) {
@@ -2227,7 +2247,7 @@ async fn find_best_audio_candidate(
             let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
             if fb_pool.is_empty() || top_topic < fallback_threshold {
                 let audio_cands =
-                    search_youtube_candidates(yt_dlp, &format!("{base_query} audio"), cookies)
+                    search_youtube_candidates(yt_dlp, &format!("{base_query} audio"), cookies, cookies_file)
                         .await;
                 merge_dedupe_candidates(&mut fb_pool, audio_cands);
             }
@@ -2250,6 +2270,7 @@ pub async fn match_tracks_with_yt_dlp<F>(
     mode: &str,
     session_id: String,
     cookies_browser: Option<String>,
+    cookies_file: Option<String>,
     on_progress: F,
 ) -> Vec<MatchedTrack>
 where
@@ -2271,6 +2292,7 @@ where
     let completed_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let cb = Arc::new(on_progress);
     let yt_dlp_buf = yt_dlp.to_path_buf();
+    let cookies_file_arc = cookies_file;
 
     let mut handles = Vec::with_capacity(total);
     for (idx, track) in tracks.into_iter().enumerate() {
@@ -2280,6 +2302,7 @@ where
         let cb_clone = cb.clone();
         let bin = yt_dlp_buf.clone();
         let cookies = cookies_browser.clone();
+        let cfile = cookies_file_arc.clone();
         let mode_str = mode_norm.clone();
 
         handles.push(tokio::spawn(async move {
@@ -2308,6 +2331,7 @@ where
                     &bin,
                     &format!("{base_query} official music video"),
                     cookies.as_deref(),
+                    cfile.as_deref(),
                 )
                 .await;
 
@@ -2331,6 +2355,7 @@ where
                         &base_query,
                         &bin,
                         cookies.as_deref(),
+                        cfile.as_deref(),
                         &flag,
                         candidates,
                         false,
@@ -2347,6 +2372,7 @@ where
                     &base_query,
                     &bin,
                     cookies.as_deref(),
+                    cfile.as_deref(),
                     &flag,
                     Vec::new(),
                     true,
@@ -3031,5 +3057,57 @@ mod tests {
             isrc: None,
         };
         assert!(score_youtube_candidate(&fake_track, &what_is_love, "audio") < 10.0);
+    }
+}
+
+/// YouTube Music search results return tiny (e.g. 120x120) artwork; request a 1000px version.
+pub(crate) fn upgrade_ytm_thumbnail_url(url: &str) -> String {
+    if !url.contains("googleusercontent.com/") {
+        return url.to_string();
+    }
+    let Some(eq) = url.rfind('=') else {
+        return url.to_string();
+    };
+    let suffix = &url[eq + 1..];
+    if suffix.contains('/') || suffix.contains('?') || suffix.contains('&') {
+        return url.to_string();
+    }
+    let mut w = None;
+    let mut h = None;
+    for part in suffix.split('-') {
+        if let Some(v) = part.strip_prefix('w') {
+            w = v.parse::<u32>().ok();
+        } else if let Some(v) = part.strip_prefix('h') {
+            h = v.parse::<u32>().ok();
+        }
+    }
+    match (w, h) {
+        (Some(w), Some(h)) if w < 600 || h < 600 => format!("{}=w1000-h1000-l90-rj", &url[..eq]),
+        _ => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod ytm_thumb_tests {
+    use super::upgrade_ytm_thumbnail_url;
+
+    #[test]
+    fn upgrades_small_ytm_thumbnails() {
+        assert_eq!(
+            upgrade_ytm_thumbnail_url("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj"),
+            "https://lh3.googleusercontent.com/abc=w1000-h1000-l90-rj"
+        );
+        assert_eq!(
+            upgrade_ytm_thumbnail_url("https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj"),
+            "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj"
+        );
+        assert_eq!(
+            upgrade_ytm_thumbnail_url("https://yt3.googleusercontent.com/thumb120"),
+            "https://yt3.googleusercontent.com/thumb120"
+        );
+        assert_eq!(
+            upgrade_ytm_thumbnail_url("https://i.ytimg.com/vi/x/hqdefault.jpg"),
+            "https://i.ytimg.com/vi/x/hqdefault.jpg"
+        );
     }
 }

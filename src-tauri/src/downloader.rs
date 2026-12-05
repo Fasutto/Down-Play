@@ -75,6 +75,7 @@ pub struct DownloadOptions {
     pub custom_title: Option<String>,
     pub sponsor_block: Option<String>,
     pub cookies_browser: Option<String>,
+    pub cookies_file: Option<String>,
     pub clip_start: Option<f64>,
     pub clip_end: Option<f64>,
     pub split_chapters: Option<bool>,
@@ -228,7 +229,8 @@ pub fn extract_or_get_cached_thumbnail(
     media_path.to_string_lossy().hash(&mut hasher);
     size_bytes.hash(&mut hasher);
     created_at.hash(&mut hasher);
-    let key = format!("thumb_{:016x}", hasher.finish());
+    let prefix = if is_video { "thumb" } else { "thumb_a2" };
+    let key = format!("{prefix}_{:016x}", hasher.finish());
 
     let jpg_path = cache_dir.join(format!("{key}.jpg"));
     if jpg_path.is_file() {
@@ -252,7 +254,7 @@ pub fn extract_or_get_cached_thumbnail(
     }
     cmd.arg("-i")
         .arg(media_path)
-        .args(["-an", "-frames:v", "1", "-vf", "scale='min(480,iw)':-2", "-q:v", "5"])
+        .args(["-an", "-frames:v", "1", "-vf", if is_video { "scale='min(480,iw)':-2" } else { "scale='min(1600,iw)':-2" }, "-q:v", if is_video { "5" } else { "2" }])
         .arg(&jpg_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -269,6 +271,106 @@ pub fn extract_or_get_cached_thumbnail(
     }
 
     let _ = std::fs::write(miss_marker, b"");
+    None
+}
+
+/// Builds (and caches) a lightweight still-image MP4 wrapping an audio file so native `<video>` PiP
+/// has a finite-duration video track with seeking support.
+pub fn prepare_or_get_cached_audio_pip_video(
+    ffmpeg: Option<&Path>,
+    media_path: &Path,
+    cache_dir: &Path,
+    size_bytes: u64,
+    created_at: u64,
+) -> Option<PathBuf> {
+    let mut hasher = DefaultHasher::new();
+    media_path.to_string_lossy().hash(&mut hasher);
+    size_bytes.hash(&mut hasher);
+    created_at.hash(&mut hasher);
+    let key = format!("pip_v1_{:016x}", hasher.finish());
+
+    let mp4_path = cache_dir.join(format!("{key}.mp4"));
+    if mp4_path.is_file() {
+        if let Ok(meta) = mp4_path.metadata() {
+            if meta.len() > 0 {
+                return Some(mp4_path);
+            }
+        }
+    }
+
+    let ffmpeg_bin = ffmpeg?;
+    let parent = media_path.parent();
+    let stem = media_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let mut cover_path: Option<PathBuf> = None;
+    if let Some(dir) = parent {
+        for ext in ["jpg", "jpeg", "png", "webp"] {
+            let cand = dir.join(format!("{stem}.{ext}"));
+            if cand.is_file() {
+                cover_path = Some(cand);
+                break;
+            }
+        }
+    }
+    if cover_path.is_none() {
+        cover_path = extract_or_get_cached_thumbnail(
+            Some(ffmpeg_bin),
+            media_path,
+            cache_dir,
+            false,
+            size_bytes,
+            created_at,
+        );
+    }
+
+    let tmp_path = cache_dir.join(format!("{key}.tmp.mp4"));
+    let mut cmd = new_std_command(ffmpeg_bin);
+    cmd.arg("-y").arg("-loglevel").arg("error");
+    if let Some(ref cover) = cover_path {
+        cmd.args(["-loop", "1", "-framerate", "0.5", "-i"]).arg(cover);
+    } else {
+        cmd.args(["-f", "lavfi", "-i", "color=c=#0b0d14:s=480x480:r=0.5"]);
+    }
+    cmd.arg("-i").arg(media_path);
+
+    let ext_lower = media_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext_lower == "mp3" || ext_lower == "m4a" {
+        cmd.args(["-c:a", "copy"]);
+    } else {
+        cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+    }
+
+    cmd.args([
+        "-map", "0:v:0",
+        "-map", "1:a:0",
+        "-vf", "scale='min(480,iw)':-2,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        "-c:v", "libx264",
+        "-preset", "ultrafast",
+        "-tune", "stillimage",
+        "-r", "0.5",
+        "-g", "1",
+        "-pix_fmt", "yuv420p",
+        "-shortest",
+        "-movflags", "+faststart",
+    ])
+    .arg(&tmp_path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+
+    if let Ok(status) = cmd.status() {
+        if status.success() && tmp_path.is_file() {
+            if let Ok(meta) = tmp_path.metadata() {
+                if meta.len() > 0 && std::fs::rename(&tmp_path, &mp4_path).is_ok() {
+                    return Some(mp4_path);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp_path);
     None
 }
 
@@ -678,6 +780,57 @@ pub fn validate_sponsorblock_mode(mode: &str) -> Option<&'static str> {
     }
 }
 
+/// Enables Node.js as a `yt-dlp` JS runtime when `node` is installed in PATH.
+pub fn append_js_runtime_args(args: &mut Vec<String>) {
+    let exe = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
+    if let Some(node_path) = find_in_system_path(exe) {
+        args.push("--js-runtimes".into());
+        args.push(format!("node:{}", node_path.to_string_lossy()));
+    }
+}
+
+/// Validates a Netscape `cookies.txt` file path for `--cookies`.
+pub fn validate_cookies_file(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    let is_txt = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("txt"))
+        .unwrap_or(false);
+    if is_txt && path.is_file() {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Appends `--cookies <file>` (preferred) or `--cookies-from-browser <browser>` when valid.
+/// Returns `true` if any cookie argument was added.
+pub fn append_cookie_args(
+    args: &mut Vec<String>,
+    cookies_file: Option<&str>,
+    cookies_browser: Option<&str>,
+) -> bool {
+    if let Some(file) = cookies_file.and_then(validate_cookies_file) {
+        args.push("--cookies".into());
+        args.push(file);
+        return true;
+    }
+    if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
+        args.push("--cookies-from-browser".into());
+        args.push(browser.into());
+        return true;
+    }
+    false
+}
+
 /// Validates a browser name for `--cookies-from-browser` against a strict allowlist.
 pub fn validate_cookies_browser(browser: &str) -> Option<&'static str> {
     match browser.trim().to_ascii_lowercase().as_str() {
@@ -753,6 +906,7 @@ pub async fn fetch_info(
     url: &str,
     no_playlist: bool,
     cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
 ) -> Result<VideoMetadata, String> {
     let clean_url = validate_http_url(url)?;
     let _read_guard = yt_dlp_lock().read().await;
@@ -768,11 +922,11 @@ pub async fn fetch_info(
         "--no-warnings".to_string(),
         playlist_flag.to_string(),
     ];
-    let has_cookies = cookies_browser.and_then(validate_cookies_browser).is_some();
-    if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
-        args.push("--cookies-from-browser".to_string());
-        args.push(browser.to_string());
-    }
+    let has_browser_cookies =
+        cookies_file.and_then(validate_cookies_file).is_none()
+            && cookies_browser.and_then(validate_cookies_browser).is_some();
+    append_cookie_args(&mut args, cookies_file, cookies_browser);
+    append_js_runtime_args(&mut args);
     args.push("--".to_string());
     args.push(clean_url);
 
@@ -782,7 +936,7 @@ pub async fn fetch_info(
         .await
         .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
 
-    if !output.status.success() && has_cookies {
+    if !output.status.success() && has_browser_cookies {
         let stderr = String::from_utf8_lossy(&output.stderr);
         if is_cookie_db_lock_error(&stderr) {
             let fallback_args = strip_cookies_args(&args);
@@ -945,6 +1099,9 @@ pub fn parse_track_meta_line(line: &str) -> Option<ParsedTrackMeta> {
         artist_raw.to_string()
     } else if is_meaningful_meta_field(channel) {
         channel.trim_end_matches(" - Topic").trim().to_string()
+    } else if resolved_track.contains(" - ") {
+        let (_t, a) = crate::lyrics::infer_track_artist_from_stem(&resolved_track);
+        a
     } else {
         String::new()
     };
@@ -1099,6 +1256,16 @@ pub fn parse_progress_line(line: &str) -> Option<ParsedProgress> {
     None
 }
 
+fn parse_final_filepath_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("DOWNPLAY_FILEPATH:")?;
+    let trimmed = rest.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 fn parse_destination_path(line: &str) -> Option<String> {
     let prefixes = [
         "[download] Destination: ",
@@ -1156,25 +1323,24 @@ fn resolve_unique_output_template(
     url: &str,
     is_audio: bool,
     cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
 ) -> String {
-    let mut probe_args = vec![
-        "--no-warnings",
-        "--no-playlist",
-        "--windows-filenames",
-        "--restrict-filenames",
-        "--trim-filenames",
-        "150",
-        "--get-filename",
-        "-o",
-        template,
+    let mut probe_args: Vec<String> = vec![
+        "--no-warnings".into(),
+        "--no-playlist".into(),
+        "--windows-filenames".into(),
+        "--trim-filenames".into(),
+        "150".into(),
+        "--get-filename".into(),
+        "-o".into(),
+        template.into(),
     ];
-    if let Some(browser) = cookies_browser {
-        probe_args.extend(["--cookies-from-browser", browser]);
-    }
+    append_cookie_args(&mut probe_args, cookies_file, cookies_browser);
+    append_js_runtime_args(&mut probe_args);
     if is_audio {
-        probe_args.extend(["-x", "--audio-format", "mp3"]);
+        probe_args.extend(["-x".into(), "--audio-format".into(), "mp3".into()]);
     }
-    probe_args.extend(["--", url]);
+    probe_args.extend(["--".into(), url.into()]);
 
     let Ok(out) = new_std_command(yt_dlp)
         .args(&probe_args)
@@ -1280,6 +1446,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .cookies_browser
             .as_deref()
             .and_then(validate_cookies_browser);
+        let valid_cookies_file = options
+            .cookies_file
+            .as_deref()
+            .and_then(validate_cookies_file);
 
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
@@ -1310,6 +1480,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 &clean_url,
                 is_audio,
                 valid_cookies_browser,
+                valid_cookies_file.as_deref(),
             )
         };
 
@@ -1322,17 +1493,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "--progress-template".into(),
             PROGRESS_TEMPLATE.into(),
             "--no-simulate".into(),
+            "--no-quiet".into(),
             "--print".into(),
             META_PRINT_TEMPLATE.into(),
+            "--print".into(),
+            "after_move:DOWNPLAY_FILEPATH:%(filepath)s".into(),
             "--no-playlist".into(),
             "--concurrent-fragments".into(),
             "4".into(),
             "--windows-filenames".into(),
         ];
-        if let Some(browser) = valid_cookies_browser {
-            args.push("--cookies-from-browser".into());
-            args.push(browser.into());
-        }
+        append_cookie_args(&mut args, valid_cookies_file.as_deref(), valid_cookies_browser);
+        append_js_runtime_args(&mut args);
         if let Some(sb_cats) = options
             .sponsor_block
             .as_deref()
@@ -1340,9 +1512,6 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         {
             args.push("--sponsorblock-remove".into());
             args.push(sb_cats.into());
-        }
-        if custom_stem.is_none() {
-            args.push("--restrict-filenames".into());
         }
         args.extend([
             "--trim-filenames".into(),
@@ -1380,6 +1549,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         if options.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".into());
             args.push("--embed-thumbnail".into());
+            args.push("--convert-thumbnails".into());
+            args.push("jpg".into());
+            args.push("--ppa".into());
+            args.push("ThumbnailsConvertor+ffmpeg_o:-q:v 2".into());
         }
 
         if options.format == "audio" {
@@ -1418,8 +1591,9 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         args.push("--".into());
         let yt_dlp_for_lyrics = yt_dlp.clone();
         let url_for_lyrics = clean_url.clone();
-        let has_cookies_browser = valid_cookies_browser.is_some();
+        let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
         let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
+        let cookies_file_for_lyrics = valid_cookies_file.clone();
         args.push(clean_url);
 
         let app_clone = app.clone();
@@ -1444,7 +1618,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             }
 
             let mut current_args = args;
-            let mut used_cookies = has_cookies_browser;
+            let mut used_cookies = has_browser_cookies;
 
             for attempt in 0..2 {
                 if attempt == 1
@@ -1509,6 +1683,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 });
 
                 let mut last_file_path = String::new();
+                let mut printed_file_path = String::new();
                 let mut stream_pass: u32 = 0;
                 let mut max_progress: f64 = 0.0;
                 let mut parsed_meta: Option<ParsedTrackMeta> = None;
@@ -1516,6 +1691,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     for line in StdBufReader::new(so).lines().map_while(Result::ok) {
                         if let Some(meta) = parse_track_meta_line(&line) {
                             parsed_meta = Some(meta);
+                            continue;
+                        }
+                        if let Some(fp) = parse_final_filepath_line(&line) {
+                            printed_file_path = fp;
                             continue;
                         }
                         if line.starts_with("[download] Destination: ") {
@@ -1596,15 +1775,15 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
                 match status {
                     Ok(s) if s.success() => {
-                        let mut final_path = last_file_path;
-                        let p = Path::new(&final_path);
-                        if final_path.is_empty() || !p.exists() || p.is_dir() {
-                            if let Some(newest) = find_newest_media_file(&output_dir_clone) {
-                                final_path = newest;
-                            } else {
-                                final_path = output_dir_clone;
-                            }
-                        }
+                        let final_path = if !printed_file_path.is_empty() && Path::new(&printed_file_path).is_file() {
+                            printed_file_path
+                        } else if !last_file_path.is_empty() && Path::new(&last_file_path).is_file() {
+                            last_file_path
+                        } else if let Some(newest) = find_newest_media_file(&output_dir_clone) {
+                            newest
+                        } else {
+                            output_dir_clone
+                        };
                         let is_music =
                             is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
                         return Some((final_path, parsed_meta, is_music, used_cookies));
@@ -1659,7 +1838,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 });
                 let saved_lrc = if !meta.track.trim().is_empty() {
                     tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
+                        std::time::Duration::from_secs(12),
                         crate::lyrics::save_auto_lyrics_for_file(
                             Path::new(&final_path),
                             &meta.track,
@@ -1686,6 +1865,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             Path::new(&final_path),
                             &url_for_lyrics,
                             caption_cookies,
+                            cookies_file_for_lyrics.as_deref(),
                         ),
                     )
                     .await;

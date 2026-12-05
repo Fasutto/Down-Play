@@ -124,6 +124,7 @@ export interface AppSettings {
   resumePlayback?: ResumePlaybackMode;
   sponsorBlock?: SponsorBlockMode;
   cookiesBrowser?: CookiesBrowser;
+  cookiesFile?: string;
   spotifyClientId?: string;
   spotifyClientSecret?: string;
 }

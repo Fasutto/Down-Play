@@ -26,13 +26,14 @@ interface PlaylistImportModalProps {
   isOpen: boolean;
   initialUrl?: string;
   cookiesBrowser?: string;
+  cookiesFile?: string;
   spotifyClientId?: string;
   spotifyClientSecret?: string;
   defaultQuality?: VideoQuality;
   defaultCodec?: VideoCodec;
   onClose: () => void;
   onConfirmDownload: (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
     format: DownloadFormat;
     quality: VideoQuality;
     codec: VideoCodec;
@@ -52,6 +53,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   isOpen,
   initialUrl = '',
   cookiesBrowser,
+  cookiesFile,
   spotifyClientId,
   spotifyClientSecret,
   defaultQuality = 'best',
@@ -146,7 +148,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               });
             }
           },
-          { cookiesBrowser, signal: controller.signal }
+          { cookiesBrowser, cookiesFile, signal: controller.signal }
         );
         if (activeSessionRef.current === sessionId && Array.isArray(finalList)) {
           if (finalList.length > 0) {
@@ -184,7 +186,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         }
       }
     },
-    [cookiesBrowser, stopActiveMatching, t.importModal]
+    [cookiesBrowser, cookiesFile, stopActiveMatching, t.importModal]
   );
 
   const handleLoadUrl = useCallback(
@@ -280,7 +282,9 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         url: m.matched!.url,
         title: m.matched!.title,
         thumbnail: m.matched!.thumbnail || m.source.coverUrl,
-        duration: m.matched!.duration ?? m.source.durationSecs
+        duration: m.matched!.duration ?? m.source.durationSecs,
+        format: (matchMode === 'video' && m.matchMode !== 'audio-fallback' ? 'video' : 'audio') as DownloadFormat,
+        channel: m.source.artist || m.matched!.uploader
       }));
     if (entries.length === 0) return;
 

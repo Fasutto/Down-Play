@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, KeyRound } from 'lucide-react';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, KeyRound, X } from 'lucide-react';
 import { AppSettings, CookiesBrowser, Language, PlatformType, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
@@ -50,6 +50,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const resumePlayback: ResumePlaybackMode = settings.resumePlayback ?? 'non-music';
   const sponsorBlock: SponsorBlockMode = settings.sponsorBlock ?? 'off';
   const cookiesBrowser: CookiesBrowser = settings.cookiesBrowser ?? 'none';
+  const cookiesFile: string = settings.cookiesFile ?? '';
   const spotifyClientId = settings.spotifyClientId || '';
   const spotifyClientSecret = settings.spotifyClientSecret || '';
 
@@ -303,10 +304,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <option value="none" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserNone}</option>
             <option value="chrome" className="bg-[#12141c] text-white">Chrome</option>
             <option value="edge" className="bg-[#12141c] text-white">Edge</option>
-            <option value="firefox" className="bg-[#12141c] text-white">Firefox</option>
+            <option value="firefox" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserFirefoxRecommended}</option>
             <option value="brave" className="bg-[#12141c] text-white">Brave</option>
             <option value="opera" className="bg-[#12141c] text-white">Opera</option>
           </select>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+          <div className="flex items-start gap-2.5">
+            <Cookie className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <div className="text-xs font-semibold">{t.settings.cookiesFileTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.cookiesFileSubtitle}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={cookiesFile}
+              onChange={(e) => savePatch({ cookiesFile: e.target.value })}
+              placeholder={t.settings.cookiesFilePlaceholder}
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const picked = await PlatformService.pickCookiesFile(t.settings.cookiesFileTitle);
+                if (picked) savePatch({ cookiesFile: picked });
+              }}
+              className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium whitespace-nowrap transition-colors"
+            >
+              {t.settings.cookiesFilePickBtn}
+            </button>
+            {cookiesFile && (
+              <button
+                type="button"
+                onClick={() => savePatch({ cookiesFile: '' })}
+                title={t.common.close}
+                aria-label={t.common.close}
+                className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">

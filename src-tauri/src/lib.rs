@@ -32,12 +32,14 @@ async fn get_video_info(
     url: String,
     no_playlist: Option<bool>,
     cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 ) -> Result<VideoMetadata, String> {
     downloader::fetch_info(
         &app,
         &url,
         no_playlist.unwrap_or(false),
         cookies_browser.as_deref(),
+        cookies_file.as_deref(),
     )
     .await
 }
@@ -289,7 +291,167 @@ fn find_sidecar_media(file_path: String) -> Result<SidecarMediaInfo, String> {
 }
 
 #[tauri::command]
+async fn prepare_audio_pip_video(app: AppHandle, file_path: String) -> Result<Option<String>, String> {
+    let raw = Path::new(&file_path);
+    if !media_protocol::is_allowed_media_ext(raw) {
+        return Err("Tipo de archivo no permitido.".to_string());
+    }
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(raw) else {
+        return Err("El archivo está fuera de las carpetas multimedia autorizadas o no existe.".to_string());
+    };
+    if !canonical.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("thumbs");
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let _ = media_protocol::register_trusted_internal_root(&cache_dir);
+    let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
+    let meta = canonical.metadata().map_err(|e| e.to_string())?;
+    let size_bytes = meta.len();
+    let created_at = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let out = tokio::task::spawn_blocking(move || {
+        downloader::prepare_or_get_cached_audio_pip_video(
+            ffmpeg.as_deref(),
+            &canonical,
+            &cache_dir,
+            size_bytes,
+            created_at,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(out.map(|p| media_protocol::to_local_media_url(&p)))
+}
+
+fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let raw_str = path.to_string_lossy();
+        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
+        let status = std::process::Command::new("powershell.exe")
+            .creation_flags(0x0800_0000)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            ])
+            .env("DOWNPLAY_TRASH_PATH", clean_str)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("No se pudo mover a la papelera: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("No se pudo mover el archivo a la papelera.".to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_file(path).map_err(|e| format!("No se pudo eliminar el archivo: {e}"))
+    }
+}
+
+fn move_dir_to_recycle_bin(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let raw_str = path.to_string_lossy();
+        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
+        let status = std::process::Command::new("powershell.exe")
+            .creation_flags(0x0800_0000)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            ])
+            .env("DOWNPLAY_TRASH_PATH", clean_str)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("No se pudo mover la carpeta a la papelera: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("No se pudo mover la carpeta a la papelera.".to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_dir_all(path).map_err(|e| format!("No se pudo eliminar la carpeta: {e}"))
+    }
+}
+
+#[tauri::command]
+fn delete_media_file(file_path: String) -> Result<(), String> {
+    let raw = Path::new(&file_path);
+    if !media_protocol::is_allowed_media_ext(raw) {
+        return Err("Tipo de archivo no permitido.".to_string());
+    }
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(raw) else {
+        return Err("El archivo está fuera de las carpetas multimedia autorizadas o no existe.".to_string());
+    };
+    if !canonical.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    move_to_recycle_bin(&canonical)?;
+    let lrc = canonical.with_extension("lrc");
+    if lrc.is_file() {
+        let _ = move_to_recycle_bin(&lrc);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_media_folder(folder_path: String) -> Result<(), String> {
+    let raw = Path::new(&folder_path);
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(raw) else {
+        return Err("La carpeta está fuera de las rutas multimedia autorizadas o no existe.".to_string());
+    };
+    if !canonical.is_dir() {
+        return Err("La carpeta no existe.".to_string());
+    }
+    // Safety: only allow deleting subfolders inside an authorized root, never the root itself
+    let has_allowed_parent = canonical
+        .parent()
+        .and_then(media_protocol::canonicalize_within_allowed_roots)
+        .is_some();
+    if !has_allowed_parent {
+        return Err("No se puede eliminar la carpeta raíz de descargas.".to_string());
+    }
+    move_dir_to_recycle_bin(&canonical)
+}
+
+#[tauri::command]
+fn focus_main_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_always_on_top(true);
+        let _ = win.set_focus();
+        let _ = win.set_always_on_top(false);
+    }
+}
+
+#[tauri::command]
 async fn fetch_lyrics_for_file(
+    app: tauri::AppHandle,
     file_path: String,
     track: Option<String>,
     artist: Option<String>,
@@ -313,21 +475,34 @@ async fn fetch_lyrics_for_file(
             .and_then(|s| s.to_str())
             .unwrap_or_default(),
     );
-    let resolved_track = track
+    let mut resolved_track = track
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or(fallback_track);
-    let resolved_artist = artist
+    let mut resolved_artist = artist
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or(fallback_artist);
+
+    if resolved_artist.is_empty() {
+        if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
+            if let Some((tag_title, tag_artist)) = lyrics::read_embedded_audio_tags(&ffmpeg, &canonical) {
+                if let Some(a) = tag_artist {
+                    resolved_artist = a;
+                }
+                if let Some(t) = tag_title {
+                    resolved_track = t;
+                }
+            }
+        }
+    }
 
     if resolved_track.is_empty() {
         return Ok(None);
     }
 
     let saved = tokio::time::timeout(
-        std::time::Duration::from_secs(6),
+        std::time::Duration::from_secs(12),
         lyrics::save_auto_lyrics_for_file(&canonical, &resolved_track, &resolved_artist, duration),
     )
     .await
@@ -366,6 +541,7 @@ async fn match_imported_tracks(
     mode: String,
     session_id: String,
     cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 ) -> Result<Vec<playlist_import::MatchedTrack>, String> {
     let _read_guard = downloader::yt_dlp_lock().read().await;
     let yt_dlp = downloader::resolve_binary_path(&app, "yt-dlp")
@@ -379,6 +555,7 @@ async fn match_imported_tracks(
         &mode,
         session_id,
         cookies_browser,
+        cookies_file,
         move |completed, total, item| {
             let _ = app_clone.emit(
                 "import-match-progress",
@@ -418,6 +595,10 @@ pub fn run() {
             open_media_file,
             find_sidecar_media,
             fetch_lyrics_for_file,
+            delete_media_file,
+            delete_media_folder,
+            focus_main_window,
+            prepare_audio_pip_video,
             import_external_playlist,
             parse_playlist_text,
             match_imported_tracks,

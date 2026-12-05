@@ -64,7 +64,7 @@ interface AnalyzerViewProps {
     outputSubdir?: string;
   }) => void;
   onAddPlaylistDownloads: (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -78,6 +78,7 @@ interface AnalyzerViewProps {
     codec: VideoCodec;
   }) => void;
   cookiesBrowser?: string;
+  cookiesFile?: string;
   spotifyClientId?: string;
   spotifyClientSecret?: string;
   downloadPath: string;
@@ -101,6 +102,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   onAddPlaylistDownloads,
   onAddBatchDownloads,
   cookiesBrowser,
+  cookiesFile,
   spotifyClientId,
   spotifyClientSecret,
   downloadPath,
@@ -1018,6 +1020,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         isOpen={showImportModal}
         initialUrl={importInitialUrl}
         cookiesBrowser={cookiesBrowser}
+        cookiesFile={cookiesFile}
         spotifyClientId={spotifyClientId}
         spotifyClientSecret={spotifyClientSecret}
         defaultQuality={activeQuality}

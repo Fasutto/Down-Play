@@ -200,7 +200,7 @@ export class PlatformService {
   public static async fetchVideoInfo(
     url: string,
     serverUrl?: string,
-    options?: { noPlaylist?: boolean; cookiesBrowser?: string }
+    options?: { noPlaylist?: boolean; cookiesBrowser?: string; cookiesFile?: string }
   ): Promise<VideoMetadata> {
     const noPlaylist = options?.noPlaylist ?? false;
     const cookiesBrowser =
@@ -242,6 +242,7 @@ export class PlatformService {
       embedMetadata?: boolean;
       sponsorBlock?: string;
       cookiesBrowser?: string;
+      cookiesFile?: string;
     },
     onCancelled?: () => void
   ): Promise<void> {
@@ -381,6 +382,85 @@ export class PlatformService {
     }
 
     await this.shareOrOpenFile(filePath);
+  }
+
+  public static async focusAppWindow(): Promise<void> {
+    if (isTauri()) {
+      await invoke('focus_main_window').catch(() => {});
+      return;
+    }
+    try {
+      window.focus();
+    } catch {
+      // ignore
+    }
+  }
+
+  public static async prepareAudioPipVideo(filePath: string): Promise<string | null> {
+    if (isTauri()) {
+      try {
+        return await invoke<string | null>('prepare_audio_pip_video', { filePath });
+      } catch {
+        return null;
+      }
+    }
+    try {
+      const res = await fetch('/api/audio-pip-video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: filePath })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data?.url || null;
+    } catch {
+      return null;
+    }
+  }
+
+  public static async deleteMediaFolder(folderPath: string): Promise<void> {
+    if (isTauri()) {
+      await invoke('delete_media_folder', { folderPath });
+      return;
+    }
+    const res = await fetch('/api/delete-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: folderPath })
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => '');
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+  }
+
+  public static async deleteMediaFile(filePath: string): Promise<void> {
+    if (isTauri()) {
+      await invoke('delete_media_file', { filePath });
+      return;
+    }
+    const res = await fetch('/api/delete-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath })
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => '');
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+  }
+
+  public static async pickCookiesFile(dialogTitle = 'Seleccionar cookies.txt'): Promise<string | null> {
+    if (isTauri()) {
+      const selected = await openDialog({
+        directory: false,
+        multiple: false,
+        title: dialogTitle,
+        filters: [{ name: 'Cookies (.txt)', extensions: ['txt'] }]
+      });
+      return typeof selected === 'string' ? selected : null;
+    }
+    return null;
   }
 
   public static async pickDownloadFolder(dialogTitle = 'Seleccionar carpeta de descargas'): Promise<string | null> {
@@ -555,7 +635,7 @@ export class PlatformService {
     mode: 'audio' | 'video',
     sessionId: string,
     onProgress: (ev: MatchProgressEvent) => void,
-    options?: { cookiesBrowser?: string; signal?: AbortSignal }
+    options?: { cookiesBrowser?: string; cookiesFile?: string; signal?: AbortSignal }
   ): Promise<MatchedTrack[]> {
     if (this.getPlatform() === 'tauri') {
       const unlisten = await listen<MatchProgressEvent>('import-match-progress', (e) => {
@@ -568,7 +648,8 @@ export class PlatformService {
           tracks,
           mode,
           sessionId,
-          cookiesBrowser: options?.cookiesBrowser
+          cookiesBrowser: options?.cookiesBrowser,
+          cookiesFile: options?.cookiesFile?.trim() || undefined
         });
       } finally {
         unlisten();

@@ -9,6 +9,8 @@ import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
 import { AudioPlayerBar, RepeatMode } from './components/AudioPlayerBar';
 import { ResumePromptBridge } from './components/CustomVideoPlayer';
+import { LyricsStage } from './components/LyricsStage';
+import { useSyncedLyrics } from './hooks/useSyncedLyrics';
 import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './services/platform';
 import { DownloadEmaTracker } from './utils/downloadEma';
 import { saveMediaIsMusic } from './utils/playbackProgress';
@@ -53,19 +55,22 @@ function loadPersistedQueue(): DownloadTask[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.slice(0, 200).map((item: DownloadTask) => {
-      if (item.status === 'downloading') {
-        return {
-          ...item,
-          status: 'pending',
-          progress: 0,
-          speed: undefined,
-          eta: undefined,
-          stage: undefined
-        };
-      }
-      return item;
-    });
+    return parsed
+      .slice(0, 200)
+      .filter((item: DownloadTask) => item.status !== 'completed')
+      .map((item: DownloadTask) => {
+        if (item.status === 'downloading') {
+          return {
+            ...item,
+            status: 'pending',
+            progress: 0,
+            speed: undefined,
+            eta: undefined,
+            stage: undefined
+          };
+        }
+        return item;
+      });
   } catch {
     return [];
   }
@@ -115,6 +120,29 @@ export const App: React.FC = () => {
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [resumeBridge, setResumeBridge] = useState<ResumePromptBridge | null>(null);
   const sharedVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [selectedLibraryPlaylist, setSelectedLibraryPlaylist] = useState<string | null>(null);
+  const [selectedLibraryCustomId, setSelectedLibraryCustomId] = useState<string | null>(null);
+  const lyricsStageRef = useRef<HTMLDivElement | null>(null);
+  const lyricsActive =
+    lyricsOpen &&
+    Boolean(playbackSession) &&
+    playbackSession?.viewMode === 'bar' &&
+    playbackSession?.task.format === 'audio';
+  const syncedLyrics = useSyncedLyrics({
+    task: playbackSession?.task ?? null,
+    videoRef: sharedVideoRef,
+    enabled: lyricsActive
+  });
+  const closeLyrics = useCallback(() => {
+    if (lyricsStageRef.current && document.fullscreenElement === lyricsStageRef.current) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    setLyricsOpen(false);
+  }, []);
+  useEffect(() => {
+    if (!playbackSession || playbackSession.task.format !== 'audio') closeLyrics();
+  }, [playbackSession, closeLyrics]);
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -210,6 +238,48 @@ export const App: React.FC = () => {
       // ignore quota errors
     }
   }, [queuePersistenceSignature]);
+
+  useEffect(() => {
+    const flushPendingOnly = () => {
+      try {
+        const remaining = tasksRef.current
+          .filter((t) => t.status !== 'completed')
+          .slice(0, 200)
+          .map((t) => ({
+            id: t.id,
+            url: t.url,
+            title: t.title,
+            thumbnail: t.thumbnail,
+            format: t.format,
+            quality: t.quality,
+            qualityLabel: t.qualityLabel,
+            codec: t.codec,
+            outputSubdir: t.outputSubdir,
+            customTitle: t.customTitle,
+            folderName: t.folderName,
+            duration: t.duration,
+            clipStart: t.clipStart,
+            clipEnd: t.clipEnd,
+            splitChapters: t.splitChapters,
+            totalBytes: t.totalBytes,
+            status: t.status === 'downloading' ? 'pending' : t.status,
+            progress: 0,
+            filePath: t.filePath,
+            error: t.error,
+            createdAt: t.createdAt
+          }));
+        localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(remaining));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('beforeunload', flushPendingOnly);
+    window.addEventListener('pagehide', flushPendingOnly);
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingOnly);
+      window.removeEventListener('pagehide', flushPendingOnly);
+    };
+  }, []);
 
   const applyTaskProgress = useCallback((payload: DownloadProgressEvent) => {
     const existingTask = tasksRef.current.find((t) => t.id === payload.taskId);
@@ -373,7 +443,8 @@ export const App: React.FC = () => {
     try {
       const data = await PlatformService.fetchVideoInfo(url, settings.serverUrl, {
         ...options,
-        cookiesBrowser: settingsRef.current.cookiesBrowser
+        cookiesBrowser: settingsRef.current.cookiesBrowser,
+        cookiesFile: settingsRef.current.cookiesFile
       });
       setMetadata(data);
       setCustomTitle(data.title);
@@ -573,7 +644,7 @@ export const App: React.FC = () => {
   };
 
   const handleAddPlaylistDownloads = (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -582,22 +653,26 @@ export const App: React.FC = () => {
   }) => {
     if (options.entries.length === 0) return;
     const baseTime = Date.now();
-    const newTasks: DownloadTask[] = options.entries.map((entry, idx) => ({
-      id: `${baseTime}_${idx}_${Math.random().toString(36).slice(2, 9)}`,
-      url: entry.url,
-      title: entry.title,
-      thumbnail: entry.thumbnail || '',
-      duration: entry.duration,
-      format: options.format,
-      quality: options.quality,
-      qualityLabel: options.qualityLabel,
-      codec: options.codec,
-      outputSubdir: options.outputSubdir,
-      folderName: options.outputSubdir,
-      status: 'pending',
-      progress: 0,
-      createdAt: baseTime + idx
-    }));
+    const newTasks: DownloadTask[] = options.entries.map((entry, idx) => {
+      const entryFormat = entry.format ?? options.format;
+      return {
+        id: `${baseTime}_${idx}_${Math.random().toString(36).slice(2, 9)}`,
+        url: entry.url,
+        title: entry.title,
+        thumbnail: entry.thumbnail || '',
+        duration: entry.duration,
+        channel: entry.channel,
+        format: entryFormat,
+        quality: entryFormat === 'audio' ? 'best' : options.quality,
+        qualityLabel: entryFormat === 'audio' ? undefined : options.qualityLabel,
+        codec: options.codec,
+        outputSubdir: options.outputSubdir,
+        folderName: options.outputSubdir,
+        status: 'pending',
+        progress: 0,
+        createdAt: baseTime + idx
+      };
+    });
 
     setTasks((prev) => [...newTasks.reverse(), ...prev]);
     const liveT = translations[settingsRef.current.language || 'es'];
@@ -822,7 +897,10 @@ export const App: React.FC = () => {
           {/* Navigation Sidebar */}
           <Sidebar
             currentTab={currentTab}
-            onSelectTab={setCurrentTab}
+            onSelectTab={(tab) => {
+              setCurrentTab(tab);
+              if (lyricsOpen) closeLyrics();
+            }}
             queueCount={pendingCount}
             theme={activeThemeMode}
             onToggleTheme={handleToggleTheme}
@@ -830,6 +908,7 @@ export const App: React.FC = () => {
           />
 
           {/* Dynamic Viewport Container */}
+          <div className="flex-1 relative overflow-hidden flex flex-col">
           <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 relative">
             <div className="max-w-6xl mx-auto">
               {currentTab === 'analyzer' && (
@@ -842,6 +921,7 @@ export const App: React.FC = () => {
                   onAddPlaylistDownloads={handleAddPlaylistDownloads}
                   onAddBatchDownloads={handleAddBatchDownloads}
                   cookiesBrowser={settings.cookiesBrowser}
+                  cookiesFile={settings.cookiesFile}
                   spotifyClientId={settings.spotifyClientId}
                   spotifyClientSecret={settings.spotifyClientSecret}
                   downloadPath={settings.downloadPath}
@@ -881,6 +961,27 @@ export const App: React.FC = () => {
                   onPlayMedia={handlePlayMedia}
                   onGoToAnalyzer={() => setCurrentTab('analyzer')}
                   onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
+                  selectedPlaylistFolder={selectedLibraryPlaylist}
+                  onSelectPlaylistFolder={setSelectedLibraryPlaylist}
+                  selectedCustomId={selectedLibraryCustomId}
+                  onSelectCustomId={setSelectedLibraryCustomId}
+                  onFileDeleted={(deletedPath) => {
+                    const norm = deletedPath.replace(/\\/g, '/').toLowerCase();
+                    setTasks((prev) =>
+                      prev.filter((t) => !t.filePath || t.filePath.replace(/\\/g, '/').toLowerCase() !== norm)
+                    );
+                    setPlaybackSession((prev) => {
+                      if (!prev) return null;
+                      const isCurrent = prev.task.filePath?.replace(/\\/g, '/').toLowerCase() === norm;
+                      if (isCurrent) return null;
+                      return {
+                        ...prev,
+                        playlist: prev.playlist.filter(
+                          (t) => !t.filePath || t.filePath.replace(/\\/g, '/').toLowerCase() !== norm
+                        )
+                      };
+                    });
+                  }}
                 />
               )}
 
@@ -900,6 +1001,33 @@ export const App: React.FC = () => {
               {currentTab === 'about' && <AboutView />}
             </div>
           </main>
+          {lyricsActive && playbackSession && (
+            <LyricsStage
+              ref={lyricsStageRef}
+              track={playbackSession.task}
+              lyrics={syncedLyrics}
+              videoRef={sharedVideoRef}
+              resumePromptTime={resumeBridge?.promptTime ?? null}
+              onPrevious={
+                playbackSession.playlist.length > 1
+                  ? () => {
+                      const prev = getAdjacentTask(playbackSession.playlist, playbackSession.task, -1);
+                      if (prev) setPlaybackSession((p) => (p ? { ...p, task: prev, skipResumePrompt: false } : null));
+                    }
+                  : undefined
+              }
+              onNext={
+                playbackSession.playlist.length > 1
+                  ? () => {
+                      const next = getAdjacentTask(playbackSession.playlist, playbackSession.task, 1);
+                      if (next) setPlaybackSession((p) => (p ? { ...p, task: next, skipResumePrompt: false } : null));
+                    }
+                  : undefined
+              }
+              onClose={closeLyrics}
+            />
+          )}
+          </div>
         </div>
 
         {/* Bottom Docked Audio / Minimized Video Control Bar (shares live <video> for 0ms gap) */}
@@ -926,7 +1054,10 @@ export const App: React.FC = () => {
                   : null
               )
             }
-            onMaximize={() =>
+            onMaximize={() => {
+              if (lyricsStageRef.current && document.fullscreenElement === lyricsStageRef.current) {
+                document.exitFullscreen?.().catch(() => {});
+              }
               setPlaybackSession((prev) =>
                 prev
                   ? {
@@ -934,13 +1065,15 @@ export const App: React.FC = () => {
                       viewMode: 'modal'
                     }
                   : null
-              )
-            }
+              );
+            }}
             onClose={() => {
               setResumeBridge(null);
               setPlaybackSession(null);
             }}
             onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
+            lyricsOpen={lyricsOpen}
+            onToggleLyrics={() => (lyricsOpen ? closeLyrics() : setLyricsOpen(true))}
           />
         )}
 
@@ -950,6 +1083,7 @@ export const App: React.FC = () => {
             task={playbackSession.task}
             playlist={playbackSession.playlist}
             isMinimizedToBar={playbackSession.viewMode === 'bar'}
+            initialShowLyrics={lyricsOpen}
             sharedVideoRef={sharedVideoRef}
             skipResumePrompt={playbackSession.skipResumePrompt}
             resumePlayback={settings.resumePlayback ?? 'non-music'}

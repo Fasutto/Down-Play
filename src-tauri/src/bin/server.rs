@@ -2,7 +2,7 @@ use app_lib::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
     enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
     parse_metadata, parse_progress_line, parse_track_meta_line, sanitize_filename,
-    strip_cookies_args, validate_cookies_browser, validate_http_url, validate_speed_limit,
+    append_cookie_args, append_js_runtime_args, strip_cookies_args, validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
     validate_sponsorblock_mode, validate_subtitle_lang,
 };
 use app_lib::lyrics::{
@@ -63,6 +63,7 @@ struct InfoQuery {
     url: Option<String>,
     no_playlist: Option<bool>,
     cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -352,9 +353,6 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             "--no-playlist".to_string(),
             "--windows-filenames".to_string(),
         ];
-        if custom_stem.is_none() {
-            args.push("--restrict-filenames".to_string());
-        }
         args.extend([
             "--trim-filenames".to_string(),
             "150".to_string(),
@@ -409,6 +407,10 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         if req.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".to_string());
             args.push("--embed-thumbnail".to_string());
+            args.push("--convert-thumbnails".to_string());
+            args.push("jpg".to_string());
+            args.push("--ppa".to_string());
+            args.push("ThumbnailsConvertor+ffmpeg_o:-q:v 2".to_string());
         }
 
         if req.format.as_deref() == Some("audio") {
@@ -492,14 +494,14 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                 })
             });
 
-            let mut last_path = String::new();
+            let mut last_path = String::new(); let mut printed_path = String::new();
             let mut stream_pass: u32 = 0;
             let mut max_progress: f64 = 0.0;
             let mut parsed_meta: Option<ParsedTrackMeta> = None;
             if let Some(so) = child.stdout.take() {
                 let mut lines = BufReader::new(so).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(meta) = parse_track_meta_line(&line) {
+                    if let Some(fp) = line.strip_prefix("DOWNPLAY_FILEPATH:") { let t = fp.trim().trim_matches('"'); if !t.is_empty() { printed_path = t.to_string(); } continue; } if let Some(meta) = parse_track_meta_line(&line) {
                         parsed_meta = Some(meta);
                         continue;
                     }
@@ -564,7 +566,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
 
             match status {
                 Ok(s) if s.success() => {
-                    let final_path = if last_path.is_empty() { target_dir } else { last_path };
+                    let final_path = if !printed_path.is_empty() && Path::new(&printed_path).is_file() { printed_path } else if !last_path.is_empty() { last_path } else { target_dir };
                     let is_music = is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
                     if is_audio && Path::new(&final_path).is_file() {
                         let meta = parsed_meta.unwrap_or_else(|| {
@@ -610,6 +612,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                                     Path::new(&final_path),
                                     &url_for_lyrics,
                                     caption_cookies,
+                                    None,
                                 ),
                             )
                             .await;
@@ -708,6 +711,116 @@ fn scan_server_dir(
     }
 }
 
+#[derive(Deserialize)]
+struct DeleteFileRequest {
+    path: String,
+}
+
+fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let raw_str = path.to_string_lossy();
+        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
+        let status = std::process::Command::new("powershell.exe")
+            .creation_flags(0x0800_0000)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            ])
+            .env("DOWNPLAY_TRASH_PATH", clean_str)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("Recycle failed: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Recycle failed".to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_file(path).map_err(|e| format!("Delete failed: {e}"))
+    }
+}
+
+fn move_dir_to_recycle_bin(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let raw_str = path.to_string_lossy();
+        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
+        let status = std::process::Command::new("powershell.exe")
+            .creation_flags(0x0800_0000)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            ])
+            .env("DOWNPLAY_TRASH_PATH", clean_str)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("Recycle failed: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Recycle failed".to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::remove_dir_all(path).map_err(|e| format!("Delete failed: {e}"))
+    }
+}
+
+async fn delete_folder_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoResponse {
+    let raw = Path::new(&req.path);
+    let Some(canonical) = canonicalize_within_allowed_roots(raw) else {
+        return (StatusCode::FORBIDDEN, "Path outside allowed media directories").into_response();
+    };
+    if !canonical.is_dir() {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    let has_allowed_parent = canonical
+        .parent()
+        .and_then(canonicalize_within_allowed_roots)
+        .is_some();
+    if !has_allowed_parent {
+        return (StatusCode::FORBIDDEN, "Cannot delete root folder").into_response();
+    }
+    if let Err(e) = move_dir_to_recycle_bin(&canonical) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoResponse {
+    let raw = Path::new(&req.path);
+    if !is_allowed_media_ext(raw) {
+        return (StatusCode::FORBIDDEN, "Forbidden file type").into_response();
+    }
+    let Some(canonical) = canonicalize_within_allowed_roots(raw) else {
+        return (StatusCode::FORBIDDEN, "Path outside allowed media directories").into_response();
+    };
+    if !canonical.is_file() {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    if let Err(e) = move_to_recycle_bin(&canonical) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
+    let lrc = canonical.with_extension("lrc");
+    if lrc.is_file() {
+        let _ = move_to_recycle_bin(&lrc);
+    }
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
 async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
     let dir_path = q
         .dir
@@ -927,6 +1040,7 @@ struct MatchTracksReq {
     mode: Option<String>,
     session_id: Option<String>,
     cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 }
 
 async fn import_playlist_handler(Json(req): Json<ImportPlaylistReq>) -> Response {
@@ -970,6 +1084,7 @@ async fn match_tracks_handler(Json(req): Json<MatchTracksReq>) -> impl IntoRespo
             &mode,
             session_id,
             req.cookies_browser,
+        req.cookies_file,
             move |completed, total, item| {
                 let payload = MatchProgressPayload {
                     session_id: sid_progress.clone(),
@@ -1036,6 +1151,8 @@ async fn main() {
         .route("/api/info", get(info))
         .route("/api/download", post(download))
         .route("/api/library", get(library))
+        .route("/api/delete-file", post(delete_file_endpoint))
+        .route("/api/delete-folder", post(delete_folder_endpoint))
         .route("/api/stream", get(stream))
         .route("/api/sidecars", get(sidecars))
         .route("/api/lyrics", get(lyrics_for_file))

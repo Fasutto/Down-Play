@@ -144,6 +144,10 @@ export interface TranslationSchema {
     customNewPlaceholder: string;
     customCreate: string;
     customDelete: string;
+    deleteFileTitle: string;
+    deleteFileConfirm: (title: string) => string;
+    deleteFileConfirmBtn: string;
+    deleteFileCancelBtn: string;
     customRename: string;
     customAddTo: string;
     customRemoveFromPlaylist: string;
@@ -193,6 +197,8 @@ export interface TranslationSchema {
     lyricsNotFound: string;
     lyricsFetchBtn: string;
     lyricsClickToSeek: string;
+    lyricsFullscreenTitle: string;
+    lyricsExitFullscreenTitle: string;
   };
   settings: {
     appearanceTitle: string;
@@ -233,6 +239,11 @@ export interface TranslationSchema {
     cookiesBrowserTitle: string;
     cookiesBrowserSubtitle: string;
     cookiesBrowserNone: string;
+    cookiesBrowserFirefoxRecommended: string;
+    cookiesFileTitle: string;
+    cookiesFileSubtitle: string;
+    cookiesFilePlaceholder: string;
+    cookiesFilePickBtn: string;
     spotifyApiTitle: string;
     spotifyApiSubtitle: string;
     spotifyClientIdLabel: string;
@@ -443,6 +454,10 @@ export const translations: Record<Language, TranslationSchema> = {
       customNewPlaceholder: 'Nueva lista...',
       customCreate: 'Crear',
       customDelete: 'Eliminar lista',
+      deleteFileTitle: 'Eliminar archivo',
+      deleteFileConfirm: (title: string) => `¿Mover "${title}" a la papelera de reciclaje?`,
+      deleteFileConfirmBtn: 'Eliminar',
+      deleteFileCancelBtn: 'Cancelar',
       customRename: 'Renombrar lista',
       customAddTo: 'Añadir a lista personalizada',
       customRemoveFromPlaylist: 'Quitar de la lista',
@@ -493,6 +508,8 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsNotFound: 'No se encontró letra sincronizada para esta pista.',
       lyricsFetchBtn: 'Buscar letra',
       lyricsClickToSeek: 'Haz clic en un verso para saltar',
+      lyricsFullscreenTitle: 'Letra en pantalla completa (F)',
+      lyricsExitFullscreenTitle: 'Salir de pantalla completa (Esc)',
     },
     settings: {
       appearanceTitle: 'Apariencia',
@@ -509,7 +526,7 @@ export const translations: Record<Language, TranslationSchema> = {
       languageSpanish: 'Español',
       languageEnglish: 'English',
       resumePlaybackTitle: 'Continuar reproducción',
-      resumePlaybackSubtitle: 'Pregunta si deseas continuar desde donde dejaste un video',
+      resumePlaybackSubtitle: 'Preguntar si continuar desde donde dejaste un video',
       resumeOff: 'Desactivado',
       resumeNonMusic: 'No música',
       resumeOn: 'Activado',
@@ -533,6 +550,11 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesBrowserTitle: 'Cookies del navegador',
       cookiesBrowserSubtitle: 'Usa tu sesión del navegador para videos con restricción o listas privadas',
       cookiesBrowserNone: 'No usar',
+      cookiesBrowserFirefoxRecommended: 'Firefox (Recomendado)',
+      cookiesFileTitle: 'Archivo cookies.txt',
+      cookiesFileSubtitle: 'Alternativa para Edge/Chrome: exporta tus cookies de YouTube y selecciona el archivo .txt',
+      cookiesFilePlaceholder: 'Sin archivo seleccionado',
+      cookiesFilePickBtn: 'Elegir .txt',
       spotifyApiTitle: 'Spotify API (opcional — listas >100 canciones)',
       spotifyApiSubtitle: 'Opcional: usa credenciales gratuitas de developer.spotify.com/dashboard para cargar listas completas.',
       spotifyClientIdLabel: 'Client ID',
@@ -744,6 +766,10 @@ export const translations: Record<Language, TranslationSchema> = {
       customNewPlaceholder: 'New playlist...',
       customCreate: 'Create',
       customDelete: 'Delete playlist',
+      deleteFileTitle: 'Delete file',
+      deleteFileConfirm: (title: string) => `Move "${title}" to the Recycle Bin?`,
+      deleteFileConfirmBtn: 'Delete',
+      deleteFileCancelBtn: 'Cancel',
       customRename: 'Rename playlist',
       customAddTo: 'Add to custom playlist',
       customRemoveFromPlaylist: 'Remove from playlist',
@@ -794,6 +820,8 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsNotFound: 'No synced lyrics found for this track.',
       lyricsFetchBtn: 'Search lyrics',
       lyricsClickToSeek: 'Click any line to seek',
+      lyricsFullscreenTitle: 'Fullscreen lyrics (F)',
+      lyricsExitFullscreenTitle: 'Exit fullscreen (Esc)',
     },
     settings: {
       appearanceTitle: 'Appearance',
@@ -834,6 +862,11 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesBrowserTitle: 'Browser cookies',
       cookiesBrowserSubtitle: 'Use your browser session for age-restricted videos and private playlists',
       cookiesBrowserNone: 'None',
+      cookiesBrowserFirefoxRecommended: 'Firefox (Recommended)',
+      cookiesFileTitle: 'cookies.txt file',
+      cookiesFileSubtitle: 'Alternative for Edge/Chrome: export your YouTube cookies and select the .txt file',
+      cookiesFilePlaceholder: 'No file selected',
+      cookiesFilePickBtn: 'Pick .txt',
       spotifyApiTitle: 'Spotify API (optional — playlists >100 songs)',
       spotifyApiSubtitle: 'Optional: enter free credentials from developer.spotify.com/dashboard to load full Spotify playlists.',
       spotifyClientIdLabel: 'Client ID',

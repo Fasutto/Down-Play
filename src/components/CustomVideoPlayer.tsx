@@ -18,7 +18,8 @@ import {
   SkipForward,
   Music,
   X,
-  Subtitles
+  Subtitles,
+  Mic2
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { ResumePlaybackMode } from '../types';
@@ -32,6 +33,8 @@ import {
   formatResumeTime
 } from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
+import { LyricsStage } from './LyricsStage';
+import { useSyncedLyrics } from '../hooks/useSyncedLyrics';
 
 export interface ResumePromptBridge {
   promptTime: number | null;
@@ -44,9 +47,11 @@ interface CustomVideoPlayerProps {
   src: string;
   filePath?: string;
   title?: string;
+  channel?: string;
   poster?: string;
   mediaKey?: string;
   isAudio?: boolean;
+  initialShowLyrics?: boolean;
   isMinimized?: boolean;
   externalVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
   skipResumePrompt?: boolean;
@@ -83,9 +88,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
   filePath,
   title,
+  channel,
   poster,
   mediaKey,
   isAudio = false,
+  initialShowLyrics = false,
   isMinimized = false,
   externalVideoRef,
   skipResumePrompt = false,
@@ -103,7 +110,28 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const { t } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipStreamRef = useRef<MediaStream | null>(null);
+  const audioPipCacheRef = useRef<Map<string, string>>(new Map());
+  const pendingSwapRef = useRef<{ time: number; play: boolean } | null>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
+  const [audioPipSrc, setAudioPipSrc] = useState<string | null>(null);
+  const [showAudioLyrics, setShowAudioLyrics] = useState(initialShowLyrics);
+  const prevMinimizedRef = useRef(isMinimized);
+  const audioLyrics = useSyncedLyrics({
+    task: filePath ? { filePath, title: title || '', format: isAudio ? 'audio' : 'video', channel } : null,
+    videoRef,
+    enabled: isAudio && !isMinimized && showAudioLyrics && Boolean(filePath)
+  });
+  useEffect(() => {
+    if (!isAudio) {
+      setShowAudioLyrics(false);
+    } else if (prevMinimizedRef.current && !isMinimized && initialShowLyrics) {
+      setShowAudioLyrics(true);
+    }
+    prevMinimizedRef.current = isMinimized;
+  }, [isAudio, isMinimized, initialShowLyrics]);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
   const initialVolumeState = useRef(loadSavedPlayerVolume());
   const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
@@ -475,7 +503,72 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     resetHideTimer();
   }, [isMuted, volume, resetHideTimer, triggerFeedback, t.player.muted]);
 
-  // Función Picture-in-Picture
+  const drawAudioPipCanvas = useCallback(async (imgUrl?: string, trackTitle?: string) => {
+    const canvas = pipCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#171926');
+    grad.addColorStop(1, '#0b0d14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    if (imgUrl) {
+      const drawn = await new Promise<boolean>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const scale = Math.max(w / img.width, h / img.height);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+          resolve(true);
+        };
+        img.onerror = () => resolve(false);
+        img.src = imgUrl;
+      });
+      if (drawn) return;
+    }
+
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((trackTitle || 'Audio').slice(0, 32), w / 2, h / 2, w - 48);
+  }, []);
+
+  const effectiveSrc = isAudio && audioPipSrc ? audioPipSrc : src;
+
+  useEffect(() => {
+    if (!isAudio || !filePath) {
+      setAudioPipSrc(null);
+      return;
+    }
+    const cached = audioPipCacheRef.current.get(filePath);
+    if (cached && (isPipActive || document.pictureInPictureElement === videoRef.current)) {
+      setAudioPipSrc(cached);
+      return;
+    }
+    setAudioPipSrc(null);
+    let cancelled = false;
+    PlatformService.prepareAudioPipVideo(filePath).then((url) => {
+      if (cancelled || !url) return;
+      audioPipCacheRef.current.set(filePath, url);
+      const vid = videoRef.current;
+      if (vid && (document.pictureInPictureElement === vid || isPipActive)) {
+        pendingSwapRef.current = { time: vid.currentTime || 0, play: !vid.paused };
+        setAudioPipSrc(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAudio, filePath, src]);
+
+  // Función Picture-in-Picture (single-<video> native PiP with cached MP4 cover for audio)
   const togglePictureInPicture = async () => {
     const video = videoRef.current;
     if (!video) return;
@@ -486,6 +579,56 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           await document.exitPictureInPicture();
         }
         setIsPipActive(false);
+        resetHideTimer();
+        return;
+      }
+
+      if (isAudio) {
+        if (showAudioLyrics) setShowAudioLyrics(false);
+        const pipUrl =
+          (filePath && audioPipCacheRef.current.get(filePath)) ||
+          (filePath ? await PlatformService.prepareAudioPipVideo(filePath) : null);
+
+        if (pipUrl && filePath) {
+          audioPipCacheRef.current.set(filePath, pipUrl);
+          if (audioPipSrc !== pipUrl) {
+            pendingSwapRef.current = { time: video.currentTime || 0, play: !video.paused };
+            setAudioPipSrc(pipUrl);
+            await new Promise<void>((resolve) => {
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                video.removeEventListener('loadedmetadata', finish);
+                resolve();
+              };
+              video.addEventListener('loadedmetadata', finish);
+              setTimeout(finish, 3000);
+              video.src = pipUrl;
+              video.load();
+            });
+          }
+          if (video.requestPictureInPicture) {
+            await video.requestPictureInPicture();
+            setIsPipActive(true);
+            triggerFeedback('pip', t.player.pipLabel);
+          }
+        } else {
+          const canvas = pipCanvasRef.current;
+          const pipVid = pipVideoRef.current;
+          if (!canvas || !pipVid || typeof canvas.captureStream !== 'function') return;
+          await drawAudioPipCanvas(poster, title);
+          pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+          const stream = canvas.captureStream(1);
+          pipStreamRef.current = stream;
+          pipVid.srcObject = stream;
+          await pipVid.play();
+          if (pipVid.requestPictureInPicture) {
+            await pipVid.requestPictureInPicture();
+            setIsPipActive(true);
+            triggerFeedback('pip', t.player.pipLabel);
+          }
+        }
       } else if (video.requestPictureInPicture) {
         await video.requestPictureInPicture();
         setIsPipActive(true);
@@ -580,6 +723,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     video.muted = isMuted;
     const total = video.duration || 0;
     setDuration(total);
+
+    if (pendingSwapRef.current) {
+      const pending = pendingSwapRef.current;
+      pendingSwapRef.current = null;
+      video.currentTime = pending.time;
+      setCurrentTime(pending.time);
+      if (pending.play && video.paused) {
+        video.play().catch(() => {});
+      }
+      return;
+    }
 
     if (resumePromptRef.current !== null) {
       if (
@@ -767,7 +921,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         case 'p':
           if (e.shiftKey) break;
           e.preventDefault();
-          if (isPipSupported && !isAudio) togglePictureInPicture();
+          if (isPipSupported) togglePictureInPicture();
           break;
         case 'f':
           e.preventDefault();
@@ -786,7 +940,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (!video) return;
 
     const onEnterPip = () => setIsPipActive(true);
-    const onLeavePip = () => setIsPipActive(false);
+    const onLeavePip = () => {
+      setIsPipActive(false);
+      if (!video.paused) {
+        PlatformService.focusAppWindow();
+      }
+    };
 
     video.addEventListener('enterpictureinpicture', onEnterPip);
     video.addEventListener('leavepictureinpicture', onLeavePip);
@@ -794,6 +953,62 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     return () => {
       video.removeEventListener('enterpictureinpicture', onEnterPip);
       video.removeEventListener('leavepictureinpicture', onLeavePip);
+    };
+  }, []);
+
+  // Sync audio canvas PiP with main audio element
+  useEffect(() => {
+    const pipVid = pipVideoRef.current;
+    const mainVid = videoRef.current;
+    if (!pipVid || !mainVid) return;
+
+    const onPipPlay = () => {
+      if (isAudio && mainVid.paused) mainVid.play().catch(() => {});
+    };
+    const onPipPause = () => {
+      if (isAudio && !mainVid.paused && !mainVid.ended) mainVid.pause();
+    };
+    const onPipLeave = () => {
+      pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      pipStreamRef.current = null;
+      pipVid.srcObject = null;
+      setIsPipActive(false);
+    };
+    const onMainPlay = () => {
+      if (isAudio && document.pictureInPictureElement === pipVid && pipVid.paused) {
+        pipVid.play().catch(() => {});
+      }
+    };
+    const onMainPause = () => {
+      if (isAudio && document.pictureInPictureElement === pipVid && !pipVid.paused) {
+        pipVid.pause();
+      }
+    };
+
+    pipVid.addEventListener('play', onPipPlay);
+    pipVid.addEventListener('pause', onPipPause);
+    pipVid.addEventListener('leavepictureinpicture', onPipLeave);
+    mainVid.addEventListener('play', onMainPlay);
+    mainVid.addEventListener('pause', onMainPause);
+
+    return () => {
+      pipVid.removeEventListener('play', onPipPlay);
+      pipVid.removeEventListener('pause', onPipPause);
+      pipVid.removeEventListener('leavepictureinpicture', onPipLeave);
+      mainVid.removeEventListener('play', onMainPlay);
+      mainVid.removeEventListener('pause', onMainPause);
+    };
+  }, [isAudio]);
+
+  useEffect(() => {
+    if (isAudio && isPipActive) {
+      drawAudioPipCanvas(poster, title);
+    }
+  }, [isAudio, isPipActive, poster, title, drawAudioPipCanvas]);
+
+  useEffect(() => {
+    return () => {
+      pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
     };
   }, []);
 
@@ -816,7 +1031,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       {/* Elemento Video / Audio */}
       <video
         ref={bindVideoRef}
-        src={src}
+        src={effectiveSrc}
         poster={isAudio ? undefined : poster}
         autoPlay={autoPlay && resumePromptTime === null}
         playsInline
@@ -853,7 +1068,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           setIsPlaying(false);
           setHasError(true);
         }}
-        className={isAudio ? 'hidden' : 'w-full h-full object-contain pointer-events-none'}
+        className={isAudio ? 'w-px h-px opacity-0 pointer-events-none absolute' : 'w-full h-full object-contain pointer-events-none'}
       >
         {!isAudio && subBlobUrl && selectedSubLang && (
           <track
@@ -866,6 +1081,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           />
         )}
       </video>
+
+      <canvas ref={pipCanvasRef} width={480} height={480} className="hidden" />
+      <video ref={pipVideoRef} muted playsInline className="hidden" />
 
       {/* Vista de miniatura cuando el archivo maximizado es audio */}
       {isAudio && !hasError && (
@@ -890,6 +1108,16 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           onClick={handleVideoClick}
           onDoubleClick={handleVideoDoubleClick}
           className="absolute inset-0 z-10"
+        />
+      )}
+
+      {/* Capa de letra sincronizada (audio maximizado) */}
+      {isAudio && !hasError && showAudioLyrics && (
+        <LyricsStage
+          embedded
+          track={{ title: title || '', thumbnail: poster, channel }}
+          lyrics={audioLyrics}
+          videoRef={videoRef}
         />
       )}
 
@@ -1182,6 +1410,22 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
           {/* Grupo Derecho: Subtítulos CC, Selector de Velocidad, Picture-in-Picture, Pantalla Completa */}
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Letra sincronizada (audio) */}
+            {isAudio && filePath && (
+              <button
+                type="button"
+                onClick={() => setShowAudioLyrics((v) => !v)}
+                className={`px-2.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all border ${
+                  showAudioLyrics
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
+                }`}
+                title={t.player.lyricsTitle}
+                aria-label={t.player.lyricsTitle}
+              >
+                <Mic2 className="w-3.5 h-3.5" />
+              </button>
+            )}
             {/* Selector de Subtítulos (CC) */}
             {!isAudio && availableSubs.length > 0 && (
               <div className="relative">
@@ -1278,7 +1522,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             </div>
 
             {/* Botón Picture-in-Picture */}
-            {isPipSupported && !isAudio && (
+            {isPipSupported && (
               <button
                 type="button"
                 onClick={togglePictureInPicture}

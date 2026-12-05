@@ -65,6 +65,14 @@ function validateSponsorBlockMode(raw: unknown): string | null {
   }
 }
 
+function validateCookiesFile(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('-') || /[\x00-\x1f\x7f]/.test(trimmed)) return null;
+  if (!trimmed.toLowerCase().endsWith('.txt')) return null;
+  try { return fs.statSync(trimmed).isFile() ? trimmed : null; } catch { return null; }
+}
+
 function validateCookiesBrowser(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const v = raw.trim().toLowerCase();
@@ -231,6 +239,49 @@ function discoverSidecarsNode(mediaPath: string): { subtitles: { lang: string; f
   return { subtitles, lrcPath };
 }
 
+function pickBestLrclibNode(list: any[], cleanTrack: string, cleanArtist: string, durationSecs?: number): string | null {
+  const norm = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const cleanTitle = (s: string) => s.replace(/[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video)|m\/v|mv|hd|4k|lyrics?|audio)[\)\]]/gi, ' ').replace(/\s+/g, ' ').trim();
+  const overlap = (a: string, b: string) => {
+    const ca = compact(a), cb = compact(b);
+    if (ca && ca === cb) return 1;
+    const ta = norm(a), tb = new Set(norm(b));
+    if (!ta.length || !tb.size) return ca && cb && (ca.includes(cb) || cb.includes(ca)) ? 0.75 : 0;
+    return ta.filter((t) => tb.has(t)).length / ta.length;
+  };
+  const artistMatch = (a: string, b: string) => {
+    if (!a) return true;
+    if (!b) return false;
+    const ca = compact(a), cb = compact(b);
+    if (ca && cb && (cb.includes(ca) || ca.includes(cb))) return true;
+    const tb = new Set(norm(b));
+    return norm(a).some((t) => tb.has(t));
+  };
+
+  let bestScore = -Infinity;
+  let bestLyrics: string | null = null;
+  for (const rec of list) {
+    const synced = typeof rec?.syncedLyrics === 'string' ? rec.syncedLyrics.trim() : '';
+    if (!synced) continue;
+    const candTrack = typeof rec?.trackName === 'string' ? cleanTitle(rec.trackName) : '';
+    const candArtist = typeof rec?.artistName === 'string' ? rec.artistName.trim() : '';
+    const trackRatio = cleanTrack && candTrack ? overlap(cleanTrack, candTrack) : 0.5;
+    if (cleanTrack && candTrack && trackRatio < 0.5) continue;
+    if (cleanArtist) {
+      if (!artistMatch(cleanArtist, candArtist)) continue;
+    } else if (candTrack && trackRatio < 0.8) {
+      continue;
+    }
+    const candDur = typeof rec?.duration === 'number' && rec.duration > 0 ? rec.duration : undefined;
+    const diff = durationSecs && durationSecs > 0 && candDur ? Math.abs(durationSecs - candDur) : undefined;
+    if (diff !== undefined && (diff > 12 || (!cleanArtist && diff > 4))) continue;
+    const score = trackRatio * 50 + (cleanArtist ? 30 : 0) - (diff ?? 5);
+    if (score > bestScore) { bestScore = score; bestLyrics = synced; }
+  }
+  return bestLyrics;
+}
+
 async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs?: number): Promise<string | null> {
   const cleanTrack = track
     .replace(/[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video)|m\/v|mv|hd|4k|lyrics?|audio)[\)\]]/gi, ' ')
@@ -239,7 +290,7 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
   if (!cleanTrack) return null;
   const cleanArtist = artist.trim().replace(/\s*-\s*Topic$/, '').trim();
   const headers = { 'User-Agent': 'Down-Play/1.3.0' };
-  const signal = AbortSignal.timeout(4500);
+  const signal = AbortSignal.timeout(10000);
   if (cleanArtist) {
     try {
       const qs = new URLSearchParams({ track_name: cleanTrack, artist_name: cleanArtist });
@@ -252,6 +303,17 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
         }
       }
     } catch {}
+    try {
+      const qs = new URLSearchParams({ track_name: cleanTrack, artist_name: cleanArtist });
+      const resp = await fetch(`https://lrclib.net/api/search?${qs.toString()}`, { headers, signal });
+      if (resp.ok) {
+        const list: any[] = await resp.json();
+        if (Array.isArray(list)) {
+          const hit = pickBestLrclibNode(list, cleanTrack, cleanArtist, durationSecs);
+          if (hit) return hit;
+        }
+      }
+    } catch {}
   }
   try {
     const q = cleanArtist ? `${cleanArtist} ${cleanTrack}` : cleanTrack;
@@ -259,20 +321,7 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
     if (!resp.ok) return null;
     const list: any[] = await resp.json();
     if (!Array.isArray(list)) return null;
-    let bestScore = Infinity;
-    let bestLyrics: string | null = null;
-    for (const rec of list) {
-      const synced = typeof rec?.syncedLyrics === 'string' ? rec.syncedLyrics.trim() : '';
-      if (!synced) continue;
-      const candDur = typeof rec?.duration === 'number' ? rec.duration : undefined;
-      const diff = durationSecs && durationSecs > 0 && candDur && candDur > 0 ? Math.abs(durationSecs - candDur) : 5;
-      if (durationSecs && diff > 15) continue;
-      if (diff < bestScore) {
-        bestScore = diff;
-        bestLyrics = synced;
-      }
-    }
-    return bestLyrics;
+    return pickBestLrclibNode(list, cleanTrack, cleanArtist, durationSecs);
   } catch {
     return null;
   }
@@ -842,7 +891,7 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
   if (fullTokens.length > 0 || coreTokens.length > 0 || coreComp) {
     score += bestRatio * 50;
     if (exactTitleMatch) score += 15;
-    if (bestRatio === 0) score -= isYtmSong ? 90 : 40;
+    if (bestRatio === 0) score -= 120;
   }
 
   const aTokens = norm(track.artist || '');
@@ -977,6 +1026,14 @@ function parseShorthandPlayCountNode(raw: string): number | undefined {
   return Math.round(num * mult);
 }
 
+function upgradeYtmThumbnailUrl(url?: string): string | undefined {
+  if (!url || !url.includes('googleusercontent.com/')) return url;
+  const m = url.match(/=w(\d+)-h(\d+)[^/?&]*$/);
+  if (!m) return url;
+  if (Number(m[1]) >= 600 && Number(m[2]) >= 600) return url;
+  return url.slice(0, m.index) + '=w1000-h1000-l90-rj';
+}
+
 function parseYtMusicSearchJsonNode(data: any): any[] {
   const items: any[] = [];
   const walk = (o: any) => {
@@ -1010,7 +1067,7 @@ function parseYtMusicSearchJsonNode(data: any): any[] {
         const uploader = metaParts[0] || '';
         const viewCount = parseShorthandPlayCountNode(cols[2] || '');
         const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails;
-        const thumbnail = Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url : undefined;
+        const thumbnail = upgradeYtmThumbnailUrl(Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url : undefined);
         items.push({
           id,
           title,
@@ -1093,6 +1150,27 @@ function isCredibleOfficialMvNode(track: any, cand: any): boolean {
   if (hasUnrequestedEditionNode(cand.title || '', track.title || '')) return false;
   if (isTopicUploadNode(cand) || isGenericTopicNode((cand.uploader || '').trim().toLowerCase())) return false;
   if (!hasOfficialMvTagNode(cand.title || '')) return false;
+  const norm = (s: string) => {
+    const p = s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const m = p.filter((x) => x.length >= 2);
+    return m.length > 0 ? m : p;
+  };
+  const rawTitle = track.title || '';
+  const coreTitle = stripParentheticalMetadataNode(rawTitle);
+  const fullT = norm(rawTitle), coreT = norm(coreTitle);
+  const cSet = new Set(norm(cand.title || ''));
+  const fR = fullT.length ? fullT.filter((t) => cSet.has(t)).length / fullT.length : 0;
+  const cR = coreT.length ? coreT.filter((t) => cSet.has(t)).length / coreT.length : 0;
+  let ratio = Math.max(fR, cR);
+  const coreC = compactAlnumNode(coreTitle || rawTitle), candC = compactAlnumNode(cand.title || '');
+  if (coreC && candC === coreC) ratio = 1;
+  else if (coreC.length >= 4 && candC.includes(coreC)) ratio = Math.max(ratio, coreC.length / Math.max(1, candC.length));
+  if ((fullT.length || coreT.length || coreC) && ratio < 0.6) return false;
+  const aTokens = norm(track.artist || '');
+  if (aTokens.length) {
+    const combined = `${String(cand.title || '').toLowerCase()} ${String(cand.uploader || '').toLowerCase()}`;
+    if (!aTokens.some((t) => combined.includes(t))) return false;
+  }
   const trusted = isOfficialLabelOrArtistNode(cand.uploader || '', track.artist || '') ||
     (String(cand.title || '').toLowerCase().includes('official') && (cand.viewCount || 0) >= 250000);
   if (!trusted) return false;
@@ -1315,6 +1393,7 @@ function ytDownloaderApiPlugin(): Plugin {
         const rawUrl = urlObj.searchParams.get('url');
         const noPlaylist = urlObj.searchParams.get('noPlaylist') === 'true';
         const cookiesBrowser = validateCookiesBrowser(urlObj.searchParams.get('cookiesBrowser'));
+            const cookiesFile = validateCookiesFile(urlObj.searchParams.get('cookiesFile'));
 
         if (!isValidHttpUrl(rawUrl)) {
           res.statusCode = 400;
@@ -1332,10 +1411,10 @@ function ytDownloaderApiPlugin(): Plugin {
         }
 
         const baseArgs = [
-          '--dump-single-json',
+          '--dump-single-json', '--js-runtimes', `node:${process.execPath}`,
           '--no-warnings',
           noPlaylist ? '--no-playlist' : '--flat-playlist',
-          ...(cookiesBrowser ? ['--cookies-from-browser', cookiesBrowser] : []),
+          ...(cookiesFile ? ['--cookies', cookiesFile] : cookiesBrowser ? ['--cookies-from-browser', cookiesBrowser] : []),
           '--',
           videoUrl
         ];
@@ -1459,7 +1538,7 @@ function ytDownloaderApiPlugin(): Plugin {
             }
           });
         };
-        runMetadata(baseArgs, Boolean(cookiesBrowser));
+        runMetadata(baseArgs, Boolean(!cookiesFile && cookiesBrowser));
       });
 
       // Middleware for /api/default-dir
@@ -1681,7 +1760,7 @@ function ytDownloaderApiPlugin(): Plugin {
         req.on('end', async () => {
           let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
           try {
-            const { tracks = [], mode = 'audio', sessionId = `vite_${Date.now()}`, cookiesBrowser } = JSON.parse(body);
+            const { tracks = [], mode = 'audio', sessionId = `vite_${Date.now()}`, cookiesBrowser, cookiesFile } = JSON.parse(body);
             if (!ytDlpPath) {
               res.statusCode = 500;
               res.setHeader('Content-Type', 'application/json');
@@ -1707,6 +1786,7 @@ function ytDownloaderApiPlugin(): Plugin {
             });
 
             const validCookies = validateCookiesBrowser(cookiesBrowser);
+            const validCookiesFile = validateCookiesFile(cookiesFile);
             const modeNorm = String(mode).toLowerCase() === 'video' ? 'video' : 'audio';
             const killSearchProc = (p: any) => {
               try {
@@ -1721,7 +1801,7 @@ function ytDownloaderApiPlugin(): Plugin {
               new Promise<any[]>((resolveSearch) => {
                 const sArgs = [
                   '--dump-json', '--flat-playlist', '--no-warnings',
-                  ...(validCookies ? ['--cookies-from-browser', validCookies] : []),
+                  ...(validCookiesFile ? ['--cookies', validCookiesFile] : validCookies ? ['--cookies-from-browser', validCookies] : []),
                   '--', query
                 ];
                 const p = spawn(ytDlpPath, sArgs, { env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } });
@@ -2100,6 +2180,163 @@ function ytDownloaderApiPlugin(): Plugin {
       });
 
       // Middleware for /api/library (Scan local folder for video/audio)
+      server.middlewares.use('/api/audio-pip-video', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (c) => { if (body.length < 4096) body += c; });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const { path: filePath } = JSON.parse(body);
+            if (!filePath || typeof filePath !== 'string' || !ffmpegPath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+              res.end(JSON.stringify({ url: null }));
+              return;
+            }
+            const stat = fs.statSync(filePath);
+            const hash = crypto.createHash('sha1').update(`${filePath}|${stat.size}|${Math.floor(stat.mtimeMs)}`).digest('hex').slice(0, 16);
+            const mp4Path = path.join(thumbsCacheDir, `pip_v1_${hash}.mp4`);
+            if (fs.existsSync(mp4Path) && fs.statSync(mp4Path).size > 0) {
+              res.end(JSON.stringify({ url: `/api/stream?path=${encodeURIComponent(mp4Path)}` }));
+              return;
+            }
+            const stem = path.basename(filePath, path.extname(filePath));
+            const dir = path.dirname(filePath);
+            let coverPath = '';
+            for (const imgExt of ['.jpg', '.jpeg', '.png', '.webp']) {
+              const cand = path.join(dir, `${stem}${imgExt}`);
+              if (fs.existsSync(cand) && fs.statSync(cand).isFile()) { coverPath = cand; break; }
+            }
+            if (!coverPath) {
+              const cachedThumb = path.join(thumbsCacheDir, `thumb_a2_${hash}.jpg`);
+              if (!fs.existsSync(cachedThumb) || fs.statSync(cachedThumb).size === 0) {
+                spawnSync(ffmpegPath, ['-y', '-loglevel', 'error', '-i', filePath, '-an', '-frames:v', '1', '-vf', "scale='min(1600,iw)':-2", '-q:v', '2', cachedThumb], { timeout: 5000, stdio: 'ignore' });
+              }
+              if (fs.existsSync(cachedThumb) && fs.statSync(cachedThumb).size > 0) coverPath = cachedThumb;
+            }
+            const tmpPath = path.join(thumbsCacheDir, `pip_v1_${hash}.tmp.mp4`);
+            const extLower = path.extname(filePath).toLowerCase();
+            const ffArgs = ['-y', '-loglevel', 'error'];
+            if (coverPath) ffArgs.push('-loop', '1', '-framerate', '0.5', '-i', coverPath);
+            else ffArgs.push('-f', 'lavfi', '-i', 'color=c=#0b0d14:s=480x480:r=0.5');
+            ffArgs.push('-i', filePath);
+            if (extLower === '.mp3' || extLower === '.m4a') ffArgs.push('-c:a', 'copy');
+            else ffArgs.push('-c:a', 'aac', '-b:a', '192k');
+            ffArgs.push('-map', '0:v:0', '-map', '1:a:0', '-vf', "scale='min(480,iw)':-2,pad=ceil(iw/2)*2:ceil(ih/2)*2", '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'stillimage', '-r', '0.5', '-g', '1', '-pix_fmt', 'yuv420p', '-shortest', '-movflags', '+faststart', tmpPath);
+            const r = spawnSync(ffmpegPath, ffArgs, { timeout: 15000, stdio: 'ignore' });
+            if (r.status === 0 && fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 0) {
+              fs.renameSync(tmpPath, mp4Path);
+              res.end(JSON.stringify({ url: `/api/stream?path=${encodeURIComponent(mp4Path)}` }));
+              return;
+            }
+            try { fs.unlinkSync(tmpPath); } catch {}
+            res.end(JSON.stringify({ url: null }));
+          } catch {
+            res.end(JSON.stringify({ url: null }));
+          }
+        });
+      });
+      server.middlewares.use('/api/delete-folder', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (c) => { if (body.length < 4096) body += c; });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const { path: folderPath } = JSON.parse(body);
+            if (!folderPath || typeof folderPath !== 'string' || !fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'Folder not found' }));
+              return;
+            }
+            if (process.platform === 'win32') {
+              const r = spawnSync(
+                'powershell.exe',
+                [
+                  '-NoProfile',
+                  '-NonInteractive',
+                  '-Command',
+                  "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+                ],
+                { env: { ...process.env, DOWNPLAY_TRASH_PATH: folderPath }, windowsHide: true, stdio: 'ignore' }
+              );
+              if (r.status !== 0) throw new Error('Recycle failed');
+            } else {
+              fs.rmSync(folderPath, { recursive: true, force: true });
+            }
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || 'Delete failed' }));
+          }
+        });
+      });
+
+      server.middlewares.use('/api/delete-file', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (c) => { if (body.length < 4096) body += c; });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const { path: filePath } = JSON.parse(body);
+            if (!filePath || typeof filePath !== 'string') {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'Missing path' }));
+              return;
+            }
+            const ext = path.extname(filePath).toLowerCase();
+            if (!['.mp4', '.mkv', '.webm', '.avi', '.mp3', '.m4a', '.wav', '.flac'].includes(ext)) {
+              res.statusCode = 403;
+              res.end(JSON.stringify({ error: 'Forbidden file type' }));
+              return;
+            }
+            if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'File not found' }));
+              return;
+            }
+            const moveToTrash = (p: string) => {
+              if (process.platform === 'win32') {
+                const r = spawnSync(
+                  'powershell.exe',
+                  [
+                    '-NoProfile',
+                    '-NonInteractive',
+                    '-Command',
+                    "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+                  ],
+                  { env: { ...process.env, DOWNPLAY_TRASH_PATH: p }, windowsHide: true, stdio: 'ignore' }
+                );
+                if (r.status !== 0) throw new Error('Recycle failed');
+              } else {
+                fs.unlinkSync(p);
+              }
+            };
+            moveToTrash(filePath);
+            const lrc = filePath.replace(/\.[^.]+$/, '') + '.lrc';
+            try { if (fs.existsSync(lrc) && fs.statSync(lrc).isFile()) moveToTrash(lrc); } catch {}
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || 'Delete failed' }));
+          }
+        });
+      });
       server.middlewares.use('/api/library', (req, res) => {
         try {
           if (!checkLocalRequest(req, res, false)) return;
@@ -2155,14 +2392,15 @@ function ytDownloaderApiPlugin(): Plugin {
                       .update(`${fullPath}|${stat.size}|${Math.floor(stat.mtimeMs)}`)
                       .digest('hex')
                       .slice(0, 16);
-                    const cachedJpg = path.join(thumbsCacheDir, `thumb_${hash}.jpg`);
-                    const missFile = path.join(thumbsCacheDir, `thumb_${hash}.miss`);
+                    const thumbPrefix = isVideo ? 'thumb' : 'thumb_a2';
+                    const cachedJpg = path.join(thumbsCacheDir, `${thumbPrefix}_${hash}.jpg`);
+                    const missFile = path.join(thumbsCacheDir, `${thumbPrefix}_${hash}.miss`);
                     if (fs.existsSync(cachedJpg) && fs.statSync(cachedJpg).size > 0) {
                       thumbUrl = `/api/stream?path=${encodeURIComponent(cachedJpg)}`;
                     } else if (!fs.existsSync(missFile)) {
                       const ffArgs = ['-y', '-loglevel', 'error'];
                       if (isVideo) ffArgs.push('-ss', '1');
-                      ffArgs.push('-i', fullPath, '-an', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2", '-q:v', '5', cachedJpg);
+                      ffArgs.push('-i', fullPath, '-an', '-frames:v', '1', '-vf', isVideo ? "scale='min(480,iw)':-2" : "scale='min(1600,iw)':-2", '-q:v', isVideo ? '5' : '2', cachedJpg);
                       try {
                         const r = spawnSync(ffmpegPath, ffArgs, { timeout: 5000, stdio: 'ignore' });
                         if (r.status === 0 && fs.existsSync(cachedJpg) && fs.statSync(cachedJpg).size > 0) {
@@ -2298,11 +2536,10 @@ function ytDownloaderApiPlugin(): Plugin {
               '--progress',
               '--progress-delta', '0.5',
               '--progress-template', progressTemplate,
-              '--no-simulate',
+              '--no-simulate', '--no-quiet', '--js-runtimes', `node:${process.execPath}`,
               '--print', metaPrintTemplate,
               '--no-playlist',
               '--windows-filenames',
-              ...(sanitizedCustomStem ? [] : ['--restrict-filenames']),
               '--trim-filenames', '150',
               '--output', outputTemplate
             ];
@@ -2317,7 +2554,10 @@ function ytDownloaderApiPlugin(): Plugin {
             }
 
             const validCookiesBrowser = validateCookiesBrowser(cookiesBrowser);
-            if (validCookiesBrowser) {
+            const validCookiesFile = validateCookiesFile(cookiesFile);
+            if (validCookiesFile) {
+              args.push('--cookies', validCookiesFile);
+            } else if (validCookiesBrowser) {
               args.push('--cookies-from-browser', validCookiesBrowser);
             }
 
@@ -2342,7 +2582,7 @@ function ytDownloaderApiPlugin(): Plugin {
             }
 
             if (embedMetadata) {
-              args.push('--embed-metadata', '--embed-thumbnail');
+              args.push('--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg', '--ppa', 'ThumbnailsConvertor+ffmpeg_o:-q:v 2');
             }
 
             if (format === 'audio') {
@@ -2374,7 +2614,8 @@ function ytDownloaderApiPlugin(): Plugin {
             let activeProc: ReturnType<typeof spawn> | null = null;
 
             const parseIsMusicMeta = (line: string): { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null => {
-              const marker = 'DOWNPLAY_META:';
+              if (trimmed.startsWith('DOWNPLAY_FILEPATH:')) { const fp = trimmed.slice('DOWNPLAY_FILEPATH:'.length).trim().replace(/^"|"$/g,''); if (fp) printedPath = fp; return; }
+                  const marker = 'DOWNPLAY_META:';
               const idx = line.indexOf(marker);
               if (idx === -1) return null;
               const parts = line.slice(idx + marker.length).split('|');
@@ -2418,6 +2659,7 @@ function ytDownloaderApiPlugin(): Plugin {
               activeProc = proc;
               let stderr = '';
               let savedPath = '';
+            let printedPath = '';
               let streamPass = 0;
               let maxProgress = 0;
               let detectedIsMusic = false;
@@ -2557,7 +2799,9 @@ function ytDownloaderApiPlugin(): Plugin {
                   return;
                 }
                 if (code === 0) {
-                  const finalPath = savedPath || path.join(targetDir, 'descarga_completada');
+                  const resolvedFile = (printedPath && fs.existsSync(printedPath)) ? printedPath : savedPath;
+                  const finalPath = resolvedFile || path.join(targetDir, 'descarga_completada');
+                  savedPath = resolvedFile;
                   if (isAudio && savedPath && fs.existsSync(savedPath)) {
                     const stem = path.basename(savedPath, path.extname(savedPath)).replace(/_/g, ' ').trim();
                     const trackName = parsedTrackMeta?.track || stem;
@@ -2627,7 +2871,7 @@ function ytDownloaderApiPlugin(): Plugin {
               }
             });
 
-            runDownload(args, Boolean(validCookiesBrowser));
+            runDownload(args, Boolean(!validCookiesFile && validCookiesBrowser));
           } catch {
             res.statusCode = 400;
             res.setHeader('Content-Type', 'application/json');
