@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle } from 'lucide-react';
-import { AppSettings, Language, PlatformType, ResumePlaybackMode, ThemeMode } from '../types';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie } from 'lucide-react';
+import { AppSettings, CookiesBrowser, Language, PlatformType, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
 import { ResolvedTheme } from '../utils/theme';
@@ -48,6 +48,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const concurrent = settings.maxConcurrentDownloads ?? 5;
   const embedMetadata = settings.embedMetadata ?? true;
   const resumePlayback: ResumePlaybackMode = settings.resumePlayback ?? 'non-music';
+  const sponsorBlock: SponsorBlockMode = settings.sponsorBlock ?? 'off';
+  const cookiesBrowser: CookiesBrowser = settings.cookiesBrowser ?? 'none';
 
   const savePatch = (patch: Partial<AppSettings>) => {
     onSave({
@@ -250,6 +252,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-4 h-4 accent-rose-500"
             />
           </label>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            <div>
+              <div className="text-xs font-semibold">{t.settings.sponsorBlockTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.sponsorBlockSubtitle}</div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 self-start sm:self-auto flex-shrink-0">
+            {([
+              { id: 'off', label: t.settings.sponsorBlockOff },
+              { id: 'sponsor', label: t.settings.sponsorBlockSponsor },
+              { id: 'music', label: t.settings.sponsorBlockMusic },
+              { id: 'all', label: t.settings.sponsorBlockAll }
+            ] as { id: SponsorBlockMode; label: string }[]).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => savePatch({ sponsorBlock: opt.id })}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  sponsorBlock === opt.id
+                    ? 'bg-rose-500 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Cookie className="w-4 h-4 text-amber-400 flex-shrink-0" />
+            <div>
+              <div className="text-xs font-semibold">{t.settings.cookiesBrowserTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.cookiesBrowserSubtitle}</div>
+            </div>
+          </div>
+          <select
+            value={cookiesBrowser}
+            onChange={(e) => savePatch({ cookiesBrowser: e.target.value as CookiesBrowser })}
+            className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60 self-start sm:self-auto flex-shrink-0"
+          >
+            <option value="none" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserNone}</option>
+            <option value="chrome" className="bg-[#12141c] text-white">Chrome</option>
+            <option value="edge" className="bg-[#12141c] text-white">Edge</option>
+            <option value="firefox" className="bg-[#12141c] text-white">Firefox</option>
+            <option value="brave" className="bg-[#12141c] text-white">Brave</option>
+            <option value="opera" className="bg-[#12141c] text-white">Opera</option>
+          </select>
         </div>
       </div>
 

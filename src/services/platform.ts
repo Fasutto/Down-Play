@@ -157,15 +157,25 @@ export class PlatformService {
   public static async fetchVideoInfo(
     url: string,
     serverUrl?: string,
-    options?: { noPlaylist?: boolean }
+    options?: { noPlaylist?: boolean; cookiesBrowser?: string }
   ): Promise<VideoMetadata> {
     const noPlaylist = options?.noPlaylist ?? false;
+    const cookiesBrowser =
+      options?.cookiesBrowser && options.cookiesBrowser !== 'none'
+        ? options.cookiesBrowser
+        : undefined;
 
     if (this.getPlatform() === 'tauri') {
-      return await invoke<VideoMetadata>('get_video_info', { url, noPlaylist });
+      return await invoke<VideoMetadata>('get_video_info', {
+        url,
+        noPlaylist,
+        cookiesBrowser
+      });
     }
 
-    const query = `url=${encodeURIComponent(url)}${noPlaylist ? '&noPlaylist=true' : ''}`;
+    const query = `url=${encodeURIComponent(url)}${noPlaylist ? '&noPlaylist=true' : ''}${
+      cookiesBrowser ? `&cookiesBrowser=${encodeURIComponent(cookiesBrowser)}` : ''
+    }`;
     const base = resolveSafeServerBase(serverUrl);
     const endpoint = base ? `${base}/api/info?${query}` : `/api/info?${query}`;
 
@@ -187,6 +197,8 @@ export class PlatformService {
     settings?: {
       speedLimit?: string;
       embedMetadata?: boolean;
+      sponsorBlock?: string;
+      cookiesBrowser?: string;
     },
     onCancelled?: () => void
   ): Promise<void> {
@@ -201,7 +213,9 @@ export class PlatformService {
           codec: task.codec || 'H264',
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
-          customTitle: task.customTitle
+          customTitle: task.customTitle,
+          sponsorBlock: settings?.sponsorBlock,
+          cookiesBrowser: settings?.cookiesBrowser
         }
       });
       return;
@@ -225,7 +239,9 @@ export class PlatformService {
           outputDir,
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
-          customTitle: task.customTitle
+          customTitle: task.customTitle,
+          sponsorBlock: settings?.sponsorBlock,
+          cookiesBrowser: settings?.cookiesBrowser
         })
       });
 

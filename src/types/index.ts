@@ -92,6 +92,8 @@ export interface LibraryItem {
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type Language = 'es' | 'en';
 export type ResumePlaybackMode = 'off' | 'non-music' | 'on';
+export type SponsorBlockMode = 'off' | 'sponsor' | 'music' | 'all';
+export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox' | 'brave' | 'opera';
 
 export interface AppSettings {
   theme?: ThemeMode;
@@ -108,4 +110,6 @@ export interface AppSettings {
   embedMetadata: boolean;
   embedThumbnails: boolean;
   resumePlayback?: ResumePlaybackMode;
+  sponsorBlock?: SponsorBlockMode;
+  cookiesBrowser?: CookiesBrowser;
 }

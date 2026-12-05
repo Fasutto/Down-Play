@@ -194,6 +194,15 @@ export interface TranslationSchema {
     speedLimitPlaceholder: string;
     embedMetadataTitle: string;
     embedMetadataDesc: string;
+    sponsorBlockTitle: string;
+    sponsorBlockSubtitle: string;
+    sponsorBlockOff: string;
+    sponsorBlockSponsor: string;
+    sponsorBlockMusic: string;
+    sponsorBlockAll: string;
+    cookiesBrowserTitle: string;
+    cookiesBrowserSubtitle: string;
+    cookiesBrowserNone: string;
     engineTitle: string;
     engineDesc: string;
     updatingEngine: string;
@@ -416,6 +425,15 @@ export const translations: Record<Language, TranslationSchema> = {
       speedLimitPlaceholder: 'Ej. 10',
       embedMetadataTitle: 'Guardar portada e información en el archivo',
       embedMetadataDesc: 'Incluye la miniatura y título dentro del video o canción',
+      sponsorBlockTitle: 'SponsorBlock',
+      sponsorBlockSubtitle: 'Recorta automáticamente anuncios e intros no musicales',
+      sponsorBlockOff: 'Desactivado',
+      sponsorBlockSponsor: 'Solo patrocinios',
+      sponsorBlockMusic: 'Música limpia',
+      sponsorBlockAll: 'Todo',
+      cookiesBrowserTitle: 'Cookies del navegador',
+      cookiesBrowserSubtitle: 'Usa tu sesión del navegador para videos con restricción o listas privadas',
+      cookiesBrowserNone: 'No usar',
       engineTitle: 'Motor de descarga (yt-dlp)',
       engineDesc:
         'Se actualiza automáticamente al iniciar, o puedes buscar actualizaciones manualmente.',
@@ -428,7 +446,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.0.1',
+      version: 'Versión 1.1.0',
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -638,6 +656,15 @@ export const translations: Record<Language, TranslationSchema> = {
       speedLimitPlaceholder: 'e.g. 10',
       embedMetadataTitle: 'Embed cover art and info in file',
       embedMetadataDesc: 'Includes the thumbnail and title inside the video or audio file',
+      sponsorBlockTitle: 'SponsorBlock',
+      sponsorBlockSubtitle: 'Automatically strip sponsored segments and non-music intros',
+      sponsorBlockOff: 'Off',
+      sponsorBlockSponsor: 'Sponsors',
+      sponsorBlockMusic: 'Clean Music',
+      sponsorBlockAll: 'All',
+      cookiesBrowserTitle: 'Browser cookies',
+      cookiesBrowserSubtitle: 'Use your browser session for age-restricted videos and private playlists',
+      cookiesBrowserNone: 'None',
       engineTitle: 'Download engine (yt-dlp)',
       engineDesc:
         'Updates automatically on startup, or you can check for updates manually.',
@@ -650,7 +677,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.0.1',
+      version: 'Version 1.1.0',
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',

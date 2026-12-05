@@ -1,7 +1,8 @@
 use app_lib::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, build_format_filter, build_format_sort,
-    find_in_system_path, parse_is_music_meta_line, parse_metadata, parse_progress_line,
-    sanitize_filename, validate_http_url, validate_speed_limit,
+    enrich_yt_dlp_error, find_in_system_path, parse_is_music_meta_line, parse_metadata,
+    parse_progress_line, sanitize_filename, validate_cookies_browser, validate_http_url,
+    validate_speed_limit, validate_sponsorblock_mode,
 };
 use app_lib::media_protocol::{
     canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
@@ -52,6 +53,7 @@ const ALLOWED_LOCAL_ORIGINS: &[&str] = &[
 struct InfoQuery {
     url: Option<String>,
     no_playlist: Option<bool>,
+    cookies_browser: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +77,8 @@ struct DownloadRequest {
     speed_limit: Option<String>,
     embed_metadata: Option<bool>,
     custom_title: Option<String>,
+    sponsor_block: Option<String>,
+    cookies_browser: Option<String>,
 }
 
 fn default_downloads_dir() -> PathBuf {
@@ -210,8 +214,15 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
     } else {
         "--flat-playlist"
     };
+    let mut info_args = vec!["--dump-single-json", "--no-warnings", playlist_flag];
+    if let Some(browser) = q.cookies_browser.as_deref().and_then(validate_cookies_browser) {
+        info_args.push("--cookies-from-browser");
+        info_args.push(browser);
+    }
+    info_args.extend(["--", &clean_url]);
+
     let output = match new_cmd(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", playlist_flag, "--", &clean_url])
+        .args(&info_args)
         .output()
         .await
     {
@@ -229,7 +240,7 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": stderr.trim().to_string() })),
+            Json(serde_json::json!({ "error": enrich_yt_dlp_error(&stderr) })),
         )
             .into_response();
     }
@@ -319,6 +330,24 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             args.push(valid_limit);
         }
 
+        if let Some(browser) = req
+            .cookies_browser
+            .as_deref()
+            .and_then(validate_cookies_browser)
+        {
+            args.push("--cookies-from-browser".to_string());
+            args.push(browser.to_string());
+        }
+
+        if let Some(sb_cats) = req
+            .sponsor_block
+            .as_deref()
+            .and_then(validate_sponsorblock_mode)
+        {
+            args.push("--sponsorblock-remove".to_string());
+            args.push(sb_cats.to_string());
+        }
+
         if req.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".to_string());
             args.push("--embed-thumbnail".to_string());
@@ -383,6 +412,7 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                     || line.starts_with("[ExtractAudio]")
                     || line.starts_with("[EmbedThumbnail]")
                     || line.starts_with("[Metadata]")
+                    || line.starts_with("[ModifyChapters]")
                 {
                     max_progress = max_progress.max(99.0);
                     let payload = serde_json::json!({

@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.1.0]` — `chang_dev` Branch
+
+### Added
+- **SponsorBlock presets** (`Off`, `Sponsors`, `Clean Music`, `All`) in Settings (`--sponsorblock-remove`), cutting sponsored segments and non-music intros/outros during download with `[ModifyChapters]` progress state.
+- **Browser cookies selector** (`None`, `Chrome`, `Edge`, `Firefox`, `Brave`, `Opera`) passed to metadata lookup and downloads (`--cookies-from-browser`) for restricted links and private playlists, with actionable cookie-lock error hints.
+
+---
+
 ## `[1.0.1]` — `chang_dev` Branch
 
 ### Added

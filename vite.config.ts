@@ -51,6 +51,40 @@ function getBinaryPaths() {
   return { ytDlpPath, ffmpegPath };
 }
 
+function validateSponsorBlockMode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  switch (raw.trim().toLowerCase()) {
+    case 'sponsor':
+      return 'sponsor';
+    case 'music':
+      return 'sponsor,music_offtopic';
+    case 'all':
+      return 'sponsor,selfpromo,interaction,intro,outro,music_offtopic';
+    default:
+      return null;
+  }
+}
+
+function validateCookiesBrowser(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim().toLowerCase();
+  return ['chrome', 'edge', 'firefox', 'brave', 'opera'].includes(v) ? v : null;
+}
+
+function enrichYtDlpError(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('could not copy chrome cookie database') ||
+    lower.includes('failed to decrypt') ||
+    lower.includes('dpapi') ||
+    (lower.includes('cookie') && lower.includes('database') && lower.includes('lock'))
+  ) {
+    return `${trimmed}\n\nSugerencia: Cierra el navegador un momento o selecciona Firefox en Ajustes → Cookies del navegador.`;
+  }
+  return trimmed;
+}
+
 function isValidHttpUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
@@ -266,6 +300,7 @@ function ytDownloaderApiPlugin(): Plugin {
         const urlObj = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
         const rawUrl = urlObj.searchParams.get('url');
         const noPlaylist = urlObj.searchParams.get('noPlaylist') === 'true';
+        const cookiesBrowser = validateCookiesBrowser(urlObj.searchParams.get('cookiesBrowser'));
 
         if (!isValidHttpUrl(rawUrl)) {
           res.statusCode = 400;
@@ -286,6 +321,7 @@ function ytDownloaderApiPlugin(): Plugin {
           '--dump-single-json',
           '--no-warnings',
           noPlaylist ? '--no-playlist' : '--flat-playlist',
+          ...(cookiesBrowser ? ['--cookies-from-browser', cookiesBrowser] : []),
           '--',
           videoUrl
         ];
@@ -388,7 +424,7 @@ function ytDownloaderApiPlugin(): Plugin {
             }
           } else {
             res.statusCode = 500;
-            res.end(JSON.stringify({ error: stderr || 'yt-dlp no pudo procesar el enlace' }));
+            res.end(JSON.stringify({ error: enrichYtDlpError(stderr) || 'yt-dlp no pudo procesar el enlace' }));
           }
         });
       });
@@ -814,7 +850,9 @@ function ytDownloaderApiPlugin(): Plugin {
               outputDir,
               speedLimit,
               embedMetadata,
-              customTitle
+              customTitle,
+              sponsorBlock,
+              cookiesBrowser
             } = JSON.parse(body);
 
             if (!isValidHttpUrl(url)) {
@@ -894,6 +932,16 @@ function ytDownloaderApiPlugin(): Plugin {
             const validSpeed = normalizeValidatedSpeedLimit(speedLimit);
             if (validSpeed) {
               args.push('--limit-rate', validSpeed);
+            }
+
+            const validCookiesBrowser = validateCookiesBrowser(cookiesBrowser);
+            if (validCookiesBrowser) {
+              args.push('--cookies-from-browser', validCookiesBrowser);
+            }
+
+            const validSponsorBlock = validateSponsorBlockMode(sponsorBlock);
+            if (validSponsorBlock) {
+              args.push('--sponsorblock-remove', validSponsorBlock);
             }
 
             if (embedMetadata) {
@@ -990,7 +1038,8 @@ function ytDownloaderApiPlugin(): Plugin {
                   trimmed.startsWith('[Merger]') ||
                   trimmed.startsWith('[ExtractAudio]') ||
                   trimmed.startsWith('[EmbedThumbnail]') ||
-                  trimmed.startsWith('[Metadata]')
+                  trimmed.startsWith('[Metadata]') ||
+                  trimmed.startsWith('[ModifyChapters]')
                 ) {
                   maxProgress = Math.max(maxProgress, 99);
                   sendEvent({
@@ -1095,7 +1144,7 @@ function ytDownloaderApiPlugin(): Plugin {
               } else {
                 sendEvent({
                   type: 'error',
-                  error: stderr.trim() || `Error en yt-dlp (código ${code})`
+                  error: enrichYtDlpError(stderr) || `Error en yt-dlp (código ${code})`
                 });
               }
               res.end();

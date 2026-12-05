@@ -63,6 +63,8 @@ pub struct DownloadOptions {
     pub speed_limit: Option<String>,
     pub embed_metadata: Option<bool>,
     pub custom_title: Option<String>,
+    pub sponsor_block: Option<String>,
+    pub cookies_browser: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -552,11 +554,51 @@ pub fn parse_metadata(raw: &serde_json::Value) -> VideoMetadata {
     }
 }
 
+/// Validates a SponsorBlock preset against a strict allowlist.
+pub fn validate_sponsorblock_mode(mode: &str) -> Option<&'static str> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "sponsor" => Some("sponsor"),
+        "music" => Some("sponsor,music_offtopic"),
+        "all" => Some("sponsor,selfpromo,interaction,intro,outro,music_offtopic"),
+        _ => None,
+    }
+}
+
+/// Validates a browser name for `--cookies-from-browser` against a strict allowlist.
+pub fn validate_cookies_browser(browser: &str) -> Option<&'static str> {
+    match browser.trim().to_ascii_lowercase().as_str() {
+        "chrome" => Some("chrome"),
+        "edge" => Some("edge"),
+        "firefox" => Some("firefox"),
+        "brave" => Some("brave"),
+        "opera" => Some("opera"),
+        _ => None,
+    }
+}
+
+/// Enriches raw `yt-dlp` error output with an actionable hint when Chromium locks Windows cookies.
+pub fn enrich_yt_dlp_error(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("could not copy chrome cookie database")
+        || lower.contains("failed to decrypt")
+        || lower.contains("dpapi")
+        || (lower.contains("cookie") && lower.contains("database") && lower.contains("lock"))
+    {
+        format!(
+            "{trimmed}\n\nSugerencia: Cierra el navegador un momento o selecciona Firefox en Ajustes → Cookies del navegador."
+        )
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Fetches video or playlist metadata using `yt-dlp --dump-single-json`.
 pub async fn fetch_info(
     app: &AppHandle,
     url: &str,
     no_playlist: bool,
+    cookies_browser: Option<&str>,
 ) -> Result<VideoMetadata, String> {
     let clean_url = validate_http_url(url)?;
     let _read_guard = yt_dlp_lock().read().await;
@@ -567,8 +609,15 @@ pub async fn fetch_info(
     } else {
         "--flat-playlist"
     };
+    let mut args = vec!["--dump-single-json", "--no-warnings", playlist_flag];
+    if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
+        args.push("--cookies-from-browser");
+        args.push(browser);
+    }
+    args.extend(["--", &clean_url]);
+
     let output = new_command(&yt_dlp)
-        .args(["--dump-single-json", "--no-warnings", playlist_flag, "--", &clean_url])
+        .args(&args)
         .output()
         .await
         .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
@@ -577,9 +626,9 @@ pub async fn fetch_info(
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let msg = if !stderr.trim().is_empty() {
-            stderr.trim().to_string()
+            enrich_yt_dlp_error(&stderr)
         } else if !stdout.trim().is_empty() {
-            stdout.trim().to_string()
+            enrich_yt_dlp_error(&stdout)
         } else {
             format!("yt-dlp finalizó con código {:?}", output.status.code())
         };
@@ -891,6 +940,7 @@ fn resolve_unique_output_template(
     template: &str,
     url: &str,
     is_audio: bool,
+    cookies_browser: Option<&str>,
 ) -> String {
     let mut probe_args = vec![
         "--no-warnings",
@@ -903,6 +953,9 @@ fn resolve_unique_output_template(
         "-o",
         template,
     ];
+    if let Some(browser) = cookies_browser {
+        probe_args.extend(["--cookies-from-browser", browser]);
+    }
     if is_audio {
         probe_args.extend(["-x", "--audio-format", "mp3"]);
     }
@@ -1008,6 +1061,11 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         }
         let output_dir = raw_output_dir;
 
+        let valid_cookies_browser = options
+            .cookies_browser
+            .as_deref()
+            .and_then(validate_cookies_browser);
+
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
 
@@ -1036,6 +1094,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 &raw_template.to_string_lossy(),
                 &clean_url,
                 is_audio,
+                valid_cookies_browser,
             )
         };
 
@@ -1055,6 +1114,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "4".into(),
             "--windows-filenames".into(),
         ];
+        if let Some(browser) = valid_cookies_browser {
+            args.push("--cookies-from-browser".into());
+            args.push(browser.into());
+        }
+        if let Some(sb_cats) = options
+            .sponsor_block
+            .as_deref()
+            .and_then(validate_sponsorblock_mode)
+        {
+            args.push("--sponsorblock-remove".into());
+            args.push(sb_cats.into());
+        }
         if custom_stem.is_none() {
             args.push("--restrict-filenames".into());
         }
@@ -1189,6 +1260,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                         || line.starts_with("[ExtractAudio]")
                         || line.starts_with("[EmbedThumbnail]")
                         || line.starts_with("[Metadata]")
+                        || line.starts_with("[ModifyChapters]")
                     {
                         max_progress = max_progress.max(99.0);
                         let _ = app_clone.emit(
@@ -1280,7 +1352,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     let msg = if stderr_text.trim().is_empty() {
                         format!("Descarga finalizó con código {:?}", s.code())
                     } else {
-                        stderr_text.trim().to_string()
+                        enrich_yt_dlp_error(&stderr_text)
                     };
                     let _ = app_clone.emit(
                         "download-error",
@@ -1499,5 +1571,31 @@ mod tests {
             Some(false)
         );
         assert_eq!(parse_is_music_meta_line("[download] 50%"), None);
+    }
+
+    #[test]
+    fn validate_sponsorblock_and_cookies_enforce_strict_allowlists() {
+        assert_eq!(validate_sponsorblock_mode("off"), None);
+        assert_eq!(validate_sponsorblock_mode("sponsor"), Some("sponsor"));
+        assert_eq!(
+            validate_sponsorblock_mode("music"),
+            Some("sponsor,music_offtopic")
+        );
+        assert_eq!(
+            validate_sponsorblock_mode("all"),
+            Some("sponsor,selfpromo,interaction,intro,outro,music_offtopic")
+        );
+        assert_eq!(validate_sponsorblock_mode("sponsor --exec calc"), None);
+
+        assert_eq!(validate_cookies_browser("none"), None);
+        assert_eq!(validate_cookies_browser("Chrome"), Some("chrome"));
+        assert_eq!(validate_cookies_browser("edge"), Some("edge"));
+        assert_eq!(validate_cookies_browser("firefox"), Some("firefox"));
+        assert_eq!(validate_cookies_browser("brave"), Some("brave"));
+        assert_eq!(validate_cookies_browser("opera"), Some("opera"));
+        assert_eq!(validate_cookies_browser("chrome --exec calc"), None);
+
+        let enriched = enrich_yt_dlp_error("ERROR: Could not copy Chrome cookie database");
+        assert!(enriched.contains("Firefox"));
     }
 }

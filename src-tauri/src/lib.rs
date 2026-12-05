@@ -29,8 +29,15 @@ async fn get_video_info(
     app: AppHandle,
     url: String,
     no_playlist: Option<bool>,
+    cookies_browser: Option<String>,
 ) -> Result<VideoMetadata, String> {
-    downloader::fetch_info(&app, &url, no_playlist.unwrap_or(false)).await
+    downloader::fetch_info(
+        &app,
+        &url,
+        no_playlist.unwrap_or(false),
+        cookies_browser.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]

@@ -84,7 +84,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   speedLimit: 'unlimited',
   embedMetadata: true,
   embedThumbnails: true,
-  resumePlayback: 'non-music'
+  resumePlayback: 'non-music',
+  sponsorBlock: 'off',
+  cookiesBrowser: 'none'
 };
 
 export const App: React.FC = () => {
@@ -365,7 +367,10 @@ export const App: React.FC = () => {
     setCurrentUrl(url);
 
     try {
-      const data = await PlatformService.fetchVideoInfo(url, settings.serverUrl, options);
+      const data = await PlatformService.fetchVideoInfo(url, settings.serverUrl, {
+        ...options,
+        cookiesBrowser: settingsRef.current.cookiesBrowser
+      });
       setMetadata(data);
       setCustomTitle(data.title);
 
