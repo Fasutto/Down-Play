@@ -698,6 +698,10 @@ function compactAlnumNode(s: string): string {
   return s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+function stripParentheticalMetadataNode(raw: string): string {
+  return raw.replace(/\s*[\(\[][^\)\]]*[\)\]]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function hasOfficialMvTagNode(title: string): boolean {
   const lower = title.toLowerCase();
   if (['official music video', 'official video', 'official m/v', 'official mv', 'music video'].some((p) => lower.includes(p))) {
@@ -716,7 +720,8 @@ function isFanMadeNode(title: string, uploader: string, srcTitle: string): boole
     'karaoke', 'nightcore', 'sped up', 'slowed', '8d', 'reaction', 'cover', 'parody',
     'teaser', 'trailer', 'behind the scenes', 'making film', 'fancam', 'dance practice', 'mirrored',
     'live stage', 'm countdown', 'music bank', 'inkigayo', 'show champion', 'music core',
-    'fanmeeting', 'concert', 'lyrics'
+    'fanmeeting', 'concert', 'lyrics', 'subtitulada', 'sub español', 'sub. español', 'sub esp',
+    'traducida', 'empty arena', 'reverb', 'bass boosted', 'audio edit', 'slowed + reverb'
   ];
   if (markers.some((kw) => tLower.includes(kw) && !sLower.includes(kw))) return true;
   if (/\blive\b/i.test(title) && !/\blive\b/i.test(srcTitle)) return true;
@@ -776,22 +781,53 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
   const candTitleLower = (cand.title || '').toLowerCase();
   const uploaderLower = (cand.uploader || '').trim().toLowerCase();
   const srcTitleLower = (track.title || '').toLowerCase();
-  const tTokens = norm(track.title || '');
+  const isYtmSong = String(cand.url || '').startsWith('https://music.youtube.com/');
+
+  const rawTitle = track.title || '';
+  const coreTitle = stripParentheticalMetadataNode(rawTitle);
+  const fullTokens = norm(rawTitle);
+  const coreTokens = norm(coreTitle);
   const cSet = new Set(norm(cand.title || ''));
   let score = 0;
-  if (tTokens.length > 0) {
-    const hits = tTokens.filter((t) => cSet.has(t)).length;
-    score += (hits / tTokens.length) * 45;
-    if (hits === 0) score -= 35;
+
+  const fullRatio = fullTokens.length > 0
+    ? fullTokens.filter((t) => cSet.has(t)).length / fullTokens.length
+    : 0;
+  const coreRatio = coreTokens.length > 0
+    ? coreTokens.filter((t) => cSet.has(t)).length / coreTokens.length
+    : 0;
+  let bestRatio = Math.max(fullRatio, coreRatio);
+
+  const fullComp = compactAlnumNode(rawTitle);
+  const coreComp = compactAlnumNode(coreTitle || rawTitle);
+  const candComp = compactAlnumNode(cand.title || '');
+  let exactTitleMatch = false;
+  if (coreComp && (candComp === coreComp || (fullComp && candComp === fullComp))) {
+    bestRatio = 1;
+    exactTitleMatch = true;
+  } else if (coreComp.length >= 4 && candComp.includes(coreComp)) {
+    bestRatio = Math.max(bestRatio, coreComp.length / Math.max(1, candComp.length));
   }
+
+  if (fullTokens.length > 0 || coreTokens.length > 0 || coreComp) {
+    score += bestRatio * 50;
+    if (exactTitleMatch) score += 15;
+    if (bestRatio === 0) score -= isYtmSong ? 90 : 40;
+  }
+
   const aTokens = norm(track.artist || '');
   if (aTokens.length > 0) {
     const combined = `${candTitleLower} ${uploaderLower}`;
     const aHits = aTokens.filter((t) => combined.includes(t)).length;
     if (aHits > 0) score += 20 * (aHits / aTokens.length);
   }
-  if (isFanMadeNode(cand.title || '', cand.uploader || '', track.title || '')) score -= 70;
-  if (hasUnrequestedEditionNode(cand.title || '', track.title || '')) score -= 45;
+  if (isYtmSong) {
+    if (hasUnrequestedEditionNode(cand.title || '', rawTitle)) score -= 45;
+    if (/\blive\b/i.test(cand.title || '') && !/\blive\b/i.test(rawTitle)) score -= 45;
+  } else {
+    if (isFanMadeNode(cand.title || '', cand.uploader || '', rawTitle)) score -= 70;
+    if (hasUnrequestedEditionNode(cand.title || '', rawTitle)) score -= 45;
+  }
   if (typeof cand.viewCount === 'number' && cand.viewCount > 0) {
     score += Math.min(Math.max(Math.log10(cand.viewCount), 0), 6) * 2;
   }
@@ -800,9 +836,10 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
   if (mode === 'video') {
     if (isMv) score += 40;
     if (isOfficialLabelOrArtistNode(cand.uploader || '', track.artist || '')) score += 30;
-    if (isTopic) score -= 35;
+    if (isYtmSong || isTopic) score -= 35;
   } else {
-    if (isGenericTopicNode(uploaderLower)) score -= 25;
+    if (isYtmSong) score += 45;
+    else if (isGenericTopicNode(uploaderLower)) score -= 25;
     else if (uploaderLower.endsWith(' - topic') || (isExactArtistChannelNode(cand.uploader || '', track.artist || '') && !isMv)) score += 45;
     else if (isTopic) score += 30;
     else if (candTitleLower.includes('official audio') || candTitleLower.includes('audio')) score += 15;
@@ -812,7 +849,7 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
       else if (diff <= 8) score += 15;
       else if (diff > 25) score -= 25;
     }
-    if (isMv && !srcTitleLower.includes('video')) score -= 30;
+    if ((isMv || candTitleLower.includes('track video')) && !srcTitleLower.includes('video')) score -= 30;
   }
   return score;
 }
@@ -900,6 +937,106 @@ function parseYoutubeSearchHtmlNode(html: string): any[] {
   return cands;
 }
 
+function parseShorthandPlayCountNode(raw: string): number | undefined {
+  const m = String(raw || '').trim().match(/([\d.,]+)\s*([KMB])?/i);
+  if (!m) return undefined;
+  const num = parseFloat(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const multMap: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
+  const mult = multMap[(m[2] || '').toUpperCase()] || 1;
+  return Math.round(num * mult);
+}
+
+function parseYtMusicSearchJsonNode(data: any): any[] {
+  const items: any[] = [];
+  const walk = (o: any) => {
+    if (!o || typeof o !== 'object' || items.length >= 6) return;
+    if (o.musicResponsiveListItemRenderer) {
+      const r = o.musicResponsiveListItemRenderer;
+      const id = String(
+        r.playlistItemData?.videoId ||
+        r.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId ||
+        ''
+      ).trim();
+      const cols = Array.isArray(r.flexColumns)
+        ? r.flexColumns.map((c: any) => {
+            const runs = c?.musicResponsiveListItemFlexColumnRenderer?.text?.runs;
+            return Array.isArray(runs) ? runs.map((x: any) => x?.text || '').join('').trim() : '';
+          })
+        : [];
+      const title = cols[0] || '';
+      if (id && title) {
+        const metaParts = (cols[1] || '').split('•').map((s: string) => s.trim()).filter(Boolean);
+        let durationSecs: number | undefined;
+        for (let i = metaParts.length - 1; i >= 0; i--) {
+          const d = parseYtClockDurNode(metaParts[i]);
+          if (d !== undefined) {
+            durationSecs = d;
+            metaParts.splice(i, 1);
+            break;
+          }
+        }
+        if (metaParts[0] && /^(song|video)$/i.test(metaParts[0])) metaParts.shift();
+        const uploader = metaParts[0] || '';
+        const viewCount = parseShorthandPlayCountNode(cols[2] || '');
+        const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails;
+        const thumbnail = Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url : undefined;
+        items.push({
+          id,
+          title,
+          url: `https://music.youtube.com/watch?v=${id}`,
+          uploader,
+          durationSecs,
+          thumbnail,
+          viewCount
+        });
+      }
+      return;
+    }
+    if (Array.isArray(o)) {
+      for (const item of o) walk(item);
+    } else {
+      for (const val of Object.values(o)) walk(val);
+    }
+  };
+  walk(data);
+  return items;
+}
+
+async function searchYtMusicSongsNode(query: string): Promise<any[]> {
+  try {
+    const resp = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      signal: AbortSignal.timeout(12000),
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Origin': 'https://music.youtube.com',
+        'Referer': 'https://music.youtube.com/',
+        'X-YouTube-Client-Name': '67',
+        'X-YouTube-Client-Version': '1.20241201.01.00'
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20241201.01.00',
+            hl: 'en',
+            gl: 'US'
+          }
+        },
+        query,
+        params: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D'
+      })
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return parseYtMusicSearchJsonNode(data);
+  } catch {
+    return [];
+  }
+}
+
 async function searchYoutubeHttpNode(query: string): Promise<any[]> {
   try {
     const resp = await fetch(
@@ -921,6 +1058,7 @@ async function searchYoutubeHttpNode(query: string): Promise<any[]> {
 }
 
 function isCredibleOfficialMvNode(track: any, cand: any): boolean {
+  if (String(cand.url || '').startsWith('https://music.youtube.com/')) return false;
   if (isFanMadeNode(cand.title || '', cand.uploader || '', track.title || '')) return false;
   if (hasUnrequestedEditionNode(cand.title || '', track.title || '')) return false;
   if (isTopicUploadNode(cand) || isGenericTopicNode((cand.uploader || '').trim().toLowerCase())) return false;
@@ -1583,6 +1721,58 @@ function ytDownloaderApiPlugin(): Plugin {
               if (httpRes.length > 0) return httpRes;
               return await runYtDlpFallbackSearch(`ytsearch5:${rawQuery}`);
             };
+            const mergeUniqueCands = (base: any[], extra: any[]) => {
+              const seenIds = new Set(base.map((x) => x.id));
+              for (const item of extra) {
+                if (!seenIds.has(item.id)) {
+                  seenIds.add(item.id);
+                  base.push(item);
+                }
+              }
+            };
+            const pickBestYtm = (track: any, ytmCands: any[]) => {
+              let bestS = -Infinity;
+              let bestC: any = null;
+              for (let r = 0; r < ytmCands.length; r++) {
+                const c = ytmCands[r];
+                const s = scoreYoutubeCandidateNode(track, c, 'audio') + Math.max(0, 12 - r * 4);
+                if (s > bestS) { bestS = s; bestC = c; }
+              }
+              return { bestS, bestC };
+            };
+            const findBestAudioWithYtm = async (track: any, baseQ: string, extraPool: any[], includeAudioRetry: boolean) => {
+              const ytmCands = await searchYtMusicSongsNode(baseQ);
+              let picked = pickBestYtm(track, ytmCands);
+              if ((!picked.bestC || picked.bestS < 45) && !cancelToken.cancelled) {
+                const cleanTitle = stripParentheticalMetadataNode(track.title || '');
+                if (cleanTitle && cleanTitle !== String(track.title || '').trim()) {
+                  const cleanQ = track.artist ? `${track.artist} ${cleanTitle}` : cleanTitle;
+                  const retryCands = await searchYtMusicSongsNode(cleanQ);
+                  mergeUniqueCands(ytmCands, retryCands);
+                  picked = pickBestYtm(track, ytmCands);
+                }
+              }
+              let bestS = picked.bestS;
+              let bestC = picked.bestC;
+              if ((!bestC || bestS < 30) && !cancelToken.cancelled) {
+                const fbPool = [...extraPool];
+                const topicCands = await searchCandidates(`${baseQ} topic`);
+                mergeUniqueCands(fbPool, topicCands);
+                if (includeAudioRetry && !cancelToken.cancelled) {
+                  const topTopic = fbPool.reduce((mx, c) => Math.max(mx, scoreYoutubeCandidateNode(track, c, 'audio')), -Infinity);
+                  const fallbackThreshold = typeof track.durationSecs === 'number' ? 65 : 45;
+                  if (fbPool.length === 0 || topTopic < fallbackThreshold) {
+                    const audioCands = await searchCandidates(`${baseQ} audio`);
+                    mergeUniqueCands(fbPool, audioCands);
+                  }
+                }
+                for (const c of fbPool) {
+                  const s = scoreYoutubeCandidateNode(track, c, 'audio');
+                  if (s > bestS) { bestS = s; bestC = c; }
+                }
+              }
+              return { bestScore: bestS, bestCand: bestC };
+            };
 
             const list = Array.isArray(tracks) ? tracks : [];
             const total = list.length;
@@ -1608,45 +1798,17 @@ function ytDownloaderApiPlugin(): Plugin {
                     if (s > bestScore) { bestScore = s; bestCand = c; }
                   }
                   if (!bestCand && !cancelToken.cancelled) {
-                    const topicCands = await searchCandidates(`${baseQ} topic`);
-                    const merged = [...mvCands];
-                    const seenIds = new Set(merged.map((x) => x.id));
-                    for (const extra of topicCands) {
-                      if (!seenIds.has(extra.id)) {
-                        seenIds.add(extra.id);
-                        merged.push(extra);
-                      }
-                    }
-                    let fbScore = -Infinity;
-                    let fbCand: any = null;
-                    for (const c of merged) {
-                      const s = scoreYoutubeCandidateNode(track, c, 'audio');
-                      if (s > fbScore) { fbScore = s; fbCand = c; }
-                    }
-                    if (fbCand && fbScore >= 10) {
-                      bestScore = fbScore;
-                      bestCand = fbCand;
+                    const fb = await findBestAudioWithYtm(track, baseQ, mvCands, false);
+                    if (fb.bestCand && fb.bestScore >= 10) {
+                      bestScore = fb.bestScore;
+                      bestCand = fb.bestCand;
                       resolvedMode = 'audio-fallback';
                     }
                   }
                 } else {
-                  let cands = await searchCandidates(`${baseQ} topic`);
-                  const topTopic = cands.reduce((mx, c) => Math.max(mx, scoreYoutubeCandidateNode(track, c, 'audio')), -Infinity);
-                  const fallbackThreshold = typeof track.durationSecs === 'number' ? 65 : 45;
-                  if ((cands.length === 0 || topTopic < fallbackThreshold) && !cancelToken.cancelled) {
-                    const extra = await searchCandidates(`${baseQ} audio`);
-                    const seenIds = new Set(cands.map((x) => x.id));
-                    for (const item of extra) {
-                      if (!seenIds.has(item.id)) {
-                        seenIds.add(item.id);
-                        cands.push(item);
-                      }
-                    }
-                  }
-                  for (const c of cands) {
-                    const s = scoreYoutubeCandidateNode(track, c, 'audio');
-                    if (s > bestScore) { bestScore = s; bestCand = c; }
-                  }
+                  const resAudio = await findBestAudioWithYtm(track, baseQ, [], true);
+                  bestScore = resAudio.bestScore;
+                  bestCand = resAudio.bestCand;
                 }
                 const matched = bestCand && bestScore >= 10
                   ? {

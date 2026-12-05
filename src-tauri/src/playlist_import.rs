@@ -1283,6 +1283,15 @@ fn compact_alnum(raw: &str) -> String {
         .collect()
 }
 
+fn strip_parenthetical_metadata(raw: &str) -> String {
+    static PAREN_RE: OnceLock<Regex> = OnceLock::new();
+    let re = PAREN_RE.get_or_init(|| {
+        Regex::new(r"\s*[\(\[][^\)\]]*[\)\]]\s*").expect("valid paren regex")
+    });
+    let stripped = re.replace_all(raw, " ");
+    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 const FAN_CHANNEL_WORDS: &[&str] = &[
     "fmv",
     "fan",
@@ -1398,6 +1407,16 @@ pub fn is_fan_made_candidate(title: &str, uploader: &str, source_title: &str) ->
         "fanmeeting",
         "concert",
         "lyrics",
+        "subtitulada",
+        "sub español",
+        "sub. español",
+        "sub esp",
+        "traducida",
+        "empty arena",
+        "reverb",
+        "bass boosted",
+        "audio edit",
+        "slowed + reverb",
     ];
     for kw in title_markers {
         if title_lower.contains(kw) && !src_lower.contains(kw) {
@@ -1513,27 +1532,65 @@ fn is_topic_upload(cand: &MatchCandidate) -> bool {
         || desc_lower.contains("provided to youtube")
 }
 
-/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Topic / Official Artist Channel
+/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Song catalog / Topic / OAC
 /// studio tracks; "video" prefers Official Music Videos / official labels & artist channels).
 pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mode: &str) -> f64 {
     let cand_title_lower = cand.title.to_lowercase();
     let uploader_lower = cand.uploader.trim().to_lowercase();
     let source_title_lower = track.title.to_lowercase();
+    let is_ytm_song = cand.url.starts_with("https://music.youtube.com/");
 
-    let title_tokens = normalized_tokens(&track.title);
+    let full_tokens = normalized_tokens(&track.title);
+    let core_title = strip_parenthetical_metadata(&track.title);
+    let core_tokens = normalized_tokens(&core_title);
     let cand_title_tokens: HashSet<String> = normalized_tokens(&cand.title).into_iter().collect();
 
     let mut score = 0.0_f64;
 
-    if !title_tokens.is_empty() {
-        let matched = title_tokens
+    let full_ratio = if !full_tokens.is_empty() {
+        full_tokens
             .iter()
             .filter(|t| cand_title_tokens.contains(*t))
-            .count();
-        let ratio = matched as f64 / title_tokens.len() as f64;
-        score += ratio * 45.0;
-        if matched == 0 {
-            score -= 35.0;
+            .count() as f64
+            / full_tokens.len() as f64
+    } else {
+        0.0
+    };
+    let core_ratio = if !core_tokens.is_empty() {
+        core_tokens
+            .iter()
+            .filter(|t| cand_title_tokens.contains(*t))
+            .count() as f64
+            / core_tokens.len() as f64
+    } else {
+        0.0
+    };
+    let mut best_ratio = full_ratio.max(core_ratio);
+
+    let full_comp = compact_alnum(&track.title);
+    let core_comp = compact_alnum(if core_title.is_empty() {
+        &track.title
+    } else {
+        &core_title
+    });
+    let cand_comp = compact_alnum(&cand.title);
+    let mut exact_title_match = false;
+    if !core_comp.is_empty()
+        && (cand_comp == core_comp || (!full_comp.is_empty() && cand_comp == full_comp))
+    {
+        best_ratio = 1.0;
+        exact_title_match = true;
+    } else if core_comp.len() >= 4 && cand_comp.contains(&core_comp) {
+        best_ratio = best_ratio.max(core_comp.len() as f64 / cand_comp.len().max(1) as f64);
+    }
+
+    if !full_tokens.is_empty() || !core_tokens.is_empty() || !core_comp.is_empty() {
+        score += best_ratio * 50.0;
+        if exact_title_match {
+            score += 15.0;
+        }
+        if best_ratio == 0.0 {
+            score -= if is_ytm_song { 90.0 } else { 40.0 };
         }
     }
 
@@ -1549,11 +1606,24 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
         }
     }
 
-    if is_fan_made_candidate(&cand.title, &cand.uploader, &track.title) {
-        score -= 70.0;
-    }
-    if has_unrequested_edition(&cand.title, &track.title) {
-        score -= 45.0;
+    if is_ytm_song {
+        if has_unrequested_edition(&cand.title, &track.title) {
+            score -= 45.0;
+        }
+        static LIVE_WORD_YTM_RE: OnceLock<Regex> = OnceLock::new();
+        let live_re = LIVE_WORD_YTM_RE.get_or_init(|| {
+            Regex::new(r"(?i)\blive\b").expect("valid live regex")
+        });
+        if live_re.is_match(&cand.title) && !live_re.is_match(&track.title) {
+            score -= 45.0;
+        }
+    } else {
+        if is_fan_made_candidate(&cand.title, &cand.uploader, &track.title) {
+            score -= 70.0;
+        }
+        if has_unrequested_edition(&cand.title, &track.title) {
+            score -= 45.0;
+        }
     }
 
     let topic_upload = is_topic_upload(cand);
@@ -1571,12 +1641,14 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
         if is_official_label_or_artist_channel(&cand.uploader, &track.artist) {
             score += 30.0;
         }
-        if topic_upload {
+        if is_ytm_song || topic_upload {
             score -= 35.0;
         }
     } else {
-        // Audio mode (YouTube Music / OAC studio audio preference)
-        if is_generic_topic_channel(&uploader_lower) {
+        // Audio mode (YouTube Music Song catalog / Topic / OAC studio audio preference)
+        if is_ytm_song {
+            score += 45.0;
+        } else if is_generic_topic_channel(&uploader_lower) {
             score -= 25.0;
         } else if uploader_lower.ends_with(" - topic")
             || (is_exact_artist_channel(&cand.uploader, &track.artist) && !mv_tag)
@@ -1599,7 +1671,7 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
             }
         }
 
-        if mv_tag && !source_title_lower.contains("video") {
+        if (mv_tag || cand_title_lower.contains("track video")) && !source_title_lower.contains("video") {
             score -= 30.0;
         }
     }
@@ -1608,6 +1680,9 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
 }
 
 pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> bool {
+    if cand.url.starts_with("https://music.youtube.com/") {
+        return false;
+    }
     if is_fan_made_candidate(&cand.title, &cand.uploader, &track.title) {
         return false;
     }
@@ -1642,7 +1717,7 @@ fn youtube_search_client() -> Result<&'static Client, String> {
         let valid = url.scheme() == "https"
             && matches!(
                 url.host_str(),
-                Some("www.youtube.com" | "youtube.com" | "m.youtube.com")
+                Some("www.youtube.com" | "youtube.com" | "m.youtube.com" | "music.youtube.com")
             );
         if valid {
             attempt.follow()
@@ -1798,6 +1873,173 @@ pub fn parse_youtube_search_html(html: &str) -> Vec<MatchCandidate> {
     candidates
 }
 
+fn parse_shorthand_play_count(raw: &str) -> Option<u64> {
+    static PLAYS_RE: OnceLock<Regex> = OnceLock::new();
+    let re = PLAYS_RE.get_or_init(|| {
+        Regex::new(r"(?i)([\d.,]+)\s*([KMB])?").expect("valid shorthand count regex")
+    });
+    let caps = re.captures(raw.trim())?;
+    let num_str = caps.get(1)?.as_str().replace(',', "");
+    let num: f64 = num_str.parse().ok()?;
+    if !num.is_finite() || num <= 0.0 {
+        return None;
+    }
+    let mult = match caps.get(2).map(|m| m.as_str().to_ascii_uppercase()).as_deref() {
+        Some("K") => 1_000.0,
+        Some("M") => 1_000_000.0,
+        Some("B") => 1_000_000_000.0,
+        _ => 1.0,
+    };
+    Some((num * mult).round() as u64)
+}
+
+fn join_flex_column_text(col: &serde_json::Value) -> String {
+    col["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
+        .as_array()
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|r| r["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("")
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_ytm_items_rec(val: &serde_json::Value, out: &mut Vec<MatchCandidate>) {
+    if out.len() >= 6 {
+        return;
+    }
+    match val {
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_ytm_items_rec(item, out);
+                if out.len() >= 6 {
+                    return;
+                }
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if let Some(r) = map.get("musicResponsiveListItemRenderer") {
+                let id = r["playlistItemData"]["videoId"]
+                    .as_str()
+                    .or_else(|| {
+                        r["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+                            ["musicPlayButtonRenderer"]["playNavigationEndpoint"]
+                            ["watchEndpoint"]["videoId"]
+                            .as_str()
+                    })
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let cols: Vec<String> = r["flexColumns"]
+                    .as_array()
+                    .map(|arr| arr.iter().map(join_flex_column_text).collect())
+                    .unwrap_or_default();
+                let title = cols.first().cloned().unwrap_or_default();
+                if !id.is_empty() && !title.is_empty() {
+                    let mut meta_parts: Vec<String> = cols
+                        .get(1)
+                        .map(|s| {
+                            s.split('•')
+                                .map(|p| p.trim().to_string())
+                                .filter(|p| !p.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut duration_secs = None;
+                    for i in (0..meta_parts.len()).rev() {
+                        if let Some(secs) = parse_clock_duration(&meta_parts[i]) {
+                            duration_secs = Some(secs);
+                            meta_parts.remove(i);
+                            break;
+                        }
+                    }
+                    if meta_parts
+                        .first()
+                        .is_some_and(|p| p.eq_ignore_ascii_case("song") || p.eq_ignore_ascii_case("video"))
+                    {
+                        meta_parts.remove(0);
+                    }
+                    let uploader = meta_parts.into_iter().next().unwrap_or_default();
+                    let view_count = cols.get(2).and_then(|s| parse_shorthand_play_count(s));
+                    let thumbnail = r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]
+                        ["thumbnails"]
+                        .as_array()
+                        .and_then(|a| a.last())
+                        .and_then(|t| t["url"].as_str())
+                        .map(|s| s.to_string());
+
+                    out.push(MatchCandidate {
+                        id: id.clone(),
+                        title,
+                        url: format!("https://music.youtube.com/watch?v={id}"),
+                        uploader,
+                        duration_secs,
+                        thumbnail,
+                        description: None,
+                        view_count,
+                    });
+                }
+                return;
+            }
+            for child in map.values() {
+                collect_ytm_items_rec(child, out);
+                if out.len() >= 6 {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts up to 6 `MatchCandidate` entries from a YouTube Music Innertube search JSON payload.
+pub fn parse_yt_music_search_json(data: &serde_json::Value) -> Vec<MatchCandidate> {
+    let mut out = Vec::new();
+    collect_ytm_items_rec(data, &mut out);
+    out
+}
+
+async fn search_yt_music_songs(query: &str) -> Vec<MatchCandidate> {
+    let Ok(client) = youtube_search_client() else {
+        return Vec::new();
+    };
+    let body = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241201.01.00",
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "query": query,
+        "params": "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"
+    });
+    let Ok(resp) = client
+        .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", "1.20241201.01.00")
+        .json(&body)
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(json) = resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+    parse_yt_music_search_json(&json)
+}
+
 async fn search_youtube_http(query: &str) -> Vec<MatchCandidate> {
     let Ok(client) = youtube_search_client() else {
         return Vec::new();
@@ -1930,6 +2172,78 @@ fn merge_dedupe_candidates(base: &mut Vec<MatchCandidate>, extra: Vec<MatchCandi
     }
 }
 
+fn best_ytm_scored_candidate(
+    track: &ImportedTrack,
+    ytm_cands: &[MatchCandidate],
+) -> Option<(f64, MatchCandidate)> {
+    let mut best: Option<(f64, MatchCandidate)> = None;
+    for (rank, cand) in ytm_cands.iter().enumerate() {
+        let rank_bonus = (12.0 - (rank as f64 * 4.0)).max(0.0);
+        let s = score_youtube_candidate(track, cand, "audio") + rank_bonus;
+        if best.as_ref().map_or(true, |(bs, _)| s > *bs) {
+            best = Some((s, cand.clone()));
+        }
+    }
+    best
+}
+
+async fn find_best_audio_candidate(
+    track: &ImportedTrack,
+    base_query: &str,
+    yt_dlp: &Path,
+    cookies: Option<&str>,
+    cancel_flag: &AtomicBool,
+    extra_pool: Vec<MatchCandidate>,
+    include_audio_retry: bool,
+) -> Option<(f64, MatchCandidate)> {
+    let mut ytm_cands = search_yt_music_songs(base_query).await;
+    let mut best = best_ytm_scored_candidate(track, &ytm_cands);
+
+    if best.as_ref().map_or(true, |(s, _)| *s < 45.0) && !cancel_flag.load(Ordering::SeqCst) {
+        let clean_title = strip_parenthetical_metadata(&track.title);
+        if !clean_title.is_empty() && clean_title != track.title.trim() {
+            let clean_query = if track.artist.trim().is_empty() {
+                clean_title
+            } else {
+                format!("{} {clean_title}", track.artist.trim())
+            };
+            let retry_cands = search_yt_music_songs(&clean_query).await;
+            merge_dedupe_candidates(&mut ytm_cands, retry_cands);
+            best = best_ytm_scored_candidate(track, &ytm_cands);
+        }
+    }
+
+    if best.as_ref().map_or(true, |(s, _)| *s < 30.0) && !cancel_flag.load(Ordering::SeqCst) {
+        let mut fb_pool = extra_pool;
+        let topic_cands =
+            search_youtube_candidates(yt_dlp, &format!("{base_query} topic"), cookies).await;
+        merge_dedupe_candidates(&mut fb_pool, topic_cands);
+
+        if include_audio_retry && !cancel_flag.load(Ordering::SeqCst) {
+            let top_topic = fb_pool
+                .iter()
+                .map(|c| score_youtube_candidate(track, c, "audio"))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
+            if fb_pool.is_empty() || top_topic < fallback_threshold {
+                let audio_cands =
+                    search_youtube_candidates(yt_dlp, &format!("{base_query} audio"), cookies)
+                        .await;
+                merge_dedupe_candidates(&mut fb_pool, audio_cands);
+            }
+        }
+
+        for cand in fb_pool {
+            let s = score_youtube_candidate(track, &cand, "audio");
+            if best.as_ref().map_or(true, |(bs, _)| s > *bs) {
+                best = Some((s, cand));
+            }
+        }
+    }
+
+    best
+}
+
 pub async fn match_tracks_with_yt_dlp<F>(
     yt_dlp: &Path,
     tracks: Vec<ImportedTrack>,
@@ -1990,7 +2304,7 @@ where
             let mut best: Option<(f64, MatchCandidate)> = None;
 
             if mode_str == "video" {
-                let mut candidates = search_youtube_candidates(
+                let candidates = search_youtube_candidates(
                     &bin,
                     &format!("{base_query} official music video"),
                     cookies.as_deref(),
@@ -2012,57 +2326,32 @@ where
                     best = Some(found_mv);
                 } else if !flag.load(Ordering::SeqCst) {
                     // Stage 2 fallback: no credible Official MV -> fetch clean YouTube Music studio track
-                    let extra = search_youtube_candidates(
+                    let best_audio = find_best_audio_candidate(
+                        &track,
+                        &base_query,
                         &bin,
-                        &format!("{base_query} topic"),
                         cookies.as_deref(),
+                        &flag,
+                        candidates,
+                        false,
                     )
                     .await;
-                    merge_dedupe_candidates(&mut candidates, extra);
-
-                    let mut best_audio: Option<(f64, MatchCandidate)> = None;
-                    for cand in candidates {
-                        let s = score_youtube_candidate(&track, &cand, "audio");
-                        if best_audio.as_ref().map_or(true, |(bs, _)| s > *bs) {
-                            best_audio = Some((s, cand));
-                        }
-                    }
                     if let Some((s, cand)) = best_audio.filter(|(score, _)| *score >= 10.0) {
                         resolved_mode = "audio-fallback".to_string();
                         best = Some((s, cand));
                     }
                 }
             } else {
-                let mut candidates = search_youtube_candidates(
+                best = find_best_audio_candidate(
+                    &track,
+                    &base_query,
                     &bin,
-                    &format!("{base_query} topic"),
                     cookies.as_deref(),
+                    &flag,
+                    Vec::new(),
+                    true,
                 )
                 .await;
-                let top_topic_score = candidates
-                    .iter()
-                    .map(|c| score_youtube_candidate(&track, c, "audio"))
-                    .fold(f64::NEG_INFINITY, f64::max);
-
-                let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
-                if (candidates.is_empty() || top_topic_score < fallback_threshold)
-                    && !flag.load(Ordering::SeqCst)
-                {
-                    let extra = search_youtube_candidates(
-                        &bin,
-                        &format!("{base_query} audio"),
-                        cookies.as_deref(),
-                    )
-                    .await;
-                    merge_dedupe_candidates(&mut candidates, extra);
-                }
-
-                for cand in candidates {
-                    let s = score_youtube_candidate(&track, &cand, "audio");
-                    if best.as_ref().map_or(true, |(bs, _)| s > *bs) {
-                        best = Some((s, cand));
-                    }
-                }
             }
 
             let (confidence, matched) = match best {
@@ -2501,5 +2790,246 @@ mod tests {
         assert_eq!(pl.tracks[0].title, "Like Ooh-Ahh");
         assert_eq!(pl.tracks[1].title, "당돌한 여자");
         assert_eq!(pl.tracks[3].title, "1, 3, 2 (JEONGYEON, MINA, TZUYU)");
+    }
+
+    #[test]
+    fn parse_yt_music_search_json_extracts_songs_duration_and_shorthand_plays() {
+        let payload = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicShelfRenderer": {
+                                            "contents": [
+                                                {
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "playlistItemData": { "videoId": "IZIUrPNfTH0" },
+                                                        "flexColumns": [
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "소중한 사랑 / Precious Love" }] } } },
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "TWICE" }, { "text": " • " }, { "text": "PAGE TWO" }, { "text": " • " }, { "text": "3:51" }] } } },
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "20M plays" }] } } }
+                                                        ],
+                                                        "thumbnail": {
+                                                            "musicThumbnailRenderer": {
+                                                                "thumbnail": {
+                                                                    "thumbnails": [{ "url": "https://yt3.googleusercontent.com/thumb120" }]
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                {
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "overlay": {
+                                                            "musicItemThumbnailOverlayRenderer": {
+                                                                "content": {
+                                                                    "musicPlayButtonRenderer": {
+                                                                        "playNavigationEndpoint": {
+                                                                            "watchEndpoint": { "videoId": "Z8ehh3ANZak" }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        "flexColumns": [
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "BABY ANGEL" }] } } },
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Song • NAYEON • NA-sty • 2:15" }] } } },
+                                                            { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "840K plays" }] } } }
+                                                        ]
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+
+        let cands = parse_yt_music_search_json(&payload);
+        assert_eq!(cands.len(), 2);
+        assert_eq!(cands[0].id, "IZIUrPNfTH0");
+        assert_eq!(cands[0].url, "https://music.youtube.com/watch?v=IZIUrPNfTH0");
+        assert_eq!(cands[0].uploader, "TWICE");
+        assert_eq!(cands[0].duration_secs, Some(231.0));
+        assert_eq!(cands[0].view_count, Some(20_000_000));
+        assert_eq!(cands[0].thumbnail.as_deref(), Some("https://yt3.googleusercontent.com/thumb120"));
+
+        assert_eq!(cands[1].id, "Z8ehh3ANZak");
+        assert_eq!(cands[1].uploader, "NAYEON");
+        assert_eq!(cands[1].duration_secs, Some(135.0));
+        assert_eq!(cands[1].view_count, Some(840_000));
+    }
+
+    #[test]
+    fn score_youtube_candidate_prefers_yt_music_song_and_rejects_mismatched_titles_and_spanish_fan_subs() {
+        // 1. NAYEON — BABY ANGEL: YT Music studio song wins over M/V in audio mode, not a credible MV
+        let baby_angel = ImportedTrack {
+            title: "BABY ANGEL".to_string(),
+            artist: "NAYEON".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        let ytm_baby = MatchCandidate {
+            id: "Z8ehh3ANZak".to_string(),
+            title: "BABY ANGEL".to_string(),
+            url: "https://music.youtube.com/watch?v=Z8ehh3ANZak".to_string(),
+            uploader: "NAYEON".to_string(),
+            duration_secs: Some(135.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(28_000_000),
+        };
+        let mv_baby = MatchCandidate {
+            id: "mv_baby".to_string(),
+            title: "NAYEON \"BABY ANGEL\" M/V".to_string(),
+            url: "https://www.youtube.com/watch?v=mv_baby".to_string(),
+            uploader: "JYP Entertainment".to_string(),
+            duration_secs: Some(141.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(15_000_000),
+        };
+        assert!(!is_credible_official_mv(&baby_angel, &ytm_baby));
+        assert!(
+            score_youtube_candidate(&baby_angel, &ytm_baby, "audio")
+                > score_youtube_candidate(&baby_angel, &mv_baby, "audio")
+        );
+
+        // 2. TWICE — L.O.V.E must prefer exact "L.O.V.E" over substring match "What is Love?"
+        let love_track = ImportedTrack {
+            title: "L.O.V.E".to_string(),
+            artist: "TWICE".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        let exact_love = MatchCandidate {
+            id: "love1".to_string(),
+            title: "L.O.V.E".to_string(),
+            url: "https://music.youtube.com/watch?v=love1".to_string(),
+            uploader: "TWICE".to_string(),
+            duration_secs: Some(200.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(1_000_000),
+        };
+        let what_is_love = MatchCandidate {
+            id: "wil1".to_string(),
+            title: "What is Love?".to_string(),
+            url: "https://music.youtube.com/watch?v=wil1".to_string(),
+            uploader: "TWICE".to_string(),
+            duration_secs: Some(208.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(100_000_000),
+        };
+        assert!(
+            score_youtube_candidate(&love_track, &exact_love, "audio")
+                > score_youtube_candidate(&love_track, &what_is_love, "audio")
+        );
+
+        // 3. TWICE — Strategy (from the Netflix film...) matches clean "Strategy" on YT Music
+        let strategy = ImportedTrack {
+            title: "Strategy (from the Netflix film KPop Demon Hunters)".to_string(),
+            artist: "TWICE".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        let ytm_strategy = MatchCandidate {
+            id: "nmbiBVPe5bY".to_string(),
+            title: "Strategy".to_string(),
+            url: "https://music.youtube.com/watch?v=nmbiBVPe5bY".to_string(),
+            uploader: "TWICE".to_string(),
+            duration_secs: Some(167.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(50_000_000),
+        };
+        assert!(score_youtube_candidate(&strategy, &ytm_strategy, "audio") > 100.0);
+
+        // 4. Official YT Music cover track (SANA — 卒業 - カバー) is not penalized by fan-made "cover" marker
+        let sana_cover = ImportedTrack {
+            title: "卒業 - カバー".to_string(),
+            artist: "SANA".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        let ytm_sana = MatchCandidate {
+            id: "sK17gZ5l1to".to_string(),
+            title: "卒業 (カバー) - Sotsugyou (Cover)".to_string(),
+            url: "https://music.youtube.com/watch?v=sK17gZ5l1to".to_string(),
+            uploader: "SANA".to_string(),
+            duration_secs: Some(146.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(1_200_000),
+        };
+        assert!(score_youtube_candidate(&sana_cover, &ytm_sana, "audio") > 80.0);
+
+        // 5. Rejects Spanish fan subs and Empty Arena Effect edits vs YT Music studio track
+        let boy = ImportedTrack {
+            title: "BOY".to_string(),
+            artist: "NAYEON".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        let sub_esp = MatchCandidate {
+            id: "sub1".to_string(),
+            title: "NAYEON - BOY // SUBTITULADA AL ESPAÑOL".to_string(),
+            url: "https://www.youtube.com/watch?v=sub1".to_string(),
+            uploader: "Dangerous Baby".to_string(),
+            duration_secs: Some(175.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(50_000),
+        };
+        assert!(is_fan_made_candidate(&sub_esp.title, &sub_esp.uploader, &boy.title));
+
+        let distant = ImportedTrack {
+            title: "Distant Lover".to_string(),
+            artist: "JIHYO".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        let empty_arena = MatchCandidate {
+            id: "ea1".to_string(),
+            title: "JIHYO, SHENSEEA, FANDOM - Distant Lover | Empty Arena Effect".to_string(),
+            url: "https://www.youtube.com/watch?v=ea1".to_string(),
+            uploader: "Moonlight KP".to_string(),
+            duration_secs: Some(220.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(20_000),
+        };
+        assert!(is_fan_made_candidate(&empty_arena.title, &empty_arena.uploader, &distant.title));
+
+        // 6. Nonexistent track title by same artist must score < 10.0 on unrelated YT Music song
+        let fake_track = ImportedTrack {
+            title: "Zzz Nonexistent Fake Song 99999".to_string(),
+            artist: "TWICE".to_string(),
+            album: None,
+            duration_secs: None,
+            cover_url: None,
+            isrc: None,
+        };
+        assert!(score_youtube_candidate(&fake_track, &what_is_love, "audio") < 10.0);
     }
 }
