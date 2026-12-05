@@ -378,7 +378,7 @@ function extractScriptJsonNode(html: string, marker: string): any[] {
 }
 
 function collectTracksRecNode(node: any, out: any[], seen: Set<string>) {
-  if (!node || typeof node !== 'object' || out.length >= 500) return;
+  if (!node || typeof node !== 'object' || out.length >= 2000) return;
   if (Array.isArray(node)) {
     for (const item of node) collectTracksRecNode(item, out, seen);
     return;
@@ -409,7 +409,75 @@ function collectTracksRecNode(node: any, out: any[], seen: Set<string>) {
   }
 }
 
-async function importExternalPlaylistNode(rawUrl: string) {
+function parseSpotifyApiItemsNode(items: any[], fallbackCover?: string): any[] {
+  return (items || [])
+    .map((entry: any) => (entry?.track && typeof entry.track === 'object' ? entry.track : entry))
+    .filter((tr: any) => tr?.name && String(tr.name).trim())
+    .map((tr: any) => ({
+      title: String(tr.name).trim(),
+      artist: Array.isArray(tr.artists)
+        ? tr.artists.map((a: any) => a?.name || '').filter(Boolean).join(', ')
+        : '',
+      album: tr.album?.name ? String(tr.album.name).trim() : undefined,
+      durationSecs: typeof tr.duration_ms === 'number' && tr.duration_ms > 0 ? tr.duration_ms / 1000 : undefined,
+      coverUrl: tr.album?.images?.[0]?.url || fallbackCover,
+      isrc: tr.external_ids?.isrc ? String(tr.external_ids.isrc).trim() : undefined
+    }));
+}
+
+async function fetchSpotifyWebApiNode(kind: string, id: string, clientId: string, clientSecret: string) {
+  const tokenResp = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    signal: AbortSignal.timeout(12000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: clientId.trim(),
+      client_secret: clientSecret.trim()
+    }).toString()
+  });
+  if (!tokenResp.ok) throw new Error(`Spotify rechazó tus credenciales (${tokenResp.status}).`);
+  const tokenData: any = await tokenResp.json();
+  const token = tokenData?.access_token;
+  if (!token) throw new Error('Spotify no devolvió access_token válido.');
+
+  const firstUrl = kind === 'album'
+    ? `https://api.spotify.com/v1/albums/${id}`
+    : `https://api.spotify.com/v1/playlists/${id}?fields=name,images,tracks(total,next,items(track(name,duration_ms,artists(name),album(name,images),external_ids)))`;
+  const firstResp = await fetch(firstUrl, {
+    signal: AbortSignal.timeout(12000),
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!firstResp.ok) throw new Error(`Spotify API error (${firstResp.status}).`);
+  const firstJson: any = await firstResp.json();
+  const coverUrl = firstJson?.images?.[0]?.url;
+  const allTracks = parseSpotifyApiItemsNode(firstJson?.tracks?.items || [], coverUrl);
+  let nextUrl: string | null = firstJson?.tracks?.next || null;
+  let pages = 0;
+  while (nextUrl && pages < 25 && allTracks.length < 2500) {
+    const u = new URL(nextUrl);
+    if (u.protocol !== 'https:' || u.hostname !== 'api.spotify.com') break;
+    pages++;
+    const pageResp = await fetch(u.toString(), {
+      signal: AbortSignal.timeout(12000),
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!pageResp.ok) break;
+    const pageJson: any = await pageResp.json();
+    allTracks.push(...parseSpotifyApiItemsNode(pageJson?.items || [], coverUrl));
+    nextUrl = pageJson?.next || null;
+  }
+  if (allTracks.length === 0) throw new Error('La lista de Spotify está vacía.');
+  return {
+    source: 'spotify',
+    title: firstJson?.name || 'Spotify Playlist',
+    coverUrl,
+    totalTracksHint: typeof firstJson?.tracks?.total === 'number' ? firstJson.tracks.total : undefined,
+    tracks: allTracks
+  };
+}
+
+async function importExternalPlaylistNode(rawUrl: string, spotifyClientId?: string, spotifyClientSecret?: string) {
   const { source, parsed } = validateExternalPlaylistUrlNode(rawUrl);
   const segs = parsed.pathname.split('/').filter(Boolean);
   if (source === 'spotify') {
@@ -417,6 +485,9 @@ async function importExternalPlaylistNode(rawUrl: string) {
     const kind = segs[idx];
     const id = segs[idx + 1];
     if (!kind || !id) throw new Error('URL de Spotify inválida.');
+    if (spotifyClientId?.trim() && spotifyClientSecret?.trim()) {
+      return await fetchSpotifyWebApiNode(kind, id, spotifyClientId, spotifyClientSecret);
+    }
     const html = await fetchExternalSafeText(`https://open.spotify.com/embed/${kind}/${id}`);
     const block = extractScriptJsonNode(html, 'id="__NEXT_DATA__"')[0];
     const entity = block?.props?.pageProps?.state?.data?.entity;
@@ -425,18 +496,20 @@ async function importExternalPlaylistNode(rawUrl: string) {
       throw new Error('La lista de Spotify está vacía o es privada.');
     }
     const coverUrl = entity?.coverArt?.sources?.[0]?.url;
+    const tracks = trackList
+      .filter((tr: any) => tr?.title)
+      .map((tr: any) => ({
+        title: String(tr.title).trim(),
+        artist: String(tr.subtitle || '').trim(),
+        durationSecs: typeof tr.duration === 'number' && tr.duration > 0 ? tr.duration / 1000 : undefined,
+        coverUrl
+      }));
     return {
       source: 'spotify',
       title: entity?.name || entity?.title || 'Spotify Playlist',
       coverUrl,
-      tracks: trackList
-        .filter((tr: any) => tr?.title)
-        .map((tr: any) => ({
-          title: String(tr.title).trim(),
-          artist: String(tr.subtitle || '').trim(),
-          durationSecs: typeof tr.duration === 'number' && tr.duration > 0 ? tr.duration / 1000 : undefined,
-          coverUrl
-        }))
+      truncated: tracks.length >= 100 ? true : undefined,
+      tracks
     };
   }
   if (source === 'deezer') {
@@ -449,18 +522,35 @@ async function importExternalPlaylistNode(rawUrl: string) {
     const arr = raw?.tracks?.data;
     if (!Array.isArray(arr) || arr.length === 0) throw new Error('Lista de Deezer vacía.');
     const coverUrl = raw.picture_xl || raw.picture_big || raw.cover_big;
-    return {
-      source: 'deezer',
-      title: raw.title || 'Deezer Playlist',
-      coverUrl,
-      tracks: arr.map((tr: any) => ({
+    const mapDeezer = (list: any[]) =>
+      list.map((tr: any) => ({
         title: String(tr.title || '').trim(),
         artist: String(tr.artist?.name || '').trim(),
         album: tr.album?.title,
         durationSecs: typeof tr.duration === 'number' && tr.duration > 0 ? tr.duration : undefined,
         coverUrl: tr.album?.cover_big || coverUrl,
         isrc: tr.isrc
-      })).filter((tr: any) => tr.title)
+      })).filter((tr: any) => tr.title);
+    const tracks = mapDeezer(arr);
+    let nextUrl: string | null = raw?.tracks?.next || null;
+    let pages = 0;
+    while (nextUrl && pages < 20 && tracks.length < 2000) {
+      const u = new URL(nextUrl);
+      if (u.protocol !== 'https:' || u.hostname !== 'api.deezer.com') break;
+      pages++;
+      try {
+        const pg = JSON.parse(await fetchExternalSafeText(u.toString()));
+        if (Array.isArray(pg?.data)) tracks.push(...mapDeezer(pg.data));
+        nextUrl = pg?.next || null;
+      } catch {
+        break;
+      }
+    }
+    return {
+      source: 'deezer',
+      title: raw.title || 'Deezer Playlist',
+      coverUrl,
+      tracks
     };
   }
   const html = await fetchExternalSafeText(parsed.toString());
@@ -595,11 +685,92 @@ function parsePlaylistTextNode(content: string, filenameHint?: string) {
   return { source: 'txt', title: titleBase, tracks: txtTracks };
 }
 
+const FAN_WORDS_NODE = ['fmv', 'fan', 'lyrics', 'lyric', 'evolution', 'subs', 'sub', 'translations', 'translation', 'edits', 'color coded', 'karaoke'];
+const OFFICIAL_LABELS_NODE = [
+  'jyp entertainment', 'hybe labels', 'smtown', 'yg entertainment', '1thek', 'stone music entertainment',
+  'starship', 'starshiptv', 'cube entertainment', 'rbw', 'kq entertainment', 'fantagio', 'pledis',
+  'ador', 'source music', 'bighit', 'wakeone', 'warner music', 'sony music', 'universal music',
+  'atlantic records', 'republic records', 'interscope', 'columbia records', 'rca records',
+  'capitol records', 'def jam', 'avex', 'king records', 'lantis', 'aniplex', 'twice japan official youtube channel'
+];
+
+function compactAlnumNode(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function hasOfficialMvTagNode(title: string): boolean {
+  const lower = title.toLowerCase();
+  if (['official music video', 'official video', 'official m/v', 'official mv', 'music video'].some((p) => lower.includes(p))) {
+    return true;
+  }
+  return /(?:^|[^a-z])m\/?v(?:$|[^a-z])/i.test(title);
+}
+
+function isFanMadeNode(title: string, uploader: string, srcTitle: string): boolean {
+  const tLower = title.toLowerCase();
+  const uLower = uploader.trim().toLowerCase();
+  const sLower = srcTitle.toLowerCase();
+  const markers = [
+    'fm/v', 'fmv', 'fan made', 'fanmade', 'fan-made', 'fan mv', 'fan m/v', 'fan video',
+    'amv', 'gmv', 'unofficial', 'color coded', 'han/rom/eng', 'han|rom|eng', 'line distribution',
+    'karaoke', 'nightcore', 'sped up', 'slowed', '8d', 'reaction', 'cover', 'parody',
+    'teaser', 'trailer', 'behind the scenes', 'making film', 'fancam', 'dance practice', 'mirrored',
+    'live stage', 'm countdown', 'music bank', 'inkigayo', 'show champion', 'music core',
+    'fanmeeting', 'concert', 'lyrics'
+  ];
+  if (markers.some((kw) => tLower.includes(kw) && !sLower.includes(kw))) return true;
+  if (/\blive\b/i.test(title) && !/\blive\b/i.test(srcTitle)) return true;
+  return FAN_WORDS_NODE.some((kw) => uLower.includes(kw) && !sLower.includes(kw));
+}
+
+function hasUnrequestedEditionNode(candTitle: string, srcTitle: string): boolean {
+  const cLower = candTitle.toLowerCase();
+  const sLower = srcTitle.toLowerCase();
+  const editions = [
+    'japanese ver', 'jp ver', 'jpn ver', 'english ver', 'eng ver', 'korean ver', 'kr ver',
+    'chinese ver', 'chn ver', 'spanish ver', 'acoustic', 'remix', 'orchestra', 'piano ver',
+    'instrumental', 'inst.', 'demo', 'special video', 'dance ver', 'performance ver', 'choreography'
+  ];
+  return editions.some((kw) => cLower.includes(kw) && !sLower.includes(kw));
+}
+
+function isGenericTopicNode(uploaderLower: string): boolean {
+  return uploaderLower === 'release - topic' || uploaderLower === 'various artists - topic' || uploaderLower.startsWith('release - topic');
+}
+
+function isExactArtistChannelNode(uploader: string, artist: string): boolean {
+  const uLower = uploader.trim().toLowerCase();
+  if (!uLower || isGenericTopicNode(uLower)) return false;
+  if (FAN_WORDS_NODE.some((kw) => uLower.includes(kw))) return false;
+  const cleaned = uLower.replace(/\s*-\s*topic$/, '').replace(/\s+official$/, '').replace(/\s*vevo$/, '').trim();
+  const uComp = compactAlnumNode(cleaned);
+  if (!uComp) return false;
+  return artist.split(/[,&/]/).some((p) => {
+    const aComp = compactAlnumNode(p);
+    return aComp && uComp === aComp;
+  });
+}
+
+function isOfficialLabelOrArtistNode(uploader: string, artist: string): boolean {
+  const uLower = uploader.trim().toLowerCase();
+  if (!uLower || isGenericTopicNode(uLower)) return false;
+  if (FAN_WORDS_NODE.some((kw) => uLower.includes(kw))) return false;
+  if (isExactArtistChannelNode(uploader, artist) || uLower.endsWith('vevo')) return true;
+  return OFFICIAL_LABELS_NODE.some((l) => uLower.includes(l));
+}
+
+function isTopicUploadNode(cand: any): boolean {
+  const uLower = (cand.uploader || '').trim().toLowerCase();
+  const dLower = (cand.description || '').toLowerCase();
+  return (uLower.endsWith(' - topic') && !isGenericTopicNode(uLower)) ||
+    dLower.includes('auto-generated by youtube') ||
+    dLower.includes('provided to youtube');
+}
+
 function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number {
   const norm = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/i).filter((x) => x.length >= 2);
   const candTitleLower = (cand.title || '').toLowerCase();
   const uploaderLower = (cand.uploader || '').trim().toLowerCase();
-  const descLower = (cand.description || '').toLowerCase();
   const srcTitleLower = (track.title || '').toLowerCase();
   const tTokens = norm(track.title || '');
   const cSet = new Set(norm(cand.title || ''));
@@ -615,18 +786,20 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
     const aHits = aTokens.filter((t) => combined.includes(t)).length;
     if (aHits > 0) score += 20 * (aHits / aTokens.length);
   }
-  const isTopic = uploaderLower.endsWith(' - topic') || descLower.includes('auto-generated by youtube') || descLower.includes('provided to youtube');
-  const isMv = candTitleLower.includes('official music video') || candTitleLower.includes('official video') || candTitleLower.includes('m/v') || cSet.has('mv');
+  if (isFanMadeNode(cand.title || '', cand.uploader || '', track.title || '')) score -= 70;
+  if (hasUnrequestedEditionNode(cand.title || '', track.title || '')) score -= 45;
+  if (typeof cand.viewCount === 'number' && cand.viewCount > 0) {
+    score += Math.min(Math.max(Math.log10(cand.viewCount), 0), 6) * 2;
+  }
+  const isTopic = isTopicUploadNode(cand);
+  const isMv = hasOfficialMvTagNode(cand.title || '');
   if (mode === 'video') {
     if (isMv) score += 40;
-    if (uploaderLower.includes('vevo')) score += 25;
-    else if (!isTopic && aTokens.some((t) => uploaderLower.includes(t))) score += 20;
+    if (isOfficialLabelOrArtistNode(cand.uploader || '', track.artist || '')) score += 30;
     if (isTopic) score -= 35;
-    for (const kw of ['cover', 'karaoke', 'lyrics']) {
-      if (candTitleLower.includes(kw) && !srcTitleLower.includes(kw)) score -= 30;
-    }
   } else {
-    if (uploaderLower.endsWith(' - topic')) score += 45;
+    if (isGenericTopicNode(uploaderLower)) score -= 25;
+    else if (uploaderLower.endsWith(' - topic') || (isExactArtistChannelNode(cand.uploader || '', track.artist || '') && !isMv)) score += 45;
     else if (isTopic) score += 30;
     else if (candTitleLower.includes('official audio') || candTitleLower.includes('audio')) score += 15;
     if (typeof track.durationSecs === 'number' && typeof cand.durationSecs === 'number') {
@@ -636,11 +809,19 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
       else if (diff > 25) score -= 25;
     }
     if (isMv && !srcTitleLower.includes('video')) score -= 30;
-    for (const kw of ['live', 'concert', 'cover', 'remix', 'sped up', 'slowed', 'karaoke', '8d']) {
-      if (candTitleLower.includes(kw) && !srcTitleLower.includes(kw)) score -= 35;
-    }
   }
   return score;
+}
+
+function isCredibleOfficialMvNode(track: any, cand: any): boolean {
+  if (isFanMadeNode(cand.title || '', cand.uploader || '', track.title || '')) return false;
+  if (hasUnrequestedEditionNode(cand.title || '', track.title || '')) return false;
+  if (isTopicUploadNode(cand) || isGenericTopicNode((cand.uploader || '').trim().toLowerCase())) return false;
+  if (!hasOfficialMvTagNode(cand.title || '')) return false;
+  const trusted = isOfficialLabelOrArtistNode(cand.uploader || '', track.artist || '') ||
+    (String(cand.title || '').toLowerCase().includes('official') && (cand.viewCount || 0) >= 250000);
+  if (!trusted) return false;
+  return scoreYoutubeCandidateNode(track, cand, 'video') >= 45;
 }
 
 function isValidHttpUrl(raw: unknown): raw is string {
@@ -1148,8 +1329,8 @@ function ytDownloaderApiPlugin(): Plugin {
         req.on('end', async () => {
           res.setHeader('Content-Type', 'application/json');
           try {
-            const { url } = JSON.parse(body);
-            const result = await importExternalPlaylistNode(String(url || ''));
+            const { url, spotifyClientId, spotifyClientSecret } = JSON.parse(body);
+            const result = await importExternalPlaylistNode(String(url || ''), spotifyClientId, spotifyClientSecret);
             res.statusCode = 200;
             res.end(JSON.stringify(result));
           } catch (err: any) {
@@ -1264,7 +1445,8 @@ function ytDownloaderApiPlugin(): Plugin {
                         uploader: String(raw.uploader || raw.channel || '').trim(),
                         durationSecs: typeof raw.duration === 'number' && raw.duration > 0 ? raw.duration : undefined,
                         thumbnail: raw.thumbnail || (Array.isArray(raw.thumbnails) ? raw.thumbnails[raw.thumbnails.length - 1]?.url : undefined),
-                        description: raw.description
+                        description: raw.description,
+                        viewCount: typeof raw.view_count === 'number' ? raw.view_count : undefined
                       });
                     } catch {}
                   }
@@ -1284,16 +1466,50 @@ function ytDownloaderApiPlugin(): Plugin {
                 if (idx >= total || cancelToken.cancelled) return;
                 const track = list[idx];
                 const baseQ = track.artist ? `${track.artist} ${track.title}` : track.title;
-                const q = modeNorm === 'video' ? `ytsearch5:${baseQ} official music video` : `ytsearch5:${baseQ} topic`;
-                let cands = await runSearch(q);
-                if (cands.length === 0 && modeNorm === 'audio' && !cancelToken.cancelled) {
-                  cands = await runSearch(`ytsearch5:${baseQ} audio`);
-                }
+                let resolvedMode = modeNorm;
                 let bestScore = -Infinity;
                 let bestCand: any = null;
-                for (const c of cands) {
-                  const s = scoreYoutubeCandidateNode(track, c, modeNorm);
-                  if (s > bestScore) { bestScore = s; bestCand = c; }
+
+                if (modeNorm === 'video') {
+                  const mvCands = await runSearch(`ytsearch5:${baseQ} official music video`);
+                  for (const c of mvCands) {
+                    if (!isCredibleOfficialMvNode(track, c)) continue;
+                    const s = scoreYoutubeCandidateNode(track, c, 'video');
+                    if (s > bestScore) { bestScore = s; bestCand = c; }
+                  }
+                  if (!bestCand && !cancelToken.cancelled) {
+                    const topicCands = await runSearch(`ytsearch5:${baseQ} topic`);
+                    const merged = [...mvCands];
+                    const seenIds = new Set(merged.map((x) => x.id));
+                    for (const extra of topicCands) {
+                      if (seenIds.add(extra.id)) merged.push(extra);
+                    }
+                    let fbScore = -Infinity;
+                    let fbCand: any = null;
+                    for (const c of merged) {
+                      const s = scoreYoutubeCandidateNode(track, c, 'audio');
+                      if (s > fbScore) { fbScore = s; fbCand = c; }
+                    }
+                    if (fbCand && fbScore >= 10) {
+                      bestScore = fbScore;
+                      bestCand = fbCand;
+                      resolvedMode = 'audio-fallback';
+                    }
+                  }
+                } else {
+                  let cands = await runSearch(`ytsearch5:${baseQ} topic`);
+                  const topTopic = cands.reduce((mx, c) => Math.max(mx, scoreYoutubeCandidateNode(track, c, 'audio')), -Infinity);
+                  if ((cands.length === 0 || topTopic < 65) && !cancelToken.cancelled) {
+                    const extra = await runSearch(`ytsearch5:${baseQ} audio`);
+                    const seenIds = new Set(cands.map((x) => x.id));
+                    for (const item of extra) {
+                      if (seenIds.add(item.id)) cands.push(item);
+                    }
+                  }
+                  for (const c of cands) {
+                    const s = scoreYoutubeCandidateNode(track, c, 'audio');
+                    if (s > bestScore) { bestScore = s; bestCand = c; }
+                  }
                 }
                 const matched = bestCand && bestScore >= 10
                   ? {
@@ -1310,7 +1526,7 @@ function ytDownloaderApiPlugin(): Plugin {
                   source: track,
                   matched,
                   confidence: matched ? bestScore : 0,
-                  matchMode: modeNorm
+                  matchMode: resolvedMode
                 };
                 results[idx] = item;
                 completed += 1;

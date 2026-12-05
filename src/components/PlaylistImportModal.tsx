@@ -26,6 +26,8 @@ interface PlaylistImportModalProps {
   isOpen: boolean;
   initialUrl?: string;
   cookiesBrowser?: string;
+  spotifyClientId?: string;
+  spotifyClientSecret?: string;
   defaultQuality?: VideoQuality;
   defaultCodec?: VideoCodec;
   onClose: () => void;
@@ -50,6 +52,8 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   isOpen,
   initialUrl = '',
   cookiesBrowser,
+  spotifyClientId,
+  spotifyClientSecret,
   defaultQuality = 'best',
   defaultCodec = 'H264',
   onClose,
@@ -160,7 +164,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       setLoadingSource(true);
       setSourceError(null);
       try {
-        const loaded = await PlatformService.importExternalPlaylist(clean);
+        const loaded = await PlatformService.importExternalPlaylist(clean, {
+          clientId: spotifyClientId,
+          clientSecret: spotifyClientSecret
+        });
         setPlaylist(loaded);
         setFolderName(sanitizeFolderName(loaded.title));
         runMatching(loaded, matchMode);
@@ -170,7 +177,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         setLoadingSource(false);
       }
     },
-    [matchMode, runMatching]
+    [matchMode, runMatching, spotifyClientId, spotifyClientSecret]
   );
 
   useEffect(() => {
@@ -548,6 +555,28 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                 </div>
               )}
 
+              {playlist.truncated && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                    <span>{t.importModal.truncatedBanner}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopActiveMatching();
+                      setPlaylist(null);
+                      setMatches([]);
+                      setSourceError(null);
+                      setInputTab('text');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-semibold whitespace-nowrap self-start sm:self-auto"
+                  >
+                    {t.importModal.truncatedCsvBtn}
+                  </button>
+                </div>
+              )}
+
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>
                   {matchedCount} / {matches.length} {t.importModal.matchedBadge}
@@ -607,6 +636,19 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                         {hasMatch ? (
                           <div className="text-[11px] text-emerald-400/90 truncate flex items-center gap-1.5 mt-0.5">
                             <Check className="w-3 h-3 flex-shrink-0" />
+                            {matchMode === 'video' && (
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[10px] font-semibold flex-shrink-0 ${
+                                  item.matchMode === 'audio-fallback'
+                                    ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                }`}
+                              >
+                                {item.matchMode === 'audio-fallback'
+                                  ? t.importModal.fallbackAudioBadge
+                                  : t.importModal.officialMvBadge}
+                              </span>
+                            )}
                             <span className="truncate">
                               {item.matched!.uploader ? `${item.matched!.uploader} • ` : ''}
                               {item.matched!.title}

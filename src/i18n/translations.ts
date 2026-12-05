@@ -233,6 +233,12 @@ export interface TranslationSchema {
     cookiesBrowserTitle: string;
     cookiesBrowserSubtitle: string;
     cookiesBrowserNone: string;
+    spotifyApiTitle: string;
+    spotifyApiSubtitle: string;
+    spotifyClientIdLabel: string;
+    spotifyClientIdPlaceholder: string;
+    spotifyClientSecretLabel: string;
+    spotifyClientSecretPlaceholder: string;
     engineTitle: string;
     engineDesc: string;
     updatingEngine: string;
@@ -283,6 +289,10 @@ export interface TranslationSchema {
     deselectAll: string;
     downloadSelected: (count: number) => string;
     backToInput: string;
+    truncatedBanner: string;
+    truncatedCsvBtn: string;
+    officialMvBadge: string;
+    fallbackAudioBadge: string;
   };
 }
 
@@ -522,6 +532,12 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesBrowserTitle: 'Cookies del navegador',
       cookiesBrowserSubtitle: 'Usa tu sesión del navegador para videos con restricción o listas privadas',
       cookiesBrowserNone: 'No usar',
+      spotifyApiTitle: 'Spotify API (opcional — listas >100 canciones)',
+      spotifyApiSubtitle: 'Opcional: usa credenciales gratuitas de developer.spotify.com/dashboard para cargar listas completas.',
+      spotifyClientIdLabel: 'Client ID',
+      spotifyClientIdPlaceholder: 'Pega tu Spotify Client ID',
+      spotifyClientSecretLabel: 'Client Secret',
+      spotifyClientSecretPlaceholder: 'Pega tu Spotify Client Secret',
       engineTitle: 'Motor de descarga (yt-dlp)',
       engineDesc:
         'Se actualiza automáticamente al iniciar, o puedes buscar actualizaciones manualmente.',
@@ -574,6 +590,10 @@ export const translations: Record<Language, TranslationSchema> = {
       deselectAll: 'Deseleccionar todo',
       downloadSelected: (count) => `Descargar seleccionados (${count})`,
       backToInput: 'Cambiar fuente',
+      truncatedBanner: 'Spotify limita la vista pública previa a 100 canciones. Para cargar las 300+ canciones: importa un archivo CSV/TXT (Exportify / Tune My Music) o configura Spotify API en Ajustes.',
+      truncatedCsvBtn: 'Importar CSV / TXT',
+      officialMvBadge: 'MV Oficial',
+      fallbackAudioBadge: 'YT Music',
     },
   },
   en: {
@@ -811,6 +831,12 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesBrowserTitle: 'Browser cookies',
       cookiesBrowserSubtitle: 'Use your browser session for age-restricted videos and private playlists',
       cookiesBrowserNone: 'None',
+      spotifyApiTitle: 'Spotify API (optional — playlists >100 songs)',
+      spotifyApiSubtitle: 'Optional: enter free credentials from developer.spotify.com/dashboard to load full Spotify playlists.',
+      spotifyClientIdLabel: 'Client ID',
+      spotifyClientIdPlaceholder: 'Paste your Spotify Client ID',
+      spotifyClientSecretLabel: 'Client Secret',
+      spotifyClientSecretPlaceholder: 'Paste your Spotify Client Secret',
       engineTitle: 'Download engine (yt-dlp)',
       engineDesc:
         'Updates automatically on startup, or you can check for updates manually.',
@@ -863,6 +889,10 @@ export const translations: Record<Language, TranslationSchema> = {
       deselectAll: 'Deselect all',
       downloadSelected: (count) => `Download selected (${count})`,
       backToInput: 'Change source',
+      truncatedBanner: 'Spotify caps its public embed preview at 100 tracks. To import all 300+ tracks: import a CSV/TXT file (Exportify / Tune My Music) or add your free Spotify API keys in Settings.',
+      truncatedCsvBtn: 'Import CSV / TXT',
+      officialMvBadge: 'Official MV',
+      fallbackAudioBadge: 'YT Music',
     },
   },
 };

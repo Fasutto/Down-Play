@@ -78,6 +78,8 @@ interface AnalyzerViewProps {
     codec: VideoCodec;
   }) => void;
   cookiesBrowser?: string;
+  spotifyClientId?: string;
+  spotifyClientSecret?: string;
   downloadPath: string;
   onUpdatePath: (path: string) => void;
   format: DownloadFormat | null;
@@ -99,6 +101,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   onAddPlaylistDownloads,
   onAddBatchDownloads,
   cookiesBrowser,
+  spotifyClientId,
+  spotifyClientSecret,
   downloadPath,
   onUpdatePath,
   format,
@@ -1014,6 +1018,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         isOpen={showImportModal}
         initialUrl={importInitialUrl}
         cookiesBrowser={cookiesBrowser}
+        spotifyClientId={spotifyClientId}
+        spotifyClientSecret={spotifyClientSecret}
         defaultQuality={activeQuality}
         defaultCodec={codec || 'H264'}
         onClose={() => {

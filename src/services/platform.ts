@@ -18,6 +18,8 @@ export interface ExternalPlaylist {
   source: string;
   title: string;
   coverUrl?: string;
+  truncated?: boolean;
+  totalTracksHint?: number;
   tracks: ImportedTrack[];
 }
 
@@ -504,14 +506,23 @@ export class PlatformService {
     return null;
   }
 
-  public static async importExternalPlaylist(url: string): Promise<ExternalPlaylist> {
+  public static async importExternalPlaylist(
+    url: string,
+    spotifyCredentials?: { clientId?: string; clientSecret?: string }
+  ): Promise<ExternalPlaylist> {
+    const spotifyClientId = spotifyCredentials?.clientId?.trim() || undefined;
+    const spotifyClientSecret = spotifyCredentials?.clientSecret?.trim() || undefined;
     if (this.getPlatform() === 'tauri') {
-      return await invoke<ExternalPlaylist>('import_external_playlist', { url });
+      return await invoke<ExternalPlaylist>('import_external_playlist', {
+        url,
+        spotifyClientId,
+        spotifyClientSecret
+      });
     }
     const res = await fetch('/api/import-playlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url, spotifyClientId, spotifyClientSecret })
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Error importando lista externa' }));

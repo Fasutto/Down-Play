@@ -59,6 +59,10 @@ pub struct ExternalPlaylist {
     pub title: String,
     pub cover_url: Option<String>,
     pub tracks: Vec<ImportedTrack>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tracks_hint: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, Clone, PartialEq)]
@@ -71,6 +75,7 @@ pub struct MatchCandidate {
     pub duration_secs: Option<f64>,
     pub thumbnail: Option<String>,
     pub description: Option<String>,
+    pub view_count: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -345,12 +350,79 @@ pub fn parse_spotify_embed_html(html: &str) -> Result<ExternalPlaylist, String> 
         return Err("La lista de Spotify está vacía o requiere iniciar sesión.".to_string());
     }
 
+    let truncated = if tracks.len() >= 100 {
+        Some(true)
+    } else {
+        None
+    };
+
     Ok(ExternalPlaylist {
         source: "spotify".to_string(),
         title,
         cover_url,
+        truncated,
+        total_tracks_hint: None,
         tracks,
     })
+}
+
+pub fn parse_spotify_api_items(
+    items: &[serde_json::Value],
+    fallback_cover: Option<&str>,
+) -> Vec<ImportedTrack> {
+    items
+        .iter()
+        .filter_map(|entry| {
+            let track_obj = if entry["track"].is_object() {
+                &entry["track"]
+            } else {
+                entry
+            };
+            let title = track_obj["name"].as_str()?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let artist = track_obj["artists"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| a["name"].as_str().map(str::trim))
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let album = track_obj["album"]["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let duration_secs = track_obj["duration_ms"]
+                .as_f64()
+                .filter(|d| *d > 0.0)
+                .map(|d| d / 1000.0);
+            let cover_url = track_obj["album"]["images"]
+                .as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|img| img["url"].as_str())
+                .map(|s| s.to_string())
+                .or_else(|| fallback_cover.map(|s| s.to_string()));
+            let isrc = track_obj["external_ids"]["isrc"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+
+            Some(ImportedTrack {
+                title: title.to_string(),
+                artist,
+                album,
+                duration_secs,
+                cover_url,
+                isrc,
+            })
+        })
+        .collect()
 }
 
 pub fn parse_deezer_playlist_json(raw: &serde_json::Value) -> Result<ExternalPlaylist, String> {
@@ -414,6 +486,8 @@ pub fn parse_deezer_playlist_json(raw: &serde_json::Value) -> Result<ExternalPla
         source: "deezer".to_string(),
         title,
         cover_url,
+        truncated: None,
+        total_tracks_hint: None,
         tracks,
     })
 }
@@ -503,6 +577,8 @@ fn parse_ld_json_playlist(val: &serde_json::Value, source: &str) -> Option<Exter
         source: source.to_string(),
         title,
         cover_url,
+        truncated: None,
+        total_tracks_hint: None,
         tracks,
     })
 }
@@ -512,7 +588,7 @@ fn collect_tracks_recursively(
     out: &mut Vec<ImportedTrack>,
     seen: &mut HashSet<String>,
 ) {
-    if out.len() >= 500 {
+    if out.len() >= 2000 {
         return;
     }
     match node {
@@ -605,6 +681,8 @@ pub fn parse_apple_music_html(html: &str) -> Result<ExternalPlaylist, String> {
                 source: "apple".to_string(),
                 title: extract_og_title(html).unwrap_or_else(|| "Apple Music Playlist".to_string()),
                 cover_url: None,
+                truncated: None,
+                total_tracks_hint: None,
                 tracks,
             });
         }
@@ -633,6 +711,8 @@ pub fn parse_amazon_music_html(html: &str) -> Result<ExternalPlaylist, String> {
                     title: extract_og_title(html)
                         .unwrap_or_else(|| "Amazon Music Playlist".to_string()),
                     cover_url: None,
+                    truncated: None,
+                    total_tracks_hint: None,
                     tracks,
                 });
             }
@@ -654,6 +734,8 @@ pub fn parse_amazon_music_html(html: &str) -> Result<ExternalPlaylist, String> {
                             title: extract_og_title(html)
                                 .unwrap_or_else(|| "Amazon Music Playlist".to_string()),
                             cover_url: None,
+                            truncated: None,
+                            total_tracks_hint: None,
                             tracks,
                         });
                     }
@@ -763,6 +845,8 @@ pub fn parse_playlist_text(
                 source: "m3u".to_string(),
                 title: default_title,
                 cover_url: None,
+                truncated: None,
+                total_tracks_hint: None,
                 tracks,
             });
         }
@@ -847,6 +931,8 @@ pub fn parse_playlist_text(
                     source: "csv".to_string(),
                     title: default_title,
                     cover_url: None,
+                    truncated: None,
+                    total_tracks_hint: None,
                     tracks,
                 });
             }
@@ -891,11 +977,167 @@ pub fn parse_playlist_text(
         source: "txt".to_string(),
         title: default_title,
         cover_url: None,
+        truncated: None,
+        total_tracks_hint: None,
         tracks,
     })
 }
 
-pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlaylist, String> {
+fn form_encode_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.as_bytes() {
+        let ch = *byte as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn spotify_api_client() -> Result<Client, String> {
+    let policy = Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Demasiadas redirecciones.");
+        }
+        let url = attempt.url();
+        let valid = url.scheme() == "https"
+            && matches!(url.host_str(), Some("accounts.spotify.com" | "api.spotify.com"));
+        if valid {
+            attempt.follow()
+        } else {
+            attempt.error("Redirección bloqueada fuera de Spotify API.")
+        }
+    });
+    Client::builder()
+        .timeout(Duration::from_secs(12))
+        .redirect(policy)
+        .user_agent("Down-Play/1.5.0")
+        .build()
+        .map_err(|e| format!("Error creando cliente HTTP de Spotify: {e}"))
+}
+
+async fn fetch_spotify_web_api_playlist(
+    kind: &str,
+    id: &str,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<ExternalPlaylist, String> {
+    let client = spotify_api_client()?;
+    let token_body = format!(
+        "grant_type=client_credentials&client_id={}&client_secret={}",
+        form_encode_component(client_id.trim()),
+        form_encode_component(client_secret.trim())
+    );
+    let token_json: serde_json::Value = client
+        .post("https://accounts.spotify.com/api/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(token_body)
+        .send()
+        .await
+        .map_err(|e| format!("Error autenticando con Spotify API: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Spotify rechazó tus credenciales (Client ID / Secret): {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Error leyendo token de Spotify: {e}"))?;
+
+    let token = token_json["access_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Spotify no devolvió access_token válido.".to_string())?
+        .to_string();
+
+    let first_url = if kind == "album" {
+        format!("https://api.spotify.com/v1/albums/{id}")
+    } else {
+        format!(
+            "https://api.spotify.com/v1/playlists/{id}?fields=name,images,tracks(total,next,items(track(name,duration_ms,artists(name),album(name,images),external_ids)))"
+        )
+    };
+
+    let first_json: serde_json::Value = client
+        .get(&first_url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("Error leyendo lista desde Spotify API: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Spotify API devolvió error (¿playlist privada o ID inválido?): {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Error parseando respuesta de Spotify API: {e}"))?;
+
+    let title = first_json["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Spotify Playlist")
+        .to_string();
+    let cover_url = first_json["images"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|img| img["url"].as_str())
+        .map(|s| s.to_string());
+    let total_tracks_hint = first_json["tracks"]["total"]
+        .as_u64()
+        .map(|n| n as usize);
+
+    let mut all_tracks = Vec::new();
+    if let Some(items) = first_json["tracks"]["items"].as_array() {
+        all_tracks.extend(parse_spotify_api_items(items, cover_url.as_deref()));
+    }
+
+    let mut next_url = first_json["tracks"]["next"]
+        .as_str()
+        .map(|s| s.to_string());
+    let mut pages = 0_usize;
+    while let Some(page_url) = next_url.take() {
+        if pages >= 25 || all_tracks.len() >= 2500 {
+            break;
+        }
+        let Ok(parsed_next) = Url::parse(&page_url) else {
+            break;
+        };
+        if parsed_next.scheme() != "https" || parsed_next.host_str() != Some("api.spotify.com") {
+            break;
+        }
+        pages += 1;
+        let Ok(resp) = client.get(parsed_next.as_str()).bearer_auth(&token).send().await else {
+            break;
+        };
+        if !resp.status().is_success() {
+            break;
+        }
+        let Ok(page_json) = resp.json::<serde_json::Value>().await else {
+            break;
+        };
+        if let Some(items) = page_json["items"].as_array() {
+            all_tracks.extend(parse_spotify_api_items(items, cover_url.as_deref()));
+        }
+        next_url = page_json["next"].as_str().map(|s| s.to_string());
+    }
+
+    if all_tracks.is_empty() {
+        return Err("La lista de Spotify está vacía.".to_string());
+    }
+
+    Ok(ExternalPlaylist {
+        source: "spotify".to_string(),
+        title,
+        cover_url,
+        truncated: None,
+        total_tracks_hint,
+        tracks: all_tracks,
+    })
+}
+
+pub async fn import_external_playlist_url(
+    raw_url: &str,
+    spotify_client_id: Option<&str>,
+    spotify_client_secret: Option<&str>,
+) -> Result<ExternalPlaylist, String> {
     let (source, parsed) = validate_external_playlist_url(raw_url)?;
     let client = ssrf_safe_client()?;
 
@@ -903,6 +1145,11 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
         "spotify" => {
             let (kind, id) = extract_kind_and_id(parsed.path(), &["playlist", "album"])
                 .ok_or_else(|| "URL de Spotify no contiene un ID válido.".to_string())?;
+            let cid = spotify_client_id.map(str::trim).filter(|s| !s.is_empty());
+            let csec = spotify_client_secret.map(str::trim).filter(|s| !s.is_empty());
+            if let (Some(id_val), Some(sec_val)) = (cid, csec) {
+                return fetch_spotify_web_api_playlist(&kind, &id, id_val, sec_val).await;
+            }
             let embed_url = format!("https://open.spotify.com/embed/{kind}/{id}");
             let html = client
                 .get(&embed_url)
@@ -930,7 +1177,57 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
                 .json::<serde_json::Value>()
                 .await
                 .map_err(|e| format!("Error leyendo JSON de Deezer: {e}"))?;
-            parse_deezer_playlist_json(&json)
+            let mut pl = parse_deezer_playlist_json(&json)?;
+            let mut next_url = json["tracks"]["next"].as_str().map(|s| s.to_string());
+            let mut pages = 0_usize;
+            while let Some(page_url) = next_url.take() {
+                if pages >= 20 || pl.tracks.len() >= 2000 {
+                    break;
+                }
+                let Ok(parsed_next) = Url::parse(&page_url) else {
+                    break;
+                };
+                if parsed_next.scheme() != "https"
+                    || parsed_next.host_str() != Some("api.deezer.com")
+                {
+                    break;
+                }
+                pages += 1;
+                let Ok(resp) = client.get(parsed_next.as_str()).send().await else {
+                    break;
+                };
+                if !resp.status().is_success() {
+                    break;
+                }
+                let Ok(page_json) = resp.json::<serde_json::Value>().await else {
+                    break;
+                };
+                if let Some(arr) = page_json["data"].as_array() {
+                    for item in arr {
+                        if let Some(t) = item["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            let artist = item["artist"]["name"].as_str().unwrap_or_default().trim().to_string();
+                            let album = item["album"]["title"].as_str().map(|s| s.trim().to_string());
+                            let duration_secs = item["duration"].as_f64().filter(|d| *d > 0.0);
+                            let item_cover = item["album"]["cover_big"]
+                                .as_str()
+                                .or_else(|| item["album"]["cover_medium"].as_str())
+                                .map(|s| s.to_string())
+                                .or_else(|| pl.cover_url.clone());
+                            let isrc = item["isrc"].as_str().map(|s| s.trim().to_string());
+                            pl.tracks.push(ImportedTrack {
+                                title: t.to_string(),
+                                artist,
+                                album,
+                                duration_secs,
+                                cover_url: item_cover,
+                                isrc,
+                            });
+                        }
+                    }
+                }
+                next_url = page_json["next"].as_str().map(|s| s.to_string());
+            }
+            Ok(pl)
         }
         "apple" => {
             let html = client
@@ -970,19 +1267,248 @@ fn normalized_tokens(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn contains_phrase(haystack_lower: &str, needle: &str) -> bool {
-    if haystack_lower.contains(needle) {
+fn compact_alnum(raw: &str) -> String {
+    raw.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+const FAN_CHANNEL_WORDS: &[&str] = &[
+    "fmv",
+    "fan",
+    "lyrics",
+    "lyric",
+    "evolution",
+    "subs",
+    "sub",
+    "translations",
+    "translation",
+    "edits",
+    "color coded",
+    "karaoke",
+];
+
+const OFFICIAL_LABELS: &[&str] = &[
+    "jyp entertainment",
+    "hybe labels",
+    "smtown",
+    "yg entertainment",
+    "1thek",
+    "stone music entertainment",
+    "starship",
+    "starshiptv",
+    "cube entertainment",
+    "rbw",
+    "kq entertainment",
+    "fantagio",
+    "pledis",
+    "ador",
+    "source music",
+    "bighit",
+    "wakeone",
+    "warner music",
+    "sony music",
+    "universal music",
+    "atlantic records",
+    "republic records",
+    "interscope",
+    "columbia records",
+    "rca records",
+    "capitol records",
+    "def jam",
+    "avex",
+    "king records",
+    "lantis",
+    "aniplex",
+    "twice japan official youtube channel",
+];
+
+pub fn has_official_mv_tag(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    if lower.contains("fm/v") || lower.contains("fmv") {
+        // Explicit check below ensures fan MVs never accidentally trip standalone MV tags
+    }
+    if lower.contains("official music video")
+        || lower.contains("official video")
+        || lower.contains("official m/v")
+        || lower.contains("official mv")
+        || lower.contains("music video")
+    {
         return true;
+    }
+    static MV_WORD_RE: OnceLock<Regex> = OnceLock::new();
+    let re = MV_WORD_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[^a-z])m/?v(?:$|[^a-z])").expect("valid mv regex")
+    });
+    re.is_match(title)
+}
+
+pub fn is_fan_made_candidate(title: &str, uploader: &str, source_title: &str) -> bool {
+    let title_lower = title.to_lowercase();
+    let uploader_lower = uploader.trim().to_lowercase();
+    let src_lower = source_title.to_lowercase();
+
+    let title_markers = [
+        "fm/v",
+        "fmv",
+        "fan made",
+        "fanmade",
+        "fan-made",
+        "fan mv",
+        "fan m/v",
+        "fan video",
+        "amv",
+        "gmv",
+        "unofficial",
+        "color coded",
+        "han/rom/eng",
+        "han|rom|eng",
+        "line distribution",
+        "karaoke",
+        "nightcore",
+        "sped up",
+        "slowed",
+        "8d",
+        "reaction",
+        "cover",
+        "parody",
+        "teaser",
+        "trailer",
+        "behind the scenes",
+        "making film",
+        "fancam",
+        "dance practice",
+        "mirrored",
+        "live stage",
+        "m countdown",
+        "music bank",
+        "inkigayo",
+        "show champion",
+        "music core",
+        "fanmeeting",
+        "concert",
+        "lyrics",
+    ];
+    for kw in title_markers {
+        if title_lower.contains(kw) && !src_lower.contains(kw) {
+            return true;
+        }
+    }
+
+    static LIVE_WORD_RE: OnceLock<Regex> = OnceLock::new();
+    let live_re = LIVE_WORD_RE.get_or_init(|| {
+        Regex::new(r"(?i)\blive\b").expect("valid live regex")
+    });
+    if live_re.is_match(title) && !live_re.is_match(source_title) {
+        return true;
+    }
+
+    for kw in FAN_CHANNEL_WORDS {
+        if uploader_lower.contains(kw) && !src_lower.contains(kw) {
+            return true;
+        }
     }
     false
 }
 
-/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Topic studio tracks;
-/// "video" prefers Official Music Videos / VEVO uploads).
+pub fn has_unrequested_edition(cand_title: &str, source_title: &str) -> bool {
+    let cand_lower = cand_title.to_lowercase();
+    let src_lower = source_title.to_lowercase();
+    let edition_markers = [
+        "japanese ver",
+        "jp ver",
+        "jpn ver",
+        "english ver",
+        "eng ver",
+        "korean ver",
+        "kr ver",
+        "chinese ver",
+        "chn ver",
+        "spanish ver",
+        "acoustic",
+        "remix",
+        "orchestra",
+        "piano ver",
+        "instrumental",
+        "inst.",
+        "demo",
+        "special video",
+        "dance ver",
+        "performance ver",
+        "choreography",
+    ];
+    edition_markers
+        .iter()
+        .any(|kw| cand_lower.contains(kw) && !src_lower.contains(kw))
+}
+
+fn is_generic_topic_channel(uploader_lower: &str) -> bool {
+    uploader_lower == "release - topic"
+        || uploader_lower == "various artists - topic"
+        || uploader_lower.starts_with("release - topic")
+}
+
+pub fn is_exact_artist_channel(uploader: &str, artist: &str) -> bool {
+    let up_trim = uploader.trim();
+    let up_lower = up_trim.to_lowercase();
+    if up_lower.is_empty() || is_generic_topic_channel(&up_lower) {
+        return false;
+    }
+    if FAN_CHANNEL_WORDS.iter().any(|kw| up_lower.contains(kw)) {
+        return false;
+    }
+
+    let cleaned_up = up_lower
+        .strip_suffix(" - topic")
+        .or_else(|| up_lower.strip_suffix(" official"))
+        .or_else(|| up_lower.strip_suffix(" vevo"))
+        .or_else(|| up_lower.strip_suffix("vevo"))
+        .unwrap_or(&up_lower)
+        .trim();
+    let up_compact = compact_alnum(cleaned_up);
+    if up_compact.is_empty() {
+        return false;
+    }
+
+    for part in artist.split([',', '&', '/']) {
+        let a_compact = compact_alnum(part);
+        if !a_compact.is_empty() && up_compact == a_compact {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn is_official_label_or_artist_channel(uploader: &str, artist: &str) -> bool {
+    let up_lower = uploader.trim().to_lowercase();
+    if up_lower.is_empty() || is_generic_topic_channel(&up_lower) {
+        return false;
+    }
+    if FAN_CHANNEL_WORDS.iter().any(|kw| up_lower.contains(kw)) {
+        return false;
+    }
+    if is_exact_artist_channel(uploader, artist) || up_lower.ends_with("vevo") {
+        return true;
+    }
+    OFFICIAL_LABELS
+        .iter()
+        .any(|label| up_lower.contains(label))
+}
+
+fn is_topic_upload(cand: &MatchCandidate) -> bool {
+    let uploader_lower = cand.uploader.trim().to_lowercase();
+    let desc_lower = cand.description.as_deref().unwrap_or_default().to_lowercase();
+    (uploader_lower.ends_with(" - topic") && !is_generic_topic_channel(&uploader_lower))
+        || desc_lower.contains("auto-generated by youtube")
+        || desc_lower.contains("provided to youtube")
+}
+
+/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Topic / Official Artist Channel
+/// studio tracks; "video" prefers Official Music Videos / official labels & artist channels).
 pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mode: &str) -> f64 {
     let cand_title_lower = cand.title.to_lowercase();
     let uploader_lower = cand.uploader.trim().to_lowercase();
-    let desc_lower = cand.description.as_deref().unwrap_or_default().to_lowercase();
     let source_title_lower = track.title.to_lowercase();
 
     let title_tokens = normalized_tokens(&track.title);
@@ -1014,44 +1540,42 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
         }
     }
 
-    let is_topic = uploader_lower.ends_with(" - topic")
-        || desc_lower.contains("auto-generated by youtube")
-        || desc_lower.contains("provided to youtube");
+    if is_fan_made_candidate(&cand.title, &cand.uploader, &track.title) {
+        score -= 70.0;
+    }
+    if has_unrequested_edition(&cand.title, &track.title) {
+        score -= 45.0;
+    }
 
-    let has_official_mv_tag = contains_phrase(&cand_title_lower, "official music video")
-        || contains_phrase(&cand_title_lower, "official video")
-        || contains_phrase(&cand_title_lower, "m/v")
-        || cand_title_tokens.contains("mv");
+    let topic_upload = is_topic_upload(cand);
+    let mv_tag = has_official_mv_tag(&cand.title);
+
+    if let Some(views) = cand.view_count.filter(|v| *v > 0) {
+        let log_v = (views as f64).log10().clamp(0.0, 6.0);
+        score += log_v * 2.0;
+    }
 
     if mode == "video" {
-        if has_official_mv_tag {
+        if mv_tag {
             score += 40.0;
         }
-        if uploader_lower.contains("vevo") {
-            score += 25.0;
-        } else if !is_topic
-            && !artist_tokens.is_empty()
-            && artist_tokens.iter().any(|t| uploader_lower.contains(t.as_str()))
-        {
-            score += 20.0;
+        if is_official_label_or_artist_channel(&cand.uploader, &track.artist) {
+            score += 30.0;
         }
-        if is_topic {
+        if topic_upload {
             score -= 35.0;
         }
-        for kw in ["cover", "karaoke", "lyrics"] {
-            if cand_title_lower.contains(kw) && !source_title_lower.contains(kw) {
-                score -= 30.0;
-            }
-        }
     } else {
-        // Audio mode (YouTube Music studio audio preference)
-        if uploader_lower.ends_with(" - topic") {
-            score += 45.0;
-        } else if is_topic {
-            score += 30.0;
-        } else if contains_phrase(&cand_title_lower, "official audio")
-            || cand_title_lower.contains("audio")
+        // Audio mode (YouTube Music / OAC studio audio preference)
+        if is_generic_topic_channel(&uploader_lower) {
+            score -= 25.0;
+        } else if uploader_lower.ends_with(" - topic")
+            || (is_exact_artist_channel(&cand.uploader, &track.artist) && !mv_tag)
         {
+            score += 45.0;
+        } else if topic_upload {
+            score += 30.0;
+        } else if cand_title_lower.contains("official audio") || cand_title_lower.contains("audio") {
             score += 15.0;
         }
 
@@ -1066,17 +1590,34 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
             }
         }
 
-        if has_official_mv_tag && !source_title_lower.contains("video") {
+        if mv_tag && !source_title_lower.contains("video") {
             score -= 30.0;
-        }
-        for kw in ["live", "concert", "cover", "remix", "sped up", "slowed", "karaoke", "8d"] {
-            if cand_title_lower.contains(kw) && !source_title_lower.contains(kw) {
-                score -= 35.0;
-            }
         }
     }
 
     score
+}
+
+pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> bool {
+    if is_fan_made_candidate(&cand.title, &cand.uploader, &track.title) {
+        return false;
+    }
+    if has_unrequested_edition(&cand.title, &track.title) {
+        return false;
+    }
+    if is_topic_upload(cand) || is_generic_topic_channel(&cand.uploader.trim().to_lowercase()) {
+        return false;
+    }
+    if !has_official_mv_tag(&cand.title) {
+        return false;
+    }
+    let trusted_channel = is_official_label_or_artist_channel(&cand.uploader, &track.artist)
+        || (cand.title.to_lowercase().contains("official")
+            && cand.view_count.unwrap_or(0) >= 250_000);
+    if !trusted_channel {
+        return false;
+    }
+    score_youtube_candidate(track, cand, "video") >= 45.0
 }
 
 async fn run_yt_dlp_search(
@@ -1147,6 +1688,7 @@ async fn run_yt_dlp_search(
             })
             .map(|s| s.to_string());
         let description = raw["description"].as_str().map(|s| s.to_string());
+        let view_count = raw["view_count"].as_u64();
 
         candidates.push(MatchCandidate {
             id,
@@ -1156,9 +1698,19 @@ async fn run_yt_dlp_search(
             duration_secs,
             thumbnail,
             description,
+            view_count,
         });
     }
     candidates
+}
+
+fn merge_dedupe_candidates(base: &mut Vec<MatchCandidate>, extra: Vec<MatchCandidate>) {
+    let mut seen: HashSet<String> = base.iter().map(|c| c.id.clone()).collect();
+    for cand in extra {
+        if seen.insert(cand.id.clone()) {
+            base.push(cand);
+        }
+    }
 }
 
 pub async fn match_tracks_with_yt_dlp<F>(
@@ -1216,23 +1768,64 @@ where
             } else {
                 format!("{} {}", track.artist.trim(), track.title.trim())
             };
-            let query = if mode_str == "video" {
-                format!("ytsearch5:{base_query} official music video")
-            } else {
-                format!("ytsearch5:{base_query} topic")
-            };
 
-            let mut candidates = run_yt_dlp_search(&bin, &query, cookies.as_deref()).await;
-            if candidates.is_empty() && mode_str == "audio" && !flag.load(Ordering::SeqCst) {
-                let fallback_q = format!("ytsearch5:{base_query} audio");
-                candidates = run_yt_dlp_search(&bin, &fallback_q, cookies.as_deref()).await;
-            }
-
+            let mut resolved_mode = mode_str.clone();
             let mut best: Option<(f64, MatchCandidate)> = None;
-            for cand in candidates {
-                let s = score_youtube_candidate(&track, &cand, &mode_str);
-                if best.as_ref().map_or(true, |(best_s, _)| s > *best_s) {
-                    best = Some((s, cand));
+
+            if mode_str == "video" {
+                let mv_query = format!("ytsearch5:{base_query} official music video");
+                let mut candidates = run_yt_dlp_search(&bin, &mv_query, cookies.as_deref()).await;
+
+                let mut best_mv: Option<(f64, MatchCandidate)> = None;
+                for cand in &candidates {
+                    if !is_credible_official_mv(&track, cand) {
+                        continue;
+                    }
+                    let s = score_youtube_candidate(&track, cand, "video");
+                    if best_mv.as_ref().map_or(true, |(bs, _)| s > *bs) {
+                        best_mv = Some((s, cand.clone()));
+                    }
+                }
+
+                if let Some(found_mv) = best_mv {
+                    best = Some(found_mv);
+                } else if !flag.load(Ordering::SeqCst) {
+                    // Stage 2 fallback: no credible Official MV -> fetch clean YouTube Music studio track
+                    let topic_query = format!("ytsearch5:{base_query} topic");
+                    let extra = run_yt_dlp_search(&bin, &topic_query, cookies.as_deref()).await;
+                    merge_dedupe_candidates(&mut candidates, extra);
+
+                    let mut best_audio: Option<(f64, MatchCandidate)> = None;
+                    for cand in candidates {
+                        let s = score_youtube_candidate(&track, &cand, "audio");
+                        if best_audio.as_ref().map_or(true, |(bs, _)| s > *bs) {
+                            best_audio = Some((s, cand));
+                        }
+                    }
+                    if let Some((s, cand)) = best_audio.filter(|(score, _)| *score >= 10.0) {
+                        resolved_mode = "audio-fallback".to_string();
+                        best = Some((s, cand));
+                    }
+                }
+            } else {
+                let topic_query = format!("ytsearch5:{base_query} topic");
+                let mut candidates = run_yt_dlp_search(&bin, &topic_query, cookies.as_deref()).await;
+                let top_topic_score = candidates
+                    .iter()
+                    .map(|c| score_youtube_candidate(&track, c, "audio"))
+                    .fold(f64::NEG_INFINITY, f64::max);
+
+                if (candidates.is_empty() || top_topic_score < 65.0) && !flag.load(Ordering::SeqCst) {
+                    let audio_query = format!("ytsearch5:{base_query} audio");
+                    let extra = run_yt_dlp_search(&bin, &audio_query, cookies.as_deref()).await;
+                    merge_dedupe_candidates(&mut candidates, extra);
+                }
+
+                for cand in candidates {
+                    let s = score_youtube_candidate(&track, &cand, "audio");
+                    if best.as_ref().map_or(true, |(bs, _)| s > *bs) {
+                        best = Some((s, cand));
+                    }
                 }
             }
 
@@ -1260,7 +1853,7 @@ where
                 source: track,
                 matched,
                 confidence,
-                match_mode: mode_str,
+                match_mode: resolved_mode,
             };
             let done = counter.fetch_add(1, Ordering::SeqCst) + 1;
             cb_clone(done, total, item.clone());
@@ -1303,37 +1896,54 @@ mod tests {
     }
 
     #[test]
-    fn parse_spotify_embed_extracts_tracks_durations_and_cover() {
-        let html = r#"
-        <html><head></head><body>
-        <script id="__NEXT_DATA__" type="application/json">
-        {
-          "props": {
-            "pageProps": {
-              "state": {
-                "data": {
-                  "entity": {
-                    "name": "Synthwave Nights",
-                    "coverArt": { "sources": [{ "url": "https://i.scdn.co/image/cover1" }] },
-                    "trackList": [
-                      { "title": "Blinding Lights", "subtitle": "The Weeknd", "duration": 200040 },
-                      { "title": "Nightcall", "subtitle": "Kavinsky", "duration": 258000 }
-                    ]
-                  }
-                }
-              }
-            }
-          }
+    fn parse_spotify_embed_and_api_items_handle_truncation_and_full_pages() {
+        let mut tracks_json = Vec::new();
+        for i in 0..100 {
+            tracks_json.push(json!({
+                "title": format!("Track {i}"),
+                "subtitle": "Artist X",
+                "duration": 200000
+            }));
         }
-        </script>
-        </body></html>
-        "#;
-        let pl = parse_spotify_embed_html(html).expect("spotify embed");
-        assert_eq!(pl.source, "spotify");
-        assert_eq!(pl.title, "Synthwave Nights");
-        assert_eq!(pl.tracks.len(), 2);
-        assert_eq!(pl.tracks[0].artist, "The Weeknd");
-        assert_eq!(pl.tracks[0].duration_secs, Some(200.04));
+        let html = format!(
+            r#"<html><body><script id="__NEXT_DATA__" type="application/json">{}</script></body></html>"#,
+            json!({
+                "props": {
+                    "pageProps": {
+                        "state": {
+                            "data": {
+                                "entity": {
+                                    "name": "Big Spotify Mix",
+                                    "trackList": tracks_json
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        );
+        let pl = parse_spotify_embed_html(&html).expect("spotify embed");
+        assert_eq!(pl.tracks.len(), 100);
+        assert_eq!(pl.truncated, Some(true));
+
+        let api_items = vec![json!({
+            "track": {
+                "name": "TT",
+                "duration_ms": 213000,
+                "artists": [{ "name": "TWICE" }],
+                "album": {
+                    "name": "TWICEcoaster",
+                    "images": [{ "url": "https://i.scdn.co/image/tt" }]
+                },
+                "external_ids": { "isrc": "US5TA1600001" }
+            }
+        })];
+        let parsed_api = parse_spotify_api_items(&api_items, None);
+        assert_eq!(parsed_api.len(), 1);
+        assert_eq!(parsed_api[0].title, "TT");
+        assert_eq!(parsed_api[0].artist, "TWICE");
+        assert_eq!(parsed_api[0].duration_secs, Some(213.0));
+        assert_eq!(parsed_api[0].isrc.as_deref(), Some("US5TA1600001"));
     }
 
     #[test]
@@ -1430,6 +2040,7 @@ mod tests {
             duration_secs: Some(200.0),
             thumbnail: None,
             description: Some("Provided to YouTube by Republic Records\nAuto-generated by YouTube.".to_string()),
+            view_count: Some(50_000_000),
         };
         let mv = MatchCandidate {
             id: "mv1".to_string(),
@@ -1439,15 +2050,157 @@ mod tests {
             duration_secs: Some(262.0),
             thumbnail: None,
             description: Some("Official music video".to_string()),
+            view_count: Some(800_000_000),
         };
 
         assert!(
             score_youtube_candidate(&track, &topic, "audio")
                 > score_youtube_candidate(&track, &mv, "audio")
         );
+        assert!(is_credible_official_mv(&track, &mv));
         assert!(
             score_youtube_candidate(&track, &mv, "video")
                 > score_youtube_candidate(&track, &topic, "video")
+        );
+    }
+
+    #[test]
+    fn rejects_fan_made_mvs_and_unrequested_editions_for_kpop_tracks() {
+        // 1. TWICE — Turtle: no Official MV exists; reject BANGTWICE EVOLUTION & Twice FMV, prefer TWICE OAC track
+        let turtle = ImportedTrack {
+            title: "Turtle".to_string(),
+            artist: "TWICE".to_string(),
+            album: None,
+            duration_secs: Some(198.0),
+            cover_url: None,
+            isrc: None,
+        };
+        let bangtwice_mv = MatchCandidate {
+            id: "fan1".to_string(),
+            title: "TWICE - TURTLE MV".to_string(),
+            url: "https://www.youtube.com/watch?v=fan1".to_string(),
+            uploader: "BANGTWICE EVOLUTION".to_string(),
+            duration_secs: Some(217.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(4070),
+        };
+        let twice_fmv = MatchCandidate {
+            id: "fan2".to_string(),
+            title: "TWICE トゥワイス TURTLE Music Video".to_string(),
+            url: "https://www.youtube.com/watch?v=fan2".to_string(),
+            uploader: "Twice FMV".to_string(),
+            duration_secs: Some(220.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(52592),
+        };
+        let oac_turtle = MatchCandidate {
+            id: "oac1".to_string(),
+            title: "거북이 TURTLE".to_string(),
+            url: "https://www.youtube.com/watch?v=oac1".to_string(),
+            uploader: "TWICE".to_string(),
+            duration_secs: Some(199.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(6_271_143),
+        };
+        let release_topic = MatchCandidate {
+            id: "rel1".to_string(),
+            title: "TURTLE (거북이) (By TWICE)".to_string(),
+            url: "https://www.youtube.com/watch?v=rel1".to_string(),
+            uploader: "Release - Topic".to_string(),
+            duration_secs: Some(200.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(3),
+        };
+        assert!(!is_credible_official_mv(&turtle, &bangtwice_mv));
+        assert!(!is_credible_official_mv(&turtle, &twice_fmv));
+        assert!(
+            score_youtube_candidate(&turtle, &oac_turtle, "audio")
+                > score_youtube_candidate(&turtle, &release_topic, "audio")
+        );
+
+        // 2. TWICE — Missing U: FM/V must never trigger has_official_mv_tag or is_credible_official_mv
+        let missing_u = ImportedTrack {
+            title: "Missing U".to_string(),
+            artist: "TWICE".to_string(),
+            album: None,
+            duration_secs: Some(180.0),
+            cover_url: None,
+            isrc: None,
+        };
+        let fan_fmv = MatchCandidate {
+            id: "fmv1".to_string(),
+            title: "TWICE - MISSING YOU FM/V".to_string(),
+            url: "https://www.youtube.com/watch?v=fmv1".to_string(),
+            uploader: "For Myoui".to_string(),
+            duration_secs: Some(181.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(12_000),
+        };
+        let oac_missing_u = MatchCandidate {
+            id: "oac2".to_string(),
+            title: "MISSING U".to_string(),
+            url: "https://www.youtube.com/watch?v=oac2".to_string(),
+            uploader: "TWICE".to_string(),
+            duration_secs: Some(180.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(2_049_526),
+        };
+        assert!(!has_official_mv_tag(&fan_fmv.title));
+        assert!(!is_credible_official_mv(&missing_u, &fan_fmv));
+        assert!(
+            score_youtube_candidate(&missing_u, &oac_missing_u, "audio")
+                > score_youtube_candidate(&missing_u, &fan_fmv, "audio")
+        );
+
+        // 3. TWICE — Like Ooh-Ahh: JYP Entertainment M/V is credible MV; Japanese Ver. penalized in Audio mode
+        let like_ooh_ahh = ImportedTrack {
+            title: "Like Ooh-Ahh".to_string(),
+            artist: "TWICE".to_string(),
+            album: None,
+            duration_secs: Some(215.0),
+            cover_url: None,
+            isrc: None,
+        };
+        let jyp_mv = MatchCandidate {
+            id: "jyp1".to_string(),
+            title: "TWICE \"Like OOH-AHH(OOH-AHH하게)\" M/V".to_string(),
+            url: "https://www.youtube.com/watch?v=jyp1".to_string(),
+            uploader: "JYP Entertainment".to_string(),
+            duration_secs: Some(272.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(540_145_697),
+        };
+        let jp_ver = MatchCandidate {
+            id: "jp1".to_string(),
+            title: "Like OOH-AHH (Japanese Ver.)".to_string(),
+            url: "https://www.youtube.com/watch?v=jp1".to_string(),
+            uploader: "TWICE".to_string(),
+            duration_secs: Some(216.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(2_079_451),
+        };
+        let clean_audio = MatchCandidate {
+            id: "aud1".to_string(),
+            title: "TWICE - Like OOH-AHH (OOH-AHH하게) [MP3 Audio]".to_string(),
+            url: "https://www.youtube.com/watch?v=aud1".to_string(),
+            uploader: "TWICE - Topic".to_string(),
+            duration_secs: Some(216.0),
+            thumbnail: None,
+            description: None,
+            view_count: Some(275_276),
+        };
+        assert!(is_credible_official_mv(&like_ooh_ahh, &jyp_mv));
+        assert!(
+            score_youtube_candidate(&like_ooh_ahh, &clean_audio, "audio")
+                > score_youtube_candidate(&like_ooh_ahh, &jp_ver, "audio")
         );
     }
 }

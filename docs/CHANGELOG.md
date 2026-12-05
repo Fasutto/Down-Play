@@ -12,6 +12,10 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
   - **Format-aware YouTube matcher** (`4`-worker bounded concurrency with live progress & cancel support): **Audio (MP3)** prioritizes clean YouTube Music studio tracks (`Artist - Topic`, Auto-generated audio within `±3s`) over music videos/live covers, while **Video (MP4)** prioritizes Official Music Videos (`M/V`, `Official Video`, `VEVO`).
   - Adds **Import playlist** button and automatic streaming URL detection in `AnalyzerView` opening `PlaylistImportModal`.
 
+### Fixed
+- **Spotify >100-song playlists & Deezer pagination**: Added optional Spotify Web API OAuth2 (`client_credentials`) pagination in Settings + truncation notice with quick CSV/TXT fallback when Spotify's unauthenticated embed preview stops at 100 tracks; added automatic Deezer `tracks.next` pagination and larger SSE channel capacity (`1024`).
+- **Fan-made MV rejection & YT Music fallback**: Rejects `FM/V`, `FMV`, fan channels, lyric/color-coded uploads, and unrequested language/edition tags (`Japanese Ver.`, `Remix`, `Live`); when Video mode finds no credible Official Music Video, automatically falls back cleanly to YouTube Music studio audio instead of fan-made videos.
+
 ---
 
 ## `[1.4.0]` — `chang_dev` Branch

@@ -338,8 +338,17 @@ async fn fetch_lyrics_for_file(
 }
 
 #[tauri::command]
-async fn import_external_playlist(url: String) -> Result<playlist_import::ExternalPlaylist, String> {
-    playlist_import::import_external_playlist_url(&url).await
+async fn import_external_playlist(
+    url: String,
+    spotify_client_id: Option<String>,
+    spotify_client_secret: Option<String>,
+) -> Result<playlist_import::ExternalPlaylist, String> {
+    playlist_import::import_external_playlist_url(
+        &url,
+        spotify_client_id.as_deref(),
+        spotify_client_secret.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
