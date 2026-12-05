@@ -15,6 +15,7 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 ### Fixed
 - **Spotify >100-song playlists & Deezer pagination**: Added optional Spotify Web API OAuth2 (`client_credentials`) pagination in Settings + truncation notice with quick CSV/TXT fallback when Spotify's unauthenticated embed preview stops at 100 tracks; added automatic Deezer `tracks.next` pagination and larger SSE channel capacity (`1024`).
 - **Fan-made MV rejection & YT Music fallback**: Rejects `FM/V`, `FMV`, fan channels, lyric/color-coded uploads, and unrequested language/edition tags (`Japanese Ver.`, `Remix`, `Live`); when Video mode finds no credible Official Music Video, automatically falls back cleanly to YouTube Music studio audio instead of fan-made videos.
+- **Large TXT playlist matching speed & SSE stability**: Uses pooled YouTube HTTP search (`var ytInitialData`) with `yt-dlp` fallback and 6 concurrent workers, fixes Unicode/CJK tokenization and premature SSE cancellation on 300+ song lists in Vite dev mode, and surfaces incomplete-stream errors with retry.
 
 ---
 

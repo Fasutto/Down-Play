@@ -1260,9 +1260,18 @@ pub async fn import_external_playlist_url(
 }
 
 fn normalized_tokens(raw: &str) -> Vec<String> {
-    raw.to_lowercase()
+    let lower = raw.to_lowercase();
+    let multi: Vec<String> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| s.len() >= 2)
+        .map(|s| s.to_string())
+        .collect();
+    if !multi.is_empty() {
+        return multi;
+    }
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .collect()
 }
@@ -1620,6 +1629,212 @@ pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> 
     score_youtube_candidate(track, cand, "video") >= 45.0
 }
 
+fn youtube_search_client() -> Result<&'static Client, String> {
+    static YT_CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(c) = YT_CLIENT.get() {
+        return Ok(c);
+    }
+    let policy = Policy::custom(|attempt| {
+        if attempt.previous().len() >= 3 {
+            return attempt.error("Demasiadas redirecciones.");
+        }
+        let url = attempt.url();
+        let valid = url.scheme() == "https"
+            && matches!(
+                url.host_str(),
+                Some("www.youtube.com" | "youtube.com" | "m.youtube.com")
+            );
+        if valid {
+            attempt.follow()
+        } else {
+            attempt.error("Redirección bloqueada fuera de YouTube.")
+        }
+    });
+    let built = Client::builder()
+        .timeout(Duration::from_secs(12))
+        .redirect(policy)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build()
+        .map_err(|e| format!("Error creando cliente YouTube HTTP: {e}"))?;
+    let _ = YT_CLIENT.set(built);
+    YT_CLIENT
+        .get()
+        .ok_or_else(|| "No se pudo inicializar cliente YouTube HTTP.".to_string())
+}
+
+fn extract_balanced_json_slice(raw: &str) -> Option<&str> {
+    let start = raw.find('{')?;
+    let bytes = raw.as_bytes();
+    let mut depth: usize = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else {
+            match b {
+                b'"' => in_string = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(&raw[start..=i]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_view_count_text(raw: &str) -> Option<u64> {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u64>().ok()
+    }
+}
+
+fn extract_yt_runs_text(val: &serde_json::Value) -> String {
+    if let Some(s) = val["simpleText"].as_str() {
+        return s.trim().to_string();
+    }
+    if let Some(arr) = val["runs"].as_array() {
+        return arr
+            .iter()
+            .filter_map(|r| r["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("")
+            .trim()
+            .to_string();
+    }
+    String::new()
+}
+
+pub fn parse_youtube_search_html(html: &str) -> Vec<MatchCandidate> {
+    let marker = html
+        .find("var ytInitialData = ")
+        .map(|i| i + "var ytInitialData = ".len())
+        .or_else(|| {
+            html.find("ytInitialData = ")
+                .map(|i| i + "ytInitialData = ".len())
+        });
+    let Some(offset) = marker else {
+        return Vec::new();
+    };
+    let Some(json_slice) = extract_balanced_json_slice(&html[offset..]) else {
+        return Vec::new();
+    };
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(json_slice) else {
+        return Vec::new();
+    };
+
+    let Some(sections) = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]
+        ["sectionListRenderer"]["contents"]
+        .as_array()
+    else {
+        return Vec::new();
+    };
+
+    let mut candidates = Vec::new();
+    for section in sections {
+        let Some(items) = section["itemSectionRenderer"]["contents"].as_array() else {
+            continue;
+        };
+        for item in items {
+            let vr = &item["videoRenderer"];
+            if !vr.is_object() {
+                continue;
+            }
+            let id = vr["videoId"].as_str().unwrap_or_default().trim().to_string();
+            let title = extract_yt_runs_text(&vr["title"]);
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            let uploader = {
+                let owner = extract_yt_runs_text(&vr["ownerText"]);
+                if !owner.is_empty() {
+                    owner
+                } else {
+                    extract_yt_runs_text(&vr["longBylineText"])
+                }
+            };
+            let dur_str = extract_yt_runs_text(&vr["lengthText"]);
+            let duration_secs = parse_clock_duration(&dur_str);
+            let views_str = extract_yt_runs_text(&vr["viewCountText"]);
+            let view_count = parse_view_count_text(&views_str);
+            let thumbnail = vr["thumbnail"]["thumbnails"]
+                .as_array()
+                .and_then(|arr| arr.last())
+                .and_then(|t| t["url"].as_str())
+                .map(|s| s.to_string());
+
+            candidates.push(MatchCandidate {
+                id: id.clone(),
+                title,
+                url: format!("https://www.youtube.com/watch?v={id}"),
+                uploader,
+                duration_secs,
+                thumbnail,
+                description: None,
+                view_count,
+            });
+            if candidates.len() >= 6 {
+                return candidates;
+            }
+        }
+    }
+    candidates
+}
+
+async fn search_youtube_http(query: &str) -> Vec<MatchCandidate> {
+    let Ok(client) = youtube_search_client() else {
+        return Vec::new();
+    };
+    let search_url = format!(
+        "https://www.youtube.com/results?search_query={}",
+        form_encode_component(query)
+    );
+    let Ok(resp) = client
+        .get(&search_url)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(html) = resp.text().await else {
+        return Vec::new();
+    };
+    parse_youtube_search_html(&html)
+}
+
+async fn search_youtube_candidates(
+    yt_dlp: &Path,
+    raw_query: &str,
+    cookies_browser: Option<&str>,
+) -> Vec<MatchCandidate> {
+    let http_results = search_youtube_http(raw_query).await;
+    if !http_results.is_empty() {
+        return http_results;
+    }
+    run_yt_dlp_search(yt_dlp, &format!("ytsearch5:{raw_query}"), cookies_browser).await
+}
+
 async fn run_yt_dlp_search(
     yt_dlp: &Path,
     query: &str,
@@ -1637,9 +1852,11 @@ async fn run_yt_dlp_search(
     args.push("--".to_string());
     args.push(query.to_string());
 
+    let mut cmd = new_command(yt_dlp);
+    cmd.kill_on_drop(true);
     let output = tokio::time::timeout(
         Duration::from_secs(15),
-        new_command(yt_dlp).args(&args).output(),
+        cmd.args(&args).output(),
     )
     .await;
 
@@ -1736,7 +1953,7 @@ where
         map.insert(session_id.clone(), cancel_flag.clone());
     }
 
-    let semaphore = Arc::new(Semaphore::new(4));
+    let semaphore = Arc::new(Semaphore::new(6));
     let completed_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let cb = Arc::new(on_progress);
     let yt_dlp_buf = yt_dlp.to_path_buf();
@@ -1773,8 +1990,12 @@ where
             let mut best: Option<(f64, MatchCandidate)> = None;
 
             if mode_str == "video" {
-                let mv_query = format!("ytsearch5:{base_query} official music video");
-                let mut candidates = run_yt_dlp_search(&bin, &mv_query, cookies.as_deref()).await;
+                let mut candidates = search_youtube_candidates(
+                    &bin,
+                    &format!("{base_query} official music video"),
+                    cookies.as_deref(),
+                )
+                .await;
 
                 let mut best_mv: Option<(f64, MatchCandidate)> = None;
                 for cand in &candidates {
@@ -1791,8 +2012,12 @@ where
                     best = Some(found_mv);
                 } else if !flag.load(Ordering::SeqCst) {
                     // Stage 2 fallback: no credible Official MV -> fetch clean YouTube Music studio track
-                    let topic_query = format!("ytsearch5:{base_query} topic");
-                    let extra = run_yt_dlp_search(&bin, &topic_query, cookies.as_deref()).await;
+                    let extra = search_youtube_candidates(
+                        &bin,
+                        &format!("{base_query} topic"),
+                        cookies.as_deref(),
+                    )
+                    .await;
                     merge_dedupe_candidates(&mut candidates, extra);
 
                     let mut best_audio: Option<(f64, MatchCandidate)> = None;
@@ -1808,16 +2033,27 @@ where
                     }
                 }
             } else {
-                let topic_query = format!("ytsearch5:{base_query} topic");
-                let mut candidates = run_yt_dlp_search(&bin, &topic_query, cookies.as_deref()).await;
+                let mut candidates = search_youtube_candidates(
+                    &bin,
+                    &format!("{base_query} topic"),
+                    cookies.as_deref(),
+                )
+                .await;
                 let top_topic_score = candidates
                     .iter()
                     .map(|c| score_youtube_candidate(&track, c, "audio"))
                     .fold(f64::NEG_INFINITY, f64::max);
 
-                if (candidates.is_empty() || top_topic_score < 65.0) && !flag.load(Ordering::SeqCst) {
-                    let audio_query = format!("ytsearch5:{base_query} audio");
-                    let extra = run_yt_dlp_search(&bin, &audio_query, cookies.as_deref()).await;
+                let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
+                if (candidates.is_empty() || top_topic_score < fallback_threshold)
+                    && !flag.load(Ordering::SeqCst)
+                {
+                    let extra = search_youtube_candidates(
+                        &bin,
+                        &format!("{base_query} audio"),
+                        cookies.as_deref(),
+                    )
+                    .await;
                     merge_dedupe_candidates(&mut candidates, extra);
                 }
 
@@ -2202,5 +2438,68 @@ mod tests {
             score_youtube_candidate(&like_ooh_ahh, &clean_audio, "audio")
                 > score_youtube_candidate(&like_ooh_ahh, &jp_ver, "audio")
         );
+    }
+
+    #[test]
+    fn parse_youtube_search_html_extracts_video_renderers_and_view_counts() {
+        let html = format!(
+            "<html><script>var ytInitialData = {};</script></html>",
+            json!({
+                "contents": {
+                    "twoColumnSearchResultsRenderer": {
+                        "primaryContents": {
+                            "sectionListRenderer": {
+                                "contents": [
+                                    {
+                                        "itemSectionRenderer": {
+                                            "contents": [
+                                                {
+                                                    "videoRenderer": {
+                                                        "videoId": "tVv_C2fYStU",
+                                                        "title": { "runs": [{ "text": "거북이 TURTLE" }] },
+                                                        "ownerText": { "runs": [{ "text": "TWICE" }] },
+                                                        "lengthText": { "simpleText": "3:19" },
+                                                        "viewCountText": { "simpleText": "6,271,251 views" },
+                                                        "thumbnail": { "thumbnails": [{ "url": "https://i.ytimg.com/vi/tVv_C2fYStU/hqdefault.jpg" }] }
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            })
+        );
+        let cands = parse_youtube_search_html(&html);
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].id, "tVv_C2fYStU");
+        assert_eq!(cands[0].title, "거북이 TURTLE");
+        assert_eq!(cands[0].uploader, "TWICE");
+        assert_eq!(cands[0].duration_secs, Some(199.0));
+        assert_eq!(cands[0].view_count, Some(6_271_251));
+    }
+
+    #[test]
+    fn parse_playlist_text_handles_large_txt_with_bom_commas_and_cjk() {
+        let mut lines = vec![
+            "\u{feff}TWICE - Like Ooh-Ahh".to_string(),
+            "JIHYO - 당돌한 여자".to_string(),
+            "SANA - 卒業 - カバー".to_string(),
+            "TWICE - 1, 3, 2 (JEONGYEON, MINA, TZUYU)".to_string(),
+        ];
+        for i in 5..=316 {
+            lines.push(format!("TWICE - Track {i}"));
+        }
+        let body = lines.join("\n");
+        let pl = parse_playlist_text(&body, Some("twice.txt")).expect("large txt");
+        assert_eq!(pl.source, "txt");
+        assert_eq!(pl.tracks.len(), 316);
+        assert_eq!(pl.tracks[0].artist, "TWICE");
+        assert_eq!(pl.tracks[0].title, "Like Ooh-Ahh");
+        assert_eq!(pl.tracks[1].title, "당돌한 여자");
+        assert_eq!(pl.tracks[3].title, "1, 3, 2 (JEONGYEON, MINA, TZUYU)");
     }
 }

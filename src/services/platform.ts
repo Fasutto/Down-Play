@@ -595,6 +595,7 @@ export class PlatformService {
     const decoder = new TextDecoder();
     let buffer = '';
     let finalMatches: MatchedTrack[] = [];
+    let receivedComplete = false;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -615,6 +616,7 @@ export class PlatformService {
               item: data.item
             });
           } else if (data.type === 'complete' && Array.isArray(data.matches)) {
+            receivedComplete = true;
             finalMatches = data.matches;
           } else if (data.type === 'error') {
             throw new Error(data.error || 'Error buscando coincidencias');
@@ -625,6 +627,9 @@ export class PlatformService {
           }
         }
       }
+    }
+    if (!receivedComplete && !options?.signal?.aborted) {
+      throw new Error('La conexión de búsqueda se cerró antes de terminar.');
     }
     return finalMatches;
   }

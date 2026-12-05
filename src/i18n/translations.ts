@@ -293,6 +293,7 @@ export interface TranslationSchema {
     truncatedCsvBtn: string;
     officialMvBadge: string;
     fallbackAudioBadge: string;
+    incompleteMatchError: (completed: number, total: number) => string;
   };
 }
 
@@ -594,6 +595,8 @@ export const translations: Record<Language, TranslationSchema> = {
       truncatedCsvBtn: 'Importar CSV / TXT',
       officialMvBadge: 'MV Oficial',
       fallbackAudioBadge: 'YT Music',
+      incompleteMatchError: (completed, total) =>
+        `La búsqueda se detuvo en ${completed} de ${total} pistas. Pulsa "Re-buscar" para reintentar.`,
     },
   },
   en: {
@@ -893,6 +896,8 @@ export const translations: Record<Language, TranslationSchema> = {
       truncatedCsvBtn: 'Import CSV / TXT',
       officialMvBadge: 'Official MV',
       fallbackAudioBadge: 'YT Music',
+      incompleteMatchError: (completed, total) =>
+        `Matching stopped early at ${completed} of ${total} tracks. Click "Re-match" to retry.`,
     },
   },
 };

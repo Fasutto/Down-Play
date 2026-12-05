@@ -78,8 +78,12 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionRef = useRef<string>('');
   const abortRef = useRef<AbortController | null>(null);
+  const userCancelledRef = useRef<boolean>(false);
 
-  const stopActiveMatching = useCallback(() => {
+  const stopActiveMatching = useCallback((byUser = true) => {
+    if (byUser) {
+      userCancelledRef.current = true;
+    }
     if (activeSessionRef.current) {
       PlatformService.cancelPlaylistImport(activeSessionRef.current);
       activeSessionRef.current = '';
@@ -93,13 +97,15 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
   const runMatching = useCallback(
     async (pl: ExternalPlaylist, mode: 'audio' | 'video') => {
-      stopActiveMatching();
+      stopActiveMatching(false);
+      userCancelledRef.current = false;
       const sessionId = `imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       activeSessionRef.current = sessionId;
       const controller = new AbortController();
       abortRef.current = controller;
 
       setIsMatching(true);
+      setSourceError(null);
       setMatchProgress({ completed: 0, total: pl.tracks.length });
       const seedMatches: MatchedTrack[] = pl.tracks.map((src, idx) => ({
         index: idx,
@@ -111,6 +117,8 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       setMatches(seedMatches);
       setSelectedIndices(new Set());
 
+      let completedCount = 0;
+
       try {
         const finalList = await PlatformService.matchImportedTracks(
           pl.tracks,
@@ -118,7 +126,11 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           sessionId,
           (ev) => {
             if (activeSessionRef.current !== sessionId) return;
-            setMatchProgress({ completed: ev.completed, total: ev.total });
+            completedCount = Math.max(completedCount, ev.completed);
+            setMatchProgress((prev) => ({
+              completed: Math.max(prev.completed, ev.completed),
+              total: ev.total
+            }));
             setMatches((prev) => {
               const next = [...prev];
               if (ev.item && ev.item.index >= 0 && ev.item.index < next.length) {
@@ -136,11 +148,29 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           },
           { cookiesBrowser, signal: controller.signal }
         );
-        if (activeSessionRef.current === sessionId && Array.isArray(finalList) && finalList.length > 0) {
-          setMatches(finalList);
-          setSelectedIndices(
-            new Set(finalList.filter((m) => Boolean(m.matched)).map((m) => m.index))
-          );
+        if (activeSessionRef.current === sessionId && Array.isArray(finalList)) {
+          if (finalList.length > 0) {
+            completedCount = Math.max(completedCount, finalList.length);
+            setMatches((prev) => {
+              const merged = [...prev];
+              for (const item of finalList) {
+                if (item && item.index >= 0 && item.index < merged.length) {
+                  merged[item.index] = item;
+                }
+              }
+              return merged;
+            });
+            setSelectedIndices((prev) => {
+              const next = new Set(prev);
+              for (const item of finalList) {
+                if (item?.matched) next.add(item.index);
+              }
+              return next;
+            });
+          }
+          if (!userCancelledRef.current && completedCount < pl.tracks.length) {
+            setSourceError(t.importModal.incompleteMatchError(completedCount, pl.tracks.length));
+          }
         }
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
@@ -154,7 +184,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         }
       }
     },
-    [cookiesBrowser, stopActiveMatching]
+    [cookiesBrowser, stopActiveMatching, t.importModal]
   );
 
   const handleLoadUrl = useCallback(
@@ -182,7 +212,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
-      stopActiveMatching();
+      stopActiveMatching(true);
       return;
     }
     const cleanInit = initialUrl.trim();
@@ -199,7 +229,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        stopActiveMatching();
+        stopActiveMatching(true);
         onClose();
       }
     };
@@ -254,7 +284,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       }));
     if (entries.length === 0) return;
 
-    stopActiveMatching();
+    stopActiveMatching(true);
     onConfirmDownload({
       entries,
       format: matchMode,
@@ -269,7 +299,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
       onClick={() => {
-        stopActiveMatching();
+        stopActiveMatching(true);
         onClose();
       }}
     >
@@ -286,7 +316,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              stopActiveMatching();
+              stopActiveMatching(true);
               onClose();
             }}
             className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 transition-colors"
@@ -459,7 +489,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    stopActiveMatching();
+                    stopActiveMatching(true);
                     setPlaylist(null);
                     setMatches([]);
                     setSourceError(null);
@@ -520,7 +550,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={stopActiveMatching}
+                      onClick={() => stopActiveMatching(true)}
                       className="text-rose-400 hover:text-rose-300 font-medium"
                     >
                       {t.importModal.cancelMatch}
@@ -564,7 +594,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      stopActiveMatching();
+                      stopActiveMatching(true);
                       setPlaylist(null);
                       setMatches([]);
                       setSourceError(null);
@@ -679,7 +709,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                stopActiveMatching();
+                stopActiveMatching(true);
                 onClose();
               }}
               className="px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"

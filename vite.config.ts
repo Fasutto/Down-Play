@@ -695,7 +695,7 @@ const OFFICIAL_LABELS_NODE = [
 ];
 
 function compactAlnumNode(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 function hasOfficialMvTagNode(title: string): boolean {
@@ -768,7 +768,11 @@ function isTopicUploadNode(cand: any): boolean {
 }
 
 function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number {
-  const norm = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/i).filter((x) => x.length >= 2);
+  const norm = (s: string) => {
+    const parts = s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const multi = parts.filter((x) => x.length >= 2);
+    return multi.length > 0 ? multi : parts;
+  };
   const candTitleLower = (cand.title || '').toLowerCase();
   const uploaderLower = (cand.uploader || '').trim().toLowerCase();
   const srcTitleLower = (track.title || '').toLowerCase();
@@ -811,6 +815,109 @@ function scoreYoutubeCandidateNode(track: any, cand: any, mode: string): number 
     if (isMv && !srcTitleLower.includes('video')) score -= 30;
   }
   return score;
+}
+
+function extractBalancedJsonNode(raw: string): string | null {
+  const start = raw.indexOf('{');
+  if (start === -1) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+    } else {
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return raw.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+function parseYtClockDurNode(raw: string): number | undefined {
+  const parts = raw.trim().split(':').map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return undefined;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return undefined;
+}
+
+function parseYoutubeSearchHtmlNode(html: string): any[] {
+  const m1 = html.indexOf('var ytInitialData = ');
+  const m2 = m1 !== -1 ? m1 + 'var ytInitialData = '.length : html.indexOf('ytInitialData = ') + 'ytInitialData = '.length;
+  if (m1 === -1 && m2 < 'ytInitialData = '.length) return [];
+  const slice = extractBalancedJsonNode(html.slice(m2));
+  if (!slice) return [];
+  let data: any;
+  try {
+    data = JSON.parse(slice);
+  } catch {
+    return [];
+  }
+  const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents;
+  if (!Array.isArray(sections)) return [];
+  const getRuns = (v: any) =>
+    typeof v?.simpleText === 'string'
+      ? v.simpleText.trim()
+      : Array.isArray(v?.runs)
+        ? v.runs.map((r: any) => r?.text || '').join('').trim()
+        : '';
+  const cands: any[] = [];
+  for (const sec of sections) {
+    const items = sec?.itemSectionRenderer?.contents;
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      const vr = item?.videoRenderer;
+      if (!vr || typeof vr !== 'object') continue;
+      const id = String(vr.videoId || '').trim();
+      const title = getRuns(vr.title);
+      if (!id || !title) continue;
+      const uploader = getRuns(vr.ownerText) || getRuns(vr.longBylineText);
+      const durationSecs = parseYtClockDurNode(getRuns(vr.lengthText));
+      const viewDigits = getRuns(vr.viewCountText).replace(/\D+/g, '');
+      const viewCount = viewDigits ? Number(viewDigits) : undefined;
+      const thumbs = vr.thumbnail?.thumbnails;
+      const thumbnail = Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url : undefined;
+      cands.push({
+        id,
+        title,
+        url: `https://www.youtube.com/watch?v=${id}`,
+        uploader,
+        durationSecs,
+        thumbnail,
+        viewCount: Number.isFinite(viewCount) ? viewCount : undefined
+      });
+      if (cands.length >= 6) return cands;
+    }
+  }
+  return cands;
+}
+
+async function searchYoutubeHttpNode(query: string): Promise<any[]> {
+  try {
+    const resp = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      {
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9'
+        }
+      }
+    );
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    return parseYoutubeSearchHtmlNode(html);
+  } catch {
+    return [];
+  }
 }
 
 function isCredibleOfficialMvNode(track: any, cand: any): boolean {
@@ -1392,9 +1499,12 @@ function ytDownloaderApiPlugin(): Plugin {
           return;
         }
         if (!checkLocalRequest(req, res, true)) return;
+        req.setTimeout(0);
+        res.setTimeout(0);
         let body = '';
-        req.on('data', (c) => { if (body.length < 1_000_000) body += c; });
+        req.on('data', (c) => { if (body.length < 2_000_000) body += c; });
         req.on('end', async () => {
+          let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
           try {
             const { tracks = [], mode = 'audio', sessionId = `vite_${Date.now()}`, cookiesBrowser } = JSON.parse(body);
             if (!ytDlpPath) {
@@ -1411,13 +1521,28 @@ function ytDownloaderApiPlugin(): Plugin {
             const sendEvent = (data: any) => {
               if (!res.writableEnded) res.write(`data: ${JSON.stringify(data)}\n\n`);
             };
+            keepaliveTimer = setInterval(() => {
+              if (!res.writableEnded) res.write(': keepalive\n\n');
+            }, 15000);
+
             const cancelToken = { cancelled: false };
             matchCancelMapNode.set(sessionId, cancelToken);
-            req.on('close', () => { cancelToken.cancelled = true; });
+            res.on('close', () => {
+              if (!res.writableEnded) cancelToken.cancelled = true;
+            });
 
             const validCookies = validateCookiesBrowser(cookiesBrowser);
             const modeNorm = String(mode).toLowerCase() === 'video' ? 'video' : 'audio';
-            const runSearch = (query: string) =>
+            const killSearchProc = (p: any) => {
+              try {
+                if (process.platform === 'win32' && p.pid) {
+                  spawn('taskkill', ['/F', '/T', '/PID', String(p.pid)], { stdio: 'ignore' });
+                } else {
+                  p.kill('SIGKILL');
+                }
+              } catch {}
+            };
+            const runYtDlpFallbackSearch = (query: string) =>
               new Promise<any[]>((resolveSearch) => {
                 const sArgs = [
                   '--dump-json', '--flat-playlist', '--no-warnings',
@@ -1426,7 +1551,7 @@ function ytDownloaderApiPlugin(): Plugin {
                 ];
                 const p = spawn(ytDlpPath, sArgs, { env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } });
                 let out = '';
-                const timer = setTimeout(() => { try { p.kill(); } catch {} resolveSearch([]); }, 15000);
+                const timer = setTimeout(() => { killSearchProc(p); resolveSearch([]); }, 15000);
                 p.stdout.on('data', (d) => (out += d.toString()));
                 p.on('error', () => { clearTimeout(timer); resolveSearch([]); });
                 p.on('close', () => {
@@ -1453,6 +1578,11 @@ function ytDownloaderApiPlugin(): Plugin {
                   resolveSearch(cands);
                 });
               });
+            const searchCandidates = async (rawQuery: string) => {
+              const httpRes = await searchYoutubeHttpNode(rawQuery);
+              if (httpRes.length > 0) return httpRes;
+              return await runYtDlpFallbackSearch(`ytsearch5:${rawQuery}`);
+            };
 
             const list = Array.isArray(tracks) ? tracks : [];
             const total = list.length;
@@ -1471,18 +1601,21 @@ function ytDownloaderApiPlugin(): Plugin {
                 let bestCand: any = null;
 
                 if (modeNorm === 'video') {
-                  const mvCands = await runSearch(`ytsearch5:${baseQ} official music video`);
+                  const mvCands = await searchCandidates(`${baseQ} official music video`);
                   for (const c of mvCands) {
                     if (!isCredibleOfficialMvNode(track, c)) continue;
                     const s = scoreYoutubeCandidateNode(track, c, 'video');
                     if (s > bestScore) { bestScore = s; bestCand = c; }
                   }
                   if (!bestCand && !cancelToken.cancelled) {
-                    const topicCands = await runSearch(`ytsearch5:${baseQ} topic`);
+                    const topicCands = await searchCandidates(`${baseQ} topic`);
                     const merged = [...mvCands];
                     const seenIds = new Set(merged.map((x) => x.id));
                     for (const extra of topicCands) {
-                      if (seenIds.add(extra.id)) merged.push(extra);
+                      if (!seenIds.has(extra.id)) {
+                        seenIds.add(extra.id);
+                        merged.push(extra);
+                      }
                     }
                     let fbScore = -Infinity;
                     let fbCand: any = null;
@@ -1497,13 +1630,17 @@ function ytDownloaderApiPlugin(): Plugin {
                     }
                   }
                 } else {
-                  let cands = await runSearch(`ytsearch5:${baseQ} topic`);
+                  let cands = await searchCandidates(`${baseQ} topic`);
                   const topTopic = cands.reduce((mx, c) => Math.max(mx, scoreYoutubeCandidateNode(track, c, 'audio')), -Infinity);
-                  if ((cands.length === 0 || topTopic < 65) && !cancelToken.cancelled) {
-                    const extra = await runSearch(`ytsearch5:${baseQ} audio`);
+                  const fallbackThreshold = typeof track.durationSecs === 'number' ? 65 : 45;
+                  if ((cands.length === 0 || topTopic < fallbackThreshold) && !cancelToken.cancelled) {
+                    const extra = await searchCandidates(`${baseQ} audio`);
                     const seenIds = new Set(cands.map((x) => x.id));
                     for (const item of extra) {
-                      if (seenIds.add(item.id)) cands.push(item);
+                      if (!seenIds.has(item.id)) {
+                        seenIds.add(item.id);
+                        cands.push(item);
+                      }
                     }
                   }
                   for (const c of cands) {
@@ -1534,7 +1671,7 @@ function ytDownloaderApiPlugin(): Plugin {
               }
             };
 
-            const workers = Array.from({ length: Math.min(4, Math.max(1, total)) }, () => worker());
+            const workers = Array.from({ length: Math.min(6, Math.max(1, total)) }, () => worker());
             await Promise.all(workers);
             matchCancelMapNode.delete(sessionId);
             sendEvent({ type: 'complete', matches: results.filter(Boolean) });
@@ -1546,6 +1683,8 @@ function ytDownloaderApiPlugin(): Plugin {
             } else if (!res.writableEnded) {
               res.end();
             }
+          } finally {
+            if (keepaliveTimer) clearInterval(keepaliveTimer);
           }
         });
       });
