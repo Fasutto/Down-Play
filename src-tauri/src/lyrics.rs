@@ -14,11 +14,17 @@ struct LrclibRecord {
     artist_name: Option<String>,
 }
 
-fn lyrics_http_client() -> Result<Client, reqwest::Error> {
-    Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("Down-Play/1.3.0")
-        .build()
+fn lyrics_http_client() -> Option<&'static Client> {
+    static LYRICS_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+    LYRICS_CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(10))
+                .user_agent("Down-Play/1.3.0")
+                .build()
+                .ok()
+        })
+        .as_ref()
 }
 
 fn parse_vtt_timestamp(raw: &str) -> Option<f64> {
@@ -257,7 +263,7 @@ pub async fn fetch_lrclib_synced_lyrics(
         .unwrap_or(artist.trim())
         .to_string();
 
-    let client = lyrics_http_client().ok()?;
+    let client = lyrics_http_client()?;
 
     if !clean_artist.is_empty() {
         let req = client

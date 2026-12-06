@@ -20,7 +20,7 @@ import {
   Check
 } from 'lucide-react';
 import { DownloadTask } from '../types';
-import { PlatformService } from '../services/platform';
+import { PlatformService, LibraryScanItem } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
 import {
   CustomPlaylist,
@@ -154,7 +154,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const hasScannedRef = useRef(false);
-  const [localFiles, setLocalFiles] = useState<any[]>([]);
+  const [localFiles, setLocalFiles] = useState<LibraryScanItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
 
   const handleSetGroupMode = (mode: LibraryGroupMode) => {
@@ -176,29 +176,37 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     saveCustomPlaylists(customPlaylists);
   }, [customPlaylists]);
 
-  const scanFolder = React.useCallback(async () => {
-    if (!downloadPath) return;
+  const scanInFlightRef = useRef(false);
+  const lastScanAtRef = useRef(0);
+
+  const scanFolder = React.useCallback(async (force = false) => {
+    if (!downloadPath || scanInFlightRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastScanAtRef.current < 2500) return;
+    scanInFlightRef.current = true;
+    lastScanAtRef.current = now;
     setIsScanning(true);
     try {
       const files = await PlatformService.getLocalLibrary(downloadPath);
       hasScannedRef.current = true;
       setLocalFiles(files || []);
     } finally {
+      scanInFlightRef.current = false;
       setIsScanning(false);
     }
   }, [downloadPath]);
 
   useEffect(() => {
-    scanFolder();
+    scanFolder(true);
   }, [scanFolder, completedTasks.length]);
 
   useEffect(() => {
     const handleFocus = () => {
-      scanFolder();
+      scanFolder(false);
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        scanFolder();
+        scanFolder(false);
       }
     };
     window.addEventListener('focus', handleFocus);
@@ -564,7 +572,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       return (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {mediaList.map((item) => (
-            <div key={item.id} className="ws-panel flex flex-col group relative">
+            <div
+              key={item.id}
+              style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }}
+              className="ws-panel flex flex-col group relative"
+            >
               <div
                 onClick={() => onPlayMedia(item, mediaList)}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden rounded-t-2xl"
@@ -651,7 +663,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return (
       <div className="space-y-2">
         {mediaList.map((item) => (
-          <div key={item.id} className="ws-panel p-3 flex items-center justify-between gap-3 relative">
+          <div
+            key={item.id}
+            style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
+            className="ws-panel p-3 flex items-center justify-between gap-3 relative"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div
                 onClick={() => onPlayMedia(item, mediaList)}
@@ -824,7 +840,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
-            onClick={scanFolder}
+            onClick={() => scanFolder(true)}
             title={t.library.refreshTitle}
             className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 transition-colors"
           >
@@ -1121,7 +1137,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {playlistGroups.map((group) => (
-            <div key={group.key} className="ws-panel overflow-hidden flex flex-col group">
+            <div
+              key={group.key}
+              style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }}
+              className="ws-panel overflow-hidden flex flex-col group"
+            >
               <div
                 onClick={() => setSelectedPlaylistFolder(group.key)}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
@@ -1189,7 +1209,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       ) : (
         <div className="space-y-2">
           {playlistGroups.map((group) => (
-            <div key={group.key} className="ws-panel p-3 flex items-center justify-between gap-3">
+            <div
+              key={group.key}
+              style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
+              className="ws-panel p-3 flex items-center justify-between gap-3"
+            >
               <div
                 onClick={() => setSelectedPlaylistFolder(group.key)}
                 className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"

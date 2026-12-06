@@ -11,7 +11,6 @@ import {
   Maximize,
   Minimize,
   Loader2,
-  Gauge,
   AlertCircle,
   ExternalLink,
   SkipBack,
@@ -19,34 +18,21 @@ import {
   Music,
   X,
   Subtitles,
-  Mic2,
-  Settings,
-  ChevronRight,
-  ChevronLeft,
-  Check
+  Mic2
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import {
   VttCue,
   SubtitleStyleConfig,
   DEFAULT_SUBTITLE_STYLE,
-  SUB_COLOR_HEX,
-  SUB_COLOR_OPTIONS,
-  SUB_FONT_FAMILY_OPTIONS,
-  SUB_FONT_SIZE_OPTIONS,
-  SUB_OPACITY_OPTIONS,
-  SUB_FONT_OPACITY_OPTIONS,
-  SUB_EDGE_OPTIONS,
   parseVttCues,
   loadSubtitleStyle,
   saveSubtitleStyle,
-  hexToRgba,
-  getFontFamilyCss,
-  getEdgeTextShadow,
-  formatSubtitleLangLabel,
   loadSavedSubtitleState,
   saveSubtitleState
 } from '../utils/subtitleStyle';
+import { SubtitleOverlay } from './player/SubtitleOverlay';
+import { PlayerSettingsMenu, SettingsMenuView } from './player/PlayerSettingsMenu';
 import { ResumePlaybackMode } from '../types';
 import { PlatformService, SidecarSubtitle } from '../services/platform';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
@@ -270,30 +256,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isPipActive, setIsPipActive] = useState<boolean>(false);
   const [isPipSupported, setIsPipSupported] = useState<boolean>(true);
-type SettingsMenuView =
-  | null
-  | 'main'
-  | 'subtitles'
-  | 'speed'
-  | 'sub-options'
-  | 'sub-opt:fontFamily'
-  | 'sub-opt:fontColor'
-  | 'sub-opt:fontSize'
-  | 'sub-opt:bgColor'
-  | 'sub-opt:bgOpacity'
-  | 'sub-opt:windowColor'
-  | 'sub-opt:windowOpacity'
-  | 'sub-opt:edgeStyle'
-  | 'sub-opt:fontOpacity';
-
   const [settingsView, setSettingsView] = useState<SettingsMenuView>(null);
   const [availableSubs, setAvailableSubs] = useState<SidecarSubtitle[]>([]);
   const [selectedSubLang, setSelectedSubLang] = useState<string>('');
   const lastSubLangRef = useRef<string>('');
   const [subCues, setSubCues] = useState<VttCue[]>([]);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(loadSubtitleStyle);
-  const [dragSubPos, setDragSubPos] = useState<{ x: number; y: number } | null>(null);
-  const subBoxRef = useRef<HTMLDivElement | null>(null);
   const [videoResolution, setVideoResolution] = useState<string>('');
 
   const updateSubtitleStyle = useCallback((patch: Partial<SubtitleStyleConfig>) => {
@@ -302,6 +270,11 @@ type SettingsMenuView =
       saveSubtitleStyle(next);
       return next;
     });
+  }, []);
+
+  const resetSubtitleStyle = useCallback(() => {
+    setSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
+    saveSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
   }, []);
 
   const applySubtitleSelection = useCallback((lang: string) => {
@@ -314,46 +287,6 @@ type SettingsMenuView =
       preferredLang: lang || lastSubLangRef.current
     });
   }, []);
-
-  const handleSubtitlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const containerRect = containerRef.current?.getBoundingClientRect();
-    const boxRect = subBoxRef.current?.getBoundingClientRect();
-    if (!containerRect || !boxRect || containerRect.width <= 0 || containerRect.height <= 0) return;
-
-    const offsetX = e.clientX - (boxRect.left + boxRect.width / 2);
-    const offsetY = e.clientY - (boxRect.top + boxRect.height / 2);
-    const halfW = Math.min(48, ((boxRect.width / 2) / containerRect.width) * 100 + 1.5);
-    const halfH = Math.min(48, ((boxRect.height / 2) / containerRect.height) * 100 + 1.5);
-    let latestPos: { x: number; y: number } | null = null;
-
-    const onMove = (ev: PointerEvent) => {
-      const rawX = ((ev.clientX - offsetX - containerRect.left) / containerRect.width) * 100;
-      const rawY = ((ev.clientY - offsetY - containerRect.top) / containerRect.height) * 100;
-      const x = Math.max(halfW, Math.min(100 - halfW, rawX));
-      const y = Math.max(halfH, Math.min(100 - halfH, rawY));
-      latestPos = { x, y };
-      setDragSubPos({ x, y });
-    };
-
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      setDragSubPos(null);
-      if (latestPos) {
-        updateSubtitleStyle({
-          posX: Math.round(latestPos.x * 10) / 10,
-          posY: Math.round(latestPos.y * 10) / 10
-        });
-      }
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-  }, [updateSubtitleStyle]);
 
   useEffect(() => {
     let active = true;
@@ -1245,78 +1178,17 @@ type SettingsMenuView =
       </video>
 
       {/* Custom YouTube-style Subtitle Overlay */}
-      {!isAudio && selectedSubLang && subCues.length > 0 && (() => {
-        const activeCues = subCues.filter((c) => currentTime >= c.start && currentTime <= c.end);
-        if (activeCues.length === 0) return null;
-        const winBg = hexToRgba(SUB_COLOR_HEX[subtitleStyle.windowColor], subtitleStyle.windowOpacity);
-        const cueBg = hexToRgba(SUB_COLOR_HEX[subtitleStyle.bgColor], subtitleStyle.bgOpacity);
-        const textCol = hexToRgba(SUB_COLOR_HEX[subtitleStyle.fontColor], subtitleStyle.fontOpacity);
-        const fontPx = Math.round((isFullscreen ? 24 : 16) * (subtitleStyle.fontSize / 100));
-        const activePos = dragSubPos ?? (subtitleStyle.posX != null && subtitleStyle.posY != null
-          ? { x: subtitleStyle.posX, y: subtitleStyle.posY }
-          : null);
-        let effectiveY = activePos?.y;
-        if (activePos && !dragSubPos && (showControls || !isPlaying)) {
-          const containerH = containerRef.current?.clientHeight || 0;
-          const boxH = subBoxRef.current?.offsetHeight || 40;
-          const maxSafeY = containerH > 0
-            ? Math.max(10, ((containerH - 96 - boxH / 2) / containerH) * 100)
-            : 76;
-          effectiveY = Math.min(activePos.y, maxSafeY);
-        }
-        return (
-          <div
-            ref={subBoxRef}
-            onPointerDown={handleSubtitlePointerDown}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              updateSubtitleStyle({ posX: undefined, posY: undefined });
-            }}
-            className={`absolute z-20 max-w-[85%] text-center px-3 py-1.5 rounded-lg pointer-events-auto select-none cursor-grab active:cursor-grabbing ${
-              activePos
-                ? (dragSubPos ? '' : 'transition-[top] duration-200')
-                : `${showControls || !isPlaying ? 'bottom-24' : 'bottom-6'} transition-[bottom] duration-200`
-            }`}
-            style={
-              activePos
-                ? {
-                    left: `${activePos.x}%`,
-                    top: `${effectiveY}%`,
-                    width: 'max-content',
-                    maxWidth: '85%',
-                    transform: 'translate(-50%, -50%)',
-                    backgroundColor: winBg
-                  }
-                : {
-                    left: '50%',
-                    width: 'max-content',
-                    maxWidth: '85%',
-                    transform: 'translateX(-50%)',
-                    backgroundColor: winBg
-                  }
-            }
-          >
-            {activeCues.map((cue, i) => (
-              <div key={`${cue.start}_${i}`} className="leading-snug">
-                <span
-                  className="inline px-2 py-0.5 rounded whitespace-pre-wrap"
-                  style={{
-                    backgroundColor: cueBg,
-                    color: textCol,
-                    fontFamily: getFontFamilyCss(subtitleStyle.fontFamily),
-                    fontVariant: subtitleStyle.fontFamily === 'small-caps' ? 'small-caps' : 'normal',
-                    fontSize: `${fontPx}px`,
-                    textShadow: getEdgeTextShadow(subtitleStyle.edgeStyle)
-                  }}
-                >
-                  {cue.text}
-                </span>
-              </div>
-            ))}
-          </div>
-        );
-      })()}
+      {!isAudio && selectedSubLang && subCues.length > 0 && (
+        <SubtitleOverlay
+          cues={subCues}
+          currentTime={currentTime}
+          subtitleStyle={subtitleStyle}
+          isFullscreen={isFullscreen}
+          controlsVisible={showControls || !isPlaying}
+          containerRef={containerRef}
+          onUpdateStyle={updateSubtitleStyle}
+        />
+      )}
 
       <canvas ref={pipCanvasRef} width={480} height={480} className="hidden" />
       <video ref={pipVideoRef} muted playsInline className="hidden" />
@@ -1674,261 +1546,21 @@ type SettingsMenuView =
             )}
 
             {/* Menú de Configuración (Subtítulos, Velocidad, Calidad) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setSettingsView((v) => (v === null ? 'main' : null))}
-                className={`w-9 h-8 rounded-lg flex items-center justify-center transition-all border ${
-                  settingsView !== null
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                    : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
-                }`}
-                title={t.player.settingsTitle}
-                aria-label={t.player.settingsTitle}
-              >
-                <Settings className={`w-4 h-4 transition-transform duration-200 ${settingsView !== null ? 'rotate-45' : ''}`} />
-              </button>
-
-              {settingsView !== null && (
-                <div className="absolute bottom-11 right-0 w-72 bg-[#101726]/95 border border-white/15 rounded-xl shadow-2xl backdrop-blur-xl z-50 overflow-hidden text-xs text-white">
-                  {settingsView === 'main' && (
-                    <div className="py-1.5">
-                      {!isAudio && (
-                        <button
-                          type="button"
-                          onClick={() => setSettingsView('subtitles')}
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-white/10 transition-colors"
-                        >
-                          <span className="flex items-center gap-2.5 font-medium">
-                            <Subtitles className="w-4 h-4 text-slate-300" />
-                            <span>{t.player.subtitlesMenuLabel}</span>
-                          </span>
-                          <span className="flex items-center gap-1 text-slate-300">
-                            <span className="truncate max-w-[100px]">
-                              {selectedSubLang ? formatSubtitleLangLabel(selectedSubLang) : t.player.ccOff}
-                            </span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setSettingsView('speed')}
-                        className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-white/10 transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5 font-medium">
-                          <Gauge className="w-4 h-4 text-slate-300" />
-                          <span>{t.player.speedMenuLabel}</span>
-                        </span>
-                        <span className="flex items-center gap-1 text-slate-300">
-                          <span>{playbackRate === 1 ? t.player.normalSpeed : `${playbackRate}x`}</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </span>
-                      </button>
-                      {!isAudio && (
-                        <div className="w-full px-3.5 py-2.5 flex items-center justify-between text-slate-300">
-                          <span className="font-medium text-white">{t.player.qualityMenuLabel}</span>
-                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/10 text-white">
-                            {videoResolution || 'Auto'}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {settingsView === 'subtitles' && (
-                    <div>
-                      <div className="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => setSettingsView('main')}
-                          className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                          <span>{t.player.subtitlesMenuLabel}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSettingsView('sub-options')}
-                          className="text-[11px] underline text-slate-300 hover:text-white transition-colors"
-                        >
-                          {t.player.subOptionsBtn}
-                        </button>
-                      </div>
-                      <div className="py-1 max-h-60 overflow-y-auto">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            applySubtitleSelection('');
-                            setSettingsView(null);
-                          }}
-                          className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
-                        >
-                          <Check className={`w-3.5 h-3.5 ${!selectedSubLang ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
-                          <span>{t.player.ccOff}</span>
-                        </button>
-                        {availableSubs.length === 0 ? (
-                          <div className="px-3.5 py-2 text-[11px] text-slate-400">{t.player.subNoTracks}</div>
-                        ) : (
-                          availableSubs.map((sub) => (
-                            <button
-                              key={sub.lang}
-                              type="button"
-                              onClick={() => {
-                                applySubtitleSelection(sub.lang);
-                                setSettingsView(null);
-                              }}
-                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
-                            >
-                              <Check className={`w-3.5 h-3.5 ${selectedSubLang === sub.lang ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
-                              <span>{formatSubtitleLangLabel(sub.lang)}</span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {settingsView === 'speed' && (
-                    <div>
-                      <div className="px-3 py-2.5 border-b border-white/10 flex items-center">
-                        <button
-                          type="button"
-                          onClick={() => setSettingsView('main')}
-                          className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                          <span>{t.player.speedMenuLabel}</span>
-                        </button>
-                      </div>
-                      <div className="py-1 max-h-60 overflow-y-auto">
-                        {SPEED_OPTIONS.map((rate) => (
-                          <button
-                            key={rate}
-                            type="button"
-                            onClick={() => changeSpeed(rate)}
-                            className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
-                          >
-                            <Check className={`w-3.5 h-3.5 ${playbackRate === rate ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
-                            <span>{rate === 1 ? t.player.normalSpeed : `${rate}x`}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {settingsView === 'sub-options' && (
-                    <div>
-                      <div className="px-3 py-2.5 border-b border-white/10 flex items-center">
-                        <button
-                          type="button"
-                          onClick={() => setSettingsView('subtitles')}
-                          className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                          <span>{t.player.subOptionsBtn}</span>
-                        </button>
-                      </div>
-                      <div className="py-1 max-h-64 overflow-y-auto">
-                        {(
-                          [
-                            ['sub-opt:fontFamily', t.player.subFontFamily, SUB_FONT_FAMILY_OPTIONS.find((o) => o.value === subtitleStyle.fontFamily)?.label],
-                            ['sub-opt:fontColor', t.player.subFontColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.fontColor)?.label],
-                            ['sub-opt:fontSize', t.player.subFontSize, `${subtitleStyle.fontSize}%`],
-                            ['sub-opt:bgColor', t.player.subBgColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.bgColor)?.label],
-                            ['sub-opt:bgOpacity', t.player.subBgOpacity, `${subtitleStyle.bgOpacity}%`],
-                            ['sub-opt:windowColor', t.player.subWindowColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.windowColor)?.label],
-                            ['sub-opt:windowOpacity', t.player.subWindowOpacity, `${subtitleStyle.windowOpacity}%`],
-                            ['sub-opt:edgeStyle', t.player.subEdgeStyle, SUB_EDGE_OPTIONS.find((o) => o.value === subtitleStyle.edgeStyle)?.label],
-                            ['sub-opt:fontOpacity', t.player.subFontOpacity, `${subtitleStyle.fontOpacity}%`]
-                          ] as [SettingsMenuView, string, string | undefined][]
-                        ).map(([viewKey, label, val]) => (
-                          <button
-                            key={String(viewKey)}
-                            type="button"
-                            onClick={() => setSettingsView(viewKey)}
-                            className="w-full px-3.5 py-2 flex items-center justify-between hover:bg-white/10 transition-colors text-left"
-                          >
-                            <span>{label}</span>
-                            <span className="flex items-center gap-1 text-slate-300">
-                              <span className="truncate max-w-[110px]">{val}</span>
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </span>
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
-                            saveSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
-                          }}
-                          className="w-full px-3.5 py-2 text-left text-rose-300 hover:bg-white/10 transition-colors border-t border-white/10 mt-1"
-                        >
-                          {t.player.subReset}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {settingsView.startsWith('sub-opt:') && (() => {
-                    const key = settingsView.slice('sub-opt:'.length) as keyof SubtitleStyleConfig;
-                    const titleMap: Record<string, string> = {
-                      fontFamily: t.player.subFontFamily,
-                      fontColor: t.player.subFontColor,
-                      fontSize: t.player.subFontSize,
-                      bgColor: t.player.subBgColor,
-                      bgOpacity: t.player.subBgOpacity,
-                      windowColor: t.player.subWindowColor,
-                      windowOpacity: t.player.subWindowOpacity,
-                      edgeStyle: t.player.subEdgeStyle,
-                      fontOpacity: t.player.subFontOpacity
-                    };
-                    const items: { value: string | number; label: string }[] =
-                      key === 'fontFamily'
-                        ? SUB_FONT_FAMILY_OPTIONS
-                        : key === 'fontColor' || key === 'bgColor' || key === 'windowColor'
-                          ? SUB_COLOR_OPTIONS
-                          : key === 'fontSize'
-                            ? SUB_FONT_SIZE_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
-                            : key === 'bgOpacity' || key === 'windowOpacity'
-                              ? SUB_OPACITY_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
-                              : key === 'fontOpacity'
-                                ? SUB_FONT_OPACITY_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
-                                : SUB_EDGE_OPTIONS;
-                    return (
-                      <div>
-                        <div className="px-3 py-2.5 border-b border-white/10 flex items-center">
-                          <button
-                            type="button"
-                            onClick={() => setSettingsView('sub-options')}
-                            className="flex items-center gap-1.5 font-semibold hover:text-rose-300 transition-colors"
-                          >
-                            <ChevronLeft className="w-4 h-4" />
-                            <span>{titleMap[key]}</span>
-                          </button>
-                        </div>
-                        <div className="py-1 max-h-60 overflow-y-auto">
-                          {items.map((opt) => (
-                            <button
-                              key={String(opt.value)}
-                              type="button"
-                              onClick={() => {
-                                updateSubtitleStyle({ [key]: opt.value } as Partial<SubtitleStyleConfig>);
-                                setSettingsView('sub-options');
-                              }}
-                              className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
-                            >
-                              <Check className={`w-3.5 h-3.5 ${subtitleStyle[key] === opt.value ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
-                              <span>{opt.label}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
+            <PlayerSettingsMenu
+              settingsView={settingsView}
+              setSettingsView={setSettingsView}
+              isAudio={isAudio}
+              availableSubs={availableSubs}
+              selectedSubLang={selectedSubLang}
+              onSelectSubtitle={applySubtitleSelection}
+              playbackRate={playbackRate}
+              speedOptions={SPEED_OPTIONS}
+              onChangeSpeed={changeSpeed}
+              videoResolution={videoResolution}
+              subtitleStyle={subtitleStyle}
+              onUpdateSubtitleStyle={updateSubtitleStyle}
+              onResetSubtitleStyle={resetSubtitleStyle}
+            />
 
             {/* Botón Picture-in-Picture */}
             {isPipSupported && (

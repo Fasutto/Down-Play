@@ -1,16 +1,23 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
 import { TopNavbar } from './components/TopNavbar';
 import { Sidebar } from './components/Sidebar';
 import { AnalyzerView } from './components/AnalyzerView';
 import { QueueView } from './components/QueueView';
 import { LibraryView } from './components/LibraryView';
-import { SettingsView } from './components/SettingsView';
-import { AboutView } from './components/AboutView';
 import { MediaModal } from './components/MediaModal';
 import { AudioPlayerBar, RepeatMode } from './components/AudioPlayerBar';
 import { ResumePromptBridge } from './components/CustomVideoPlayer';
-import { LyricsStage } from './components/LyricsStage';
 import { useSyncedLyrics } from './hooks/useSyncedLyrics';
+
+const SettingsView = React.lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const AboutView = React.lazy(() =>
+  import('./components/AboutView').then((m) => ({ default: m.AboutView }))
+);
+const LyricsStage = React.lazy(() =>
+  import('./components/LyricsStage').then((m) => ({ default: m.LyricsStage }))
+);
 import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './services/platform';
 import { DownloadEmaTracker } from './utils/downloadEma';
 import { saveMediaIsMusic } from './utils/playbackProgress';
@@ -992,46 +999,54 @@ export const App: React.FC = () => {
               )}
 
               {currentTab === 'settings' && (
-                <SettingsView
-                  settings={settings}
-                  theme={activeThemeMode}
-                  resolvedTheme={resolvedTheme}
-                  onToggleTheme={handleToggleTheme}
-                  onSave={handleSaveSettings}
-                  platform={platform}
-                  onShowToast={showToast}
-                  onEngineUpdated={refreshEngineStatus}
-                />
+                <Suspense fallback={null}>
+                  <SettingsView
+                    settings={settings}
+                    theme={activeThemeMode}
+                    resolvedTheme={resolvedTheme}
+                    onToggleTheme={handleToggleTheme}
+                    onSave={handleSaveSettings}
+                    platform={platform}
+                    onShowToast={showToast}
+                    onEngineUpdated={refreshEngineStatus}
+                  />
+                </Suspense>
               )}
 
-              {currentTab === 'about' && <AboutView />}
+              {currentTab === 'about' && (
+                <Suspense fallback={null}>
+                  <AboutView />
+                </Suspense>
+              )}
             </div>
           </main>
           {lyricsActive && playbackSession && (
-            <LyricsStage
-              ref={lyricsStageRef}
-              track={playbackSession.task}
-              lyrics={syncedLyrics}
-              videoRef={sharedVideoRef}
-              resumePromptTime={resumeBridge?.promptTime ?? null}
-              onPrevious={
-                playbackSession.playlist.length > 1
-                  ? () => {
-                      const prev = getAdjacentTask(playbackSession.playlist, playbackSession.task, -1);
-                      if (prev) setPlaybackSession((p) => (p ? { ...p, task: prev, skipResumePrompt: false } : null));
-                    }
-                  : undefined
-              }
-              onNext={
-                playbackSession.playlist.length > 1
-                  ? () => {
-                      const next = getAdjacentTask(playbackSession.playlist, playbackSession.task, 1);
-                      if (next) setPlaybackSession((p) => (p ? { ...p, task: next, skipResumePrompt: false } : null));
-                    }
-                  : undefined
-              }
-              onClose={closeLyrics}
-            />
+            <Suspense fallback={null}>
+              <LyricsStage
+                ref={lyricsStageRef}
+                track={playbackSession.task}
+                lyrics={syncedLyrics}
+                videoRef={sharedVideoRef}
+                resumePromptTime={resumeBridge?.promptTime ?? null}
+                onPrevious={
+                  playbackSession.playlist.length > 1
+                    ? () => {
+                        const prev = getAdjacentTask(playbackSession.playlist, playbackSession.task, -1);
+                        if (prev) setPlaybackSession((p) => (p ? { ...p, task: prev, skipResumePrompt: false } : null));
+                      }
+                    : undefined
+                }
+                onNext={
+                  playbackSession.playlist.length > 1
+                    ? () => {
+                        const next = getAdjacentTask(playbackSession.playlist, playbackSession.task, 1);
+                        if (next) setPlaybackSession((p) => (p ? { ...p, task: next, skipResumePrompt: false } : null));
+                      }
+                    : undefined
+                }
+                onClose={closeLyrics}
+              />
+            </Suspense>
           )}
           </div>
         </div>

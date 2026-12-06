@@ -66,7 +66,35 @@ export function parseVttCues(raw: string): VttCue[] {
     }
   }
   flush();
+  cues.sort((a, b) => a.start - b.start || a.end - b.end);
   return cues;
+}
+
+export function findActiveVttCues(cues: VttCue[], currentTime: number): VttCue[] {
+  if (!cues.length || !Number.isFinite(currentTime)) return [];
+  let lo = 0;
+  let hi = cues.length - 1;
+  let upper = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (cues[mid].start <= currentTime) {
+      upper = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (upper < 0) return [];
+  const active: VttCue[] = [];
+  for (let i = upper; i >= 0; i--) {
+    const c = cues[i];
+    if (currentTime - c.start > 60) break;
+    if (currentTime >= c.start && currentTime <= c.end) {
+      active.push(c);
+    }
+  }
+  active.reverse();
+  return active;
 }
 
 export type SubFontFamily =

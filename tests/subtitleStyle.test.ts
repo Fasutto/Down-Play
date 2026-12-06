@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseVttCues,
+  findActiveVttCues,
   hexToRgba,
   formatSubtitleLanguageName,
   loadSavedSubtitleState,
@@ -49,5 +50,24 @@ describe('subtitleStyle utilities', () => {
     assert.deepEqual(loadSavedSubtitleState(storage), { enabled: true, preferredLang: '' });
     saveSubtitleState({ enabled: false, preferredLang: 'es' }, storage);
     assert.deepEqual(loadSavedSubtitleState(storage), { enabled: false, preferredLang: 'es' });
+  });
+
+  it('findActiveVttCues uses binary search including overlapping cues', () => {
+    const cues = parseVttCues([
+      'WEBVTT',
+      '',
+      '00:00:10.000 --> 00:00:14.000',
+      'Line B',
+      '',
+      '00:00:02.000 --> 00:00:06.000',
+      'Line A',
+      '',
+      '00:00:12.000 --> 00:00:15.000',
+      'Line C'
+    ].join('\n'));
+    assert.deepEqual(findActiveVttCues(cues, 1.0), []);
+    assert.deepEqual(findActiveVttCues(cues, 4.0).map((c) => c.text), ['Line A']);
+    assert.deepEqual(findActiveVttCues(cues, 13.0).map((c) => c.text), ['Line B', 'Line C']);
+    assert.deepEqual(findActiveVttCues(cues, 20.0), []);
   });
 });

@@ -76,13 +76,20 @@ fn get_default_dir(app: AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
+struct PendingThumbJob {
+    index: usize,
+    path: PathBuf,
+    is_video: bool,
+    size_bytes: u64,
+    created_at: u64,
+}
+
 fn collect_media_from_dir(
     dir: &Path,
     items: &mut Vec<LibraryScanItem>,
+    thumb_jobs: &mut Vec<PendingThumbJob>,
     recurse_subdirs: bool,
     subfolder_name: Option<&str>,
-    ffmpeg: Option<&Path>,
-    thumbs_cache_dir: Option<&Path>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -105,10 +112,9 @@ fn collect_media_from_dir(
                 collect_media_from_dir(
                     &path,
                     items,
+                    thumb_jobs,
                     false,
                     child_folder.as_deref(),
-                    ffmpeg,
-                    thumbs_cache_dir,
                 );
             }
             continue;
@@ -161,20 +167,8 @@ fn collect_media_from_dir(
             }
         }
 
-        if thumb_url.is_empty() {
-            if let Some(cache_dir) = thumbs_cache_dir {
-                if let Some(extracted) = downloader::extract_or_get_cached_thumbnail(
-                    ffmpeg,
-                    &path,
-                    cache_dir,
-                    is_video,
-                    meta.len(),
-                    created_at,
-                ) {
-                    thumb_url = media_protocol::to_local_media_url(&extracted);
-                }
-            }
-        }
+        let needs_thumb = thumb_url.is_empty();
+        let item_idx = items.len();
 
         let ext_upper = ext_lower.to_uppercase();
         let artist = if is_audio {
@@ -184,7 +178,7 @@ fn collect_media_from_dir(
             None
         };
         items.push(LibraryScanItem {
-            id: format!("local_{created_at}_{}", items.len()),
+            id: format!("local_{created_at}_{item_idx}"),
             title: clean_title,
             file_name,
             file_path: path.to_string_lossy().to_string(),
@@ -201,6 +195,15 @@ fn collect_media_from_dir(
             folder_name: subfolder_name.map(|s| s.to_string()),
             artist,
         });
+        if needs_thumb {
+            thumb_jobs.push(PendingThumbJob {
+                index: item_idx,
+                path,
+                is_video,
+                size_bytes: meta.len(),
+                created_at,
+            });
+        }
     }
 }
 
@@ -223,14 +226,51 @@ async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibrarySca
     tokio::task::spawn_blocking(move || {
         let dir = Path::new(&dir_path);
         let mut items = Vec::new();
-        collect_media_from_dir(
-            dir,
-            &mut items,
-            true,
-            None,
-            ffmpeg.as_deref(),
-            thumbs_cache_dir.as_deref(),
-        );
+        let mut thumb_jobs = Vec::new();
+        collect_media_from_dir(dir, &mut items, &mut thumb_jobs, true, None);
+
+        if let Some(cache_dir) = thumbs_cache_dir.as_deref() {
+            if !thumb_jobs.is_empty() {
+                let ff_ref = ffmpeg.as_deref();
+                let worker_count = thumb_jobs.len().min(4).max(1);
+                let chunk_size = thumb_jobs.len().div_ceil(worker_count);
+                let mut resolved_thumbs: Vec<(usize, String)> = Vec::with_capacity(thumb_jobs.len());
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = thumb_jobs
+                        .chunks(chunk_size)
+                        .map(|chunk| {
+                            s.spawn(move || {
+                                let mut local_out = Vec::with_capacity(chunk.len());
+                                for job in chunk {
+                                    if let Some(extracted) = downloader::extract_or_get_cached_thumbnail(
+                                        ff_ref,
+                                        &job.path,
+                                        cache_dir,
+                                        job.is_video,
+                                        job.size_bytes,
+                                        job.created_at,
+                                    ) {
+                                        local_out.push((job.index, media_protocol::to_local_media_url(&extracted)));
+                                    }
+                                }
+                                local_out
+                            })
+                        })
+                        .collect();
+                    for h in handles {
+                        if let Ok(part) = h.join() {
+                            resolved_thumbs.extend(part);
+                        }
+                    }
+                });
+                for (idx, url) in resolved_thumbs {
+                    if let Some(item) = items.get_mut(idx) {
+                        item.thumbnail = url;
+                    }
+                }
+            }
+        }
+
         items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         items
     })

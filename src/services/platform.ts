@@ -64,6 +64,21 @@ export interface SidecarMediaInfo {
   lrcUrl: string | null;
 }
 
+export interface LibraryScanItem {
+  id: string;
+  title: string;
+  fileName: string;
+  filePath: string;
+  thumbnail: string;
+  format: string;
+  quality: string;
+  ext: string;
+  sizeBytes: number;
+  createdAt: number;
+  folderName?: string | null;
+  artist?: string | null;
+}
+
 const webAbortControllers = new Map<string, AbortController>();
 
 function resolveSafeServerBase(serverUrl?: string): string {
@@ -258,8 +273,10 @@ export class PlatformService {
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
+          title: task.title,
           sponsorBlock: settings?.sponsorBlock,
           cookiesBrowser: settings?.cookiesBrowser,
+          cookiesFile: settings?.cookiesFile,
           clipStart: task.clipStart,
           clipEnd: task.clipEnd,
           splitChapters: task.splitChapters,
@@ -288,8 +305,10 @@ export class PlatformService {
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
+          title: task.title,
           sponsorBlock: settings?.sponsorBlock,
           cookiesBrowser: settings?.cookiesBrowser,
+          cookiesFile: settings?.cookiesFile,
           clipStart: task.clipStart,
           clipEnd: task.clipEnd,
           splitChapters: task.splitChapters,
@@ -508,10 +527,10 @@ export class PlatformService {
     return 'Descargas';
   }
 
-  public static async getLocalLibrary(dirPath: string): Promise<any[]> {
+  public static async getLocalLibrary(dirPath: string): Promise<LibraryScanItem[]> {
     if (this.getPlatform() === 'tauri') {
       try {
-        return await invoke<any[]>('scan_library_folder', { dirPath });
+        return await invoke<LibraryScanItem[]>('scan_library_folder', { dirPath });
       } catch (e) {
         console.warn('Error reading tauri library:', e);
       }

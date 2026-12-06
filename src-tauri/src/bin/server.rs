@@ -102,6 +102,7 @@ struct DownloadRequest {
     custom_title: Option<String>,
     sponsor_block: Option<String>,
     cookies_browser: Option<String>,
+    cookies_file: Option<String>,
     clip_start: Option<f64>,
     clip_end: Option<f64>,
     split_chapters: Option<bool>,
@@ -246,11 +247,11 @@ async fn info(Query(q): Query<InfoQuery>) -> Response {
         "--no-warnings".to_string(),
         playlist_flag.to_string(),
     ];
-    let has_cookies = q.cookies_browser.as_deref().and_then(validate_cookies_browser).is_some();
-    if let Some(browser) = q.cookies_browser.as_deref().and_then(validate_cookies_browser) {
-        info_args.push("--cookies-from-browser".to_string());
-        info_args.push(browser.to_string());
-    }
+    let valid_cookies_file = q.cookies_file.as_deref().and_then(validate_cookies_file);
+    let has_cookies = valid_cookies_file.is_none()
+        && q.cookies_browser.as_deref().and_then(validate_cookies_browser).is_some();
+    append_cookie_args(&mut info_args, valid_cookies_file.as_deref(), q.cookies_browser.as_deref());
+    append_js_runtime_args(&mut info_args);
     info_args.push("--".to_string());
     info_args.push(clean_url);
 
@@ -386,14 +387,9 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             args.push(valid_limit);
         }
 
-        if let Some(browser) = req
-            .cookies_browser
-            .as_deref()
-            .and_then(validate_cookies_browser)
-        {
-            args.push("--cookies-from-browser".to_string());
-            args.push(browser.to_string());
-        }
+        let valid_cookies_file = req.cookies_file.as_deref().and_then(validate_cookies_file);
+        append_cookie_args(&mut args, valid_cookies_file.as_deref(), req.cookies_browser.as_deref());
+        append_js_runtime_args(&mut args);
 
         if let Some(sb_cats) = req
             .sponsor_block
@@ -435,23 +431,41 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                 args.extend(["-S".into(), sort_order.into()]);
             }
             if let Some(sub_lang) = req.subtitle_lang.as_deref().and_then(validate_subtitle_lang) {
-                args.extend([
-                    "--write-subs".into(),
-                    "--write-auto-subs".into(),
-                    "--sub-langs".into(),
-                    sub_lang,
-                    "--convert-subs".into(),
-                    "vtt".into(),
-                    "--embed-subs".into(),
-                ]);
+                if sub_lang == "all" {
+                    args.extend([
+                        "--write-subs".into(),
+                        "--sub-langs".into(),
+                        "all,-live_chat".into(),
+                        "--convert-subs".into(),
+                        "vtt".into(),
+                        "--embed-subs".into(),
+                        "--sleep-subtitles".into(),
+                        "2".into(),
+                    ]);
+                } else {
+                    let multi = sub_lang.contains(',');
+                    args.extend([
+                        "--write-subs".into(),
+                        "--write-auto-subs".into(),
+                        "--sub-langs".into(),
+                        sub_lang,
+                        "--convert-subs".into(),
+                        "vtt".into(),
+                        "--embed-subs".into(),
+                    ]);
+                    if multi {
+                        args.extend(["--sleep-subtitles".into(), "2".into()]);
+                    }
+                }
             }
         }
         let url_for_lyrics = clean_url.clone();
-        let has_cookies_browser = req
-            .cookies_browser
-            .as_deref()
-            .and_then(validate_cookies_browser)
-            .is_some();
+        let has_cookies_browser = valid_cookies_file.is_none()
+            && req
+                .cookies_browser
+                .as_deref()
+                .and_then(validate_cookies_browser)
+                .is_some();
         let cookies_for_lyrics = req
             .cookies_browser
             .as_deref()

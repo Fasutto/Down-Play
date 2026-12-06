@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import {
   Link2,
   Clipboard,
@@ -28,9 +28,12 @@ import { formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange'
 import { extractBatchUrls } from '../utils/batchUrls';
 import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 import { useLanguage } from '../i18n/LanguageContext';
-import { formatSubtitleLanguageName } from '../utils/subtitleStyle';
+import { SubtitlePicker } from './SubtitlePicker';
 import { TitleTooltip } from './TitleTooltip';
-import { PlaylistImportModal } from './PlaylistImportModal';
+
+const PlaylistImportModal = React.lazy(() =>
+  import('./PlaylistImportModal').then((m) => ({ default: m.PlaylistImportModal }))
+);
 
 function formatDuration(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '0:00';
@@ -118,7 +121,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   customTitle,
   onCustomTitleChange
 }) => {
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const [inputUrl, setInputUrl] = useState(currentUrl || '');
   const [copiedRecently, setCopiedRecently] = useState(false);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
@@ -884,144 +887,25 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
               {/* Subtítulos para playlist de video */}
               {isPlaylist && activeFormat === 'video' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-300">
-                      {t.analyzer.subtitlesLabel}
-                      {playlistSubMode === 'all' ? (
-                        <span className="ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
-                          {t.analyzer.playlistSubtitlesAll}
-                        </span>
-                      ) : playlistSubLangs.length > 0 ? (
-                        <span className="ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
-                          {playlistSubLangs.length}
-                        </span>
-                      ) : null}
-                    </label>
-                    {playlistSubMode !== 'none' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlaylistSubMode('none');
-                          setPlaylistSubLangs([]);
-                        }}
-                        className="text-[11px] text-slate-400 hover:text-white transition-colors"
-                      >
-                        {t.analyzer.subtitlesNone}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 p-2 rounded-xl bg-white/[0.03] border border-white/[0.06]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (playlistSubMode === 'all') {
-                          setPlaylistSubMode('none');
-                        } else {
-                          setPlaylistSubMode('all');
-                          setPlaylistSubLangs([]);
-                        }
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors border ${
-                        playlistSubMode === 'all'
-                          ? 'bg-rose-500/25 border-rose-500/50 text-white font-semibold'
-                          : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.06] text-slate-300'
-                      }`}
-                    >
-                      {t.analyzer.playlistSubtitlesAll}
-                    </button>
-                    {['en', 'es', 'ko', 'ja', 'pt', 'fr', 'de', 'zh'].map((lang) => {
-                      const active = playlistSubMode === 'custom' && playlistSubLangs.includes(lang);
-                      const langLabel = formatSubtitleLanguageName(lang, language);
-                      return (
-                        <TitleTooltip key={lang} text={langLabel}>
-                          <button
-                            type="button"
-                            aria-label={`${langLabel} (${lang})`}
-                            onClick={() => {
-                              setPlaylistSubLangs((prev) => {
-                                const next = prev.includes(lang)
-                                  ? prev.filter((l) => l !== lang)
-                                  : [...prev, lang];
-                                setPlaylistSubMode(next.length > 0 ? 'custom' : 'none');
-                                return next;
-                              });
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors border ${
-                              active
-                                ? 'bg-rose-500/25 border-rose-500/50 text-white font-semibold'
-                                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.06] text-slate-300'
-                            }`}
-                          >
-                            {lang}
-                          </button>
-                        </TitleTooltip>
-                      );
-                    })}
-                  </div>
-                </div>
+                <SubtitlePicker
+                  mode="playlist"
+                  subMode={playlistSubMode}
+                  selectedLangs={playlistSubLangs}
+                  onChange={(nextMode, nextLangs) => {
+                    setPlaylistSubMode(nextMode);
+                    setPlaylistSubLangs(nextLangs);
+                  }}
+                />
               )}
 
               {/* Subtítulos (múltiple selección para video individual) */}
-              {!isPlaylist && activeFormat === 'video' && availableSubtitles.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-300">
-                      {t.analyzer.subtitlesLabel}
-                      {selectedSubLangs.length > 0 && (
-                        <span className="ml-1.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
-                          {selectedSubLangs.length}
-                        </span>
-                      )}
-                    </label>
-                    <div className="flex items-center gap-2.5">
-                      {selectedSubLangs.length < availableSubtitles.length && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSubLangs([...availableSubtitles])}
-                          className="text-[11px] text-rose-400 hover:text-rose-300 font-medium transition-colors"
-                        >
-                          {t.analyzer.subtitlesSelectAll}
-                        </button>
-                      )}
-                      {selectedSubLangs.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSubLangs([])}
-                          className="text-[11px] text-slate-400 hover:text-white transition-colors"
-                        >
-                          {t.analyzer.subtitlesNone}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="max-h-32 overflow-y-auto flex flex-wrap gap-1.5 p-2 rounded-xl bg-white/[0.03] border border-white/[0.06]">
-                    {availableSubtitles.map((lang) => {
-                      const active = selectedSubLangs.includes(lang);
-                      const langLabel = formatSubtitleLanguageName(lang, language);
-                      return (
-                        <TitleTooltip key={lang} text={langLabel}>
-                          <button
-                            type="button"
-                            aria-label={`${langLabel} (${lang})`}
-                            onClick={() =>
-                              setSelectedSubLangs((prev) =>
-                                prev.includes(lang) ? prev.filter((l) => l !== lang) : [...prev, lang]
-                              )
-                            }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors border ${
-                              active
-                                ? 'bg-rose-500/25 border-rose-500/50 text-white font-semibold'
-                                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.06] text-slate-300'
-                            }`}
-                          >
-                            {lang}
-                          </button>
-                        </TitleTooltip>
-                      );
-                    })}
-                  </div>
-                </div>
+              {!isPlaylist && activeFormat === 'video' && (
+                <SubtitlePicker
+                  mode="single"
+                  availableSubtitles={availableSubtitles}
+                  selectedLangs={selectedSubLangs}
+                  onChange={setSelectedSubLangs}
+                />
               )}
 
               {/* Recorte / Capítulos (solo videos individuales) */}
@@ -1152,21 +1036,25 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         </div>
       )}
 
-      <PlaylistImportModal
-        isOpen={showImportModal}
-        initialUrl={importInitialUrl}
-        cookiesBrowser={cookiesBrowser}
-        cookiesFile={cookiesFile}
-        spotifyClientId={spotifyClientId}
-        spotifyClientSecret={spotifyClientSecret}
-        defaultQuality={activeQuality}
-        defaultCodec={codec || 'H264'}
-        onClose={() => {
-          setShowImportModal(false);
-          setImportInitialUrl('');
-        }}
-        onConfirmDownload={(opts) => onAddPlaylistDownloads(opts)}
-      />
+      {showImportModal && (
+        <Suspense fallback={null}>
+          <PlaylistImportModal
+            isOpen={showImportModal}
+            initialUrl={importInitialUrl}
+            cookiesBrowser={cookiesBrowser}
+            cookiesFile={cookiesFile}
+            spotifyClientId={spotifyClientId}
+            spotifyClientSecret={spotifyClientSecret}
+            defaultQuality={activeQuality}
+            defaultCodec={codec || 'H264'}
+            onClose={() => {
+              setShowImportModal(false);
+              setImportInitialUrl('');
+            }}
+            onConfirmDownload={(opts) => onAddPlaylistDownloads(opts)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

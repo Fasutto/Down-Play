@@ -73,6 +73,7 @@ pub struct DownloadOptions {
     pub speed_limit: Option<String>,
     pub embed_metadata: Option<bool>,
     pub custom_title: Option<String>,
+    pub title: Option<String>,
     pub sponsor_block: Option<String>,
     pub cookies_browser: Option<String>,
     pub cookies_file: Option<String>,
@@ -428,8 +429,29 @@ pub fn find_in_system_path(exe_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn binary_path_cache() -> &'static std::sync::RwLock<std::collections::HashMap<String, PathBuf>> {
+    static BINARY_PATH_CACHE: OnceLock<std::sync::RwLock<std::collections::HashMap<String, PathBuf>>> = OnceLock::new();
+    BINARY_PATH_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
+}
+
 /// Resolves the path to a binary (yt-dlp, ffmpeg) in user app-data, bundled resources, debug bin/, or absolute PATH.
 pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> Option<PathBuf> {
+    if let Ok(guard) = binary_path_cache().read() {
+        if let Some(cached) = guard.get(binary_name) {
+            if cached.is_file() {
+                return Some(cached.clone());
+            }
+        }
+    }
+
+    let resolved = resolve_binary_path_uncached(app, binary_name)?;
+    if let Ok(mut guard) = binary_path_cache().write() {
+        guard.insert(binary_name.to_string(), resolved.clone());
+    }
+    Some(resolved)
+}
+
+fn resolve_binary_path_uncached(app: &AppHandle, binary_name: &str) -> Option<PathBuf> {
     let exe_name = if cfg!(target_os = "windows") {
         format!("{binary_name}.exe")
     } else {
@@ -541,6 +563,10 @@ pub async fn update_yt_dlp(app: &AppHandle) -> Result<String, String> {
             format!("yt-dlp -U finalizó con código {:?}", output.status.code())
         };
         return Err(msg);
+    }
+
+    if let Ok(mut guard) = binary_path_cache().write() {
+        guard.remove("yt-dlp");
     }
 
     if stdout.contains("is up to date") {
@@ -1512,37 +1538,66 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         let is_audio = options.format == "audio";
 
         let escape_tpl = |s: &str| s.replace('%', "%%");
-        let unique_template = if let Some(ref stem) = custom_stem {
-            let parent = Path::new(&output_dir);
-            let ext = if is_audio { "mp3" } else { "mp4" };
+        let escaped_dir = escape_tpl(&output_dir);
+        let parent = Path::new(&output_dir);
+        let ext = if is_audio { "mp3" } else { "mp4" };
+
+        let pick_free_stem_template = |stem: &str, prefer_raw_title: bool| -> String {
             let initial = parent.join(format!("{stem}.{ext}"));
-            let escaped_dir = escape_tpl(&output_dir);
             let escaped_stem = escape_tpl(stem);
             if !initial.exists() {
-                Path::new(&escaped_dir).join(format!("{escaped_stem}.%(ext)s")).to_string_lossy().to_string()
-            } else {
-                let mut chosen = Path::new(&escaped_dir).join(format!("{escaped_stem}.%(ext)s")).to_string_lossy().to_string();
-                for n in 1..=999 {
-                    let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
-                    let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
-                    if !cand_mp4.exists() && !cand_mp3.exists() {
-                        chosen = Path::new(&escaped_dir).join(format!("{escaped_stem} ({n}).%(ext)s")).to_string_lossy().to_string();
-                        break;
-                    }
-                }
-                chosen
+                let name = if prefer_raw_title {
+                    "%(title)s.%(ext)s".to_string()
+                } else {
+                    format!("{escaped_stem}.%(ext)s")
+                };
+                return Path::new(&escaped_dir).join(name).to_string_lossy().to_string();
             }
+            for n in 1..=999 {
+                let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
+                let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
+                if !cand_mp4.exists() && !cand_mp3.exists() {
+                    return Path::new(&escaped_dir)
+                        .join(format!("{escaped_stem} ({n}).%(ext)s"))
+                        .to_string_lossy()
+                        .to_string();
+                }
+            }
+            Path::new(&escaped_dir)
+                .join(format!("{escaped_stem}.%(ext)s"))
+                .to_string_lossy()
+                .to_string()
+        };
+
+        let known_stem = if custom_stem.is_none() {
+            options.title.as_deref().and_then(sanitize_filename)
         } else {
-            let escaped_dir = escape_tpl(&output_dir);
+            None
+        };
+
+        let unique_template = if let Some(ref stem) = custom_stem {
+            pick_free_stem_template(stem, false)
+        } else if let Some(ref stem) = known_stem {
+            pick_free_stem_template(stem, true)
+        } else {
             let raw_template = Path::new(&escaped_dir).join("%(title)s.%(ext)s");
-            resolve_unique_output_template(
-                &yt_dlp,
-                &raw_template.to_string_lossy(),
-                &clean_url,
-                is_audio,
-                valid_cookies_browser,
-                valid_cookies_file.as_deref(),
-            )
+            let yt_dlp_tpl = yt_dlp.clone();
+            let raw_tpl_str = raw_template.to_string_lossy().to_string();
+            let url_tpl = clean_url.clone();
+            let cb_tpl = valid_cookies_browser.map(|s| s.to_string());
+            let cf_tpl = valid_cookies_file.clone();
+            tokio::task::spawn_blocking(move || {
+                resolve_unique_output_template(
+                    &yt_dlp_tpl,
+                    &raw_tpl_str,
+                    &url_tpl,
+                    is_audio,
+                    cb_tpl.as_deref(),
+                    cf_tpl.as_deref(),
+                )
+            })
+            .await
+            .unwrap_or_else(|_| raw_template.to_string_lossy().to_string())
         };
 
         let mut args: Vec<String> = vec![
