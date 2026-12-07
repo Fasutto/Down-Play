@@ -1,4 +1,4 @@
-pub mod amazon_webview;
+pub mod webview_import;
 pub mod downloader;
 pub mod lyrics;
 pub mod media_protocol;
@@ -700,26 +700,26 @@ async fn import_external_playlist(
 ) -> Result<playlist_import::ExternalPlaylist, String> {
     let (source, parsed) = playlist_import::validate_external_playlist_url(&url)?;
     if source == "amazon" {
-        return amazon_webview::import_amazon_playlist_via_webview(&app, &parsed).await;
+        return webview_import::import_amazon_playlist_via_webview(&app, &parsed).await;
     }
     if source == "spotify" {
-        return amazon_webview::import_spotify_via_webview(&app, &parsed).await;
+        return webview_import::import_spotify_via_webview(&app, &parsed).await;
     }
     let res = playlist_import::import_external_playlist_url(&url).await;
     if source == "apple" && matches!(&res, Err(code) if code == "ERR_APPLE_EMPTY") {
-        return amazon_webview::import_apple_music_via_webview(&app, &parsed).await;
+        return webview_import::import_apple_music_via_webview(&app, &parsed).await;
     }
     res
 }
 
 #[tauri::command]
 async fn open_amazon_login_webview(app: AppHandle, url: String) -> Result<bool, String> {
-    amazon_webview::open_amazon_login_window(&app, &url).await
+    webview_import::open_amazon_login_window(&app, &url).await
 }
 
 #[tauri::command]
 async fn open_spotify_login_webview(app: AppHandle, url: String) -> Result<bool, String> {
-    amazon_webview::open_spotify_login_window(&app, &url).await
+    webview_import::open_spotify_login_window(&app, &url).await
 }
 
 #[tauri::command]
