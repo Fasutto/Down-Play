@@ -27,14 +27,18 @@ interface QueueViewProps {
   queueEta?: string;
   maxConcurrentDownloads?: number;
   onClearCompleted: () => void;
+  onClearCancelled?: () => void;
   onCancelTask: (taskId: string) => void;
   onPauseTask?: (taskId: string) => void;
   onResumeTask?: (taskId: string) => void;
+  onCancelAllTasks?: () => void;
+  onPauseAllTasks?: () => void;
+  onResumeAllTasks?: () => void;
   onRetryTask: (taskId: string) => void;
   onRemoveTask: (taskId: string) => void;
-  onMoveTaskToTop?: (taskId: string) => void;
-  onMoveTaskUp?: (taskId: string) => void;
-  onMoveTaskDown?: (taskId: string) => void;
+  onMoveTaskToTop: (taskId: string) => void;
+  onMoveTaskUp: (taskId: string) => void;
+  onMoveTaskDown: (taskId: string) => void;
   onOpenLocation: (filePath?: string) => void;
   onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
@@ -46,9 +50,13 @@ export const QueueView: React.FC<QueueViewProps> = ({
   queueEta,
   maxConcurrentDownloads = 5,
   onClearCompleted,
+  onClearCancelled,
   onCancelTask,
   onPauseTask,
   onResumeTask,
+  onCancelAllTasks,
+  onPauseAllTasks,
+  onResumeAllTasks,
   onRetryTask,
   onRemoveTask,
   onMoveTaskToTop,
@@ -65,6 +73,14 @@ export const QueueView: React.FC<QueueViewProps> = ({
   const countActive = activeTasks.length;
   const countPending = tasks.filter((t) => t.status === 'pending' || t.status === 'paused').length;
   const countCompleted = tasks.filter((t) => t.status === 'completed').length;
+  const countCancelled = tasks.filter((t) => t.status === 'cancelled').length;
+  const countPaused = tasks.filter((t) => t.status === 'paused').length;
+  const countPausable = tasks.filter(
+    (t) => t.status === 'pending' || (t.status === 'downloading' && t.stage !== 'merging')
+  ).length;
+  const countCancellable = tasks.filter(
+    (t) => t.status === 'downloading' || t.status === 'pending' || t.status === 'paused'
+  ).length;
   const countError = tasks.filter((t) => t.status === 'error' || t.status === 'cancelled').length;
 
   const filteredTasks = tasks.filter((t) => {
@@ -169,16 +185,58 @@ export const QueueView: React.FC<QueueViewProps> = ({
           ))}
         </div>
 
-        {countCompleted > 0 && (
-          <button
-            type="button"
-            onClick={onClearCompleted}
-            className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 flex items-center gap-1.5 transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-            <span>{t.queue.clearCompleted}</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onPauseAllTasks && countPausable > 0 && (
+            <button
+              type="button"
+              onClick={onPauseAllTasks}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-amber-500/15 border border-white/[0.08] hover:border-amber-500/35 text-xs font-medium text-slate-300 hover:text-amber-300 flex items-center gap-1.5 transition-colors"
+            >
+              <Pause className="w-3.5 h-3.5 text-amber-400" />
+              <span>{t.queue.pauseAll}</span>
+            </button>
+          )}
+          {onResumeAllTasks && countPaused > 0 && (
+            <button
+              type="button"
+              onClick={onResumeAllTasks}
+              className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-emerald-500/15 border border-amber-500/30 hover:border-emerald-500/35 text-xs font-medium text-amber-200 hover:text-emerald-300 flex items-center gap-1.5 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{t.queue.resumeAll}</span>
+            </button>
+          )}
+          {onCancelAllTasks && countCancellable > 0 && (
+            <button
+              type="button"
+              onClick={onCancelAllTasks}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/35 text-xs font-medium text-slate-300 hover:text-rose-300 flex items-center gap-1.5 transition-colors"
+            >
+              <X className="w-3.5 h-3.5 text-rose-400" />
+              <span>{t.queue.cancelAll}</span>
+            </button>
+          )}
+          {countCompleted > 0 && (
+            <button
+              type="button"
+              onClick={onClearCompleted}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 flex items-center gap-1.5 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+              <span>{t.queue.clearCompleted}</span>
+            </button>
+          )}
+          {onClearCancelled && countCancelled > 0 && (
+            <button
+              type="button"
+              onClick={onClearCancelled}
+              className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 flex items-center gap-1.5 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+              <span>{t.queue.clearCancelled}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Lista de descargas */}

@@ -27,6 +27,7 @@ import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
 import { joinDownloadPath } from './utils/playlist';
 import { deriveFallbackTitleFromUrl } from './utils/batchUrls';
+import { movePendingTaskStep, movePendingTaskToTop } from './utils/queueOrder';
 import {
   VideoMetadata,
   DownloadTask,
@@ -612,7 +613,6 @@ export const App: React.FC = () => {
     if (availableSlots > 0 && runnablePendingCount > 0) {
       const pendingTasks = tasksRef.current
         .filter((t) => t.status === 'pending' && !runningTaskIdsRef.current.has(t.id))
-        .sort((a, b) => a.createdAt - b.createdAt)
         .slice(0, availableSlots);
 
       if (pendingTasks.length === 0) return;
@@ -709,7 +709,7 @@ export const App: React.FC = () => {
       };
     });
 
-    setTasks((prev) => [...newTasks.reverse(), ...prev]);
+    setTasks((prev) => [...newTasks, ...prev]);
     const liveT = translations[settingsRef.current.language || 'es'];
     showToast(liveT.analyzer.playlistAddedToQueue(newTasks.length), 'success');
     setCurrentTab('queue');
@@ -736,7 +736,7 @@ export const App: React.FC = () => {
       createdAt: baseTime + idx
     }));
 
-    setTasks((prev) => [...newTasks.reverse(), ...prev]);
+    setTasks((prev) => [...newTasks, ...prev]);
     const liveT = translations[settingsRef.current.language || 'es'];
     showToast(liveT.analyzer.batchAddedToast(newTasks.length), 'success');
     setCurrentTab('queue');
@@ -784,6 +784,57 @@ export const App: React.FC = () => {
     );
   }, []);
 
+  const handlePauseAllTasks = useCallback(() => {
+    const downloadingIds: string[] = [];
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.status === 'downloading' && t.stage !== 'merging') {
+          downloadingIds.push(t.id);
+          runningTaskIdsRef.current.delete(t.id);
+          emaTrackerRef.current.remove(t.id);
+          return { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined };
+        }
+        if (t.status === 'pending') {
+          runningTaskIdsRef.current.delete(t.id);
+          emaTrackerRef.current.remove(t.id);
+          return { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined };
+        }
+        return t;
+      })
+    );
+    downloadingIds.forEach((id) => {
+      PlatformService.pauseDownload(id).catch(() => {});
+    });
+  }, []);
+
+  const handleResumeAllTasks = useCallback(() => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.status === 'paused'
+          ? { ...t, status: 'pending', error: undefined, stage: undefined, speed: undefined, eta: undefined }
+          : t
+      )
+    );
+  }, []);
+
+  const handleCancelAllTasks = useCallback(() => {
+    const toCancelIds: string[] = [];
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.status === 'downloading' || t.status === 'pending' || t.status === 'paused') {
+          toCancelIds.push(t.id);
+          runningTaskIdsRef.current.delete(t.id);
+          emaTrackerRef.current.remove(t.id);
+          return { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined };
+        }
+        return t;
+      })
+    );
+    toCancelIds.forEach((id) => {
+      PlatformService.cancelDownload(id).catch(() => {});
+    });
+  }, []);
+
   const handleRetryTask = useCallback((taskId: string) => {
     runningTaskIdsRef.current.delete(taskId);
     emaTrackerRef.current.remove(taskId);
@@ -812,6 +863,18 @@ export const App: React.FC = () => {
       PlatformService.cancelDownload(taskId).catch(() => {});
     }
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
+  }, []);
+
+  const handleMoveTaskToTop = useCallback((taskId: string) => {
+    setTasks((prev) => movePendingTaskToTop(prev, taskId));
+  }, []);
+
+  const handleMoveTaskUp = useCallback((taskId: string) => {
+    setTasks((prev) => movePendingTaskStep(prev, taskId, -1));
+  }, []);
+
+  const handleMoveTaskDown = useCallback((taskId: string) => {
+    setTasks((prev) => movePendingTaskStep(prev, taskId, 1));
   }, []);
 
   const isShuffleRef = useRef(isShuffle);
@@ -864,6 +927,12 @@ export const App: React.FC = () => {
     setTasks((prev) => prev.filter((t) => t.status !== 'completed'));
     const liveT = translations[settingsRef.current.language || 'es'];
     showToast(liveT.app.clearedCompleted, 'success');
+  };
+
+  const handleClearCancelled = () => {
+    setTasks((prev) => prev.filter((t) => t.status !== 'cancelled'));
+    const liveT = translations[settingsRef.current.language || 'es'];
+    showToast(liveT.app.clearedCancelled, 'success');
   };
 
   const handleOpenLocation = (filePath?: string) => {
@@ -1054,11 +1123,18 @@ export const App: React.FC = () => {
                   queueEta={globalEta}
                   maxConcurrentDownloads={settings.maxConcurrentDownloads}
                   onClearCompleted={handleClearCompleted}
+                  onClearCancelled={handleClearCancelled}
                   onCancelTask={handleCancelTask}
                   onPauseTask={handlePauseTask}
                   onResumeTask={handleResumeTask}
+                  onCancelAllTasks={handleCancelAllTasks}
+                  onPauseAllTasks={handlePauseAllTasks}
+                  onResumeAllTasks={handleResumeAllTasks}
                   onRetryTask={handleRetryTask}
                   onRemoveTask={handleRemoveTask}
+                  onMoveTaskToTop={handleMoveTaskToTop}
+                  onMoveTaskUp={handleMoveTaskUp}
+                  onMoveTaskDown={handleMoveTaskDown}
                   onOpenLocation={handleOpenLocation}
                   onPlayMedia={handlePlayMedia}
                   onGoToAnalyzer={() => setCurrentTab('analyzer')}

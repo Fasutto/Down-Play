@@ -3,6 +3,7 @@ import { Gauge, Languages, Minus, Square, X } from 'lucide-react';
 import { PlatformType } from '../types';
 import { PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+import { APP_VERSION } from '../utils/appVersion';
 
 interface TopNavbarProps {
   platform: PlatformType;
@@ -37,7 +38,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             />
             <div className="flex items-baseline gap-1.5">
               <span className="text-sm font-bold tracking-tight">Down-Play</span>
-              <span className="text-[11px] text-slate-400 font-mono">v1.3.0</span>
+              <span className="text-[11px] text-slate-400 font-mono">v{APP_VERSION}</span>
             </div>
           </div>
 

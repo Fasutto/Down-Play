@@ -4,6 +4,18 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.7.2]` — `chang_dev` Branch
+
+### Added
+- **Queue bulk controls**: Added **Pause all**, **Resume all**, **Cancel all**, and **Clear cancelled** actions to the Queue toolbar (`QueueView.tsx` / `App.tsx`).
+
+### Fixed
+- **Unified UI version**: Read `APP_VERSION` from `package.json` across `TopNavbar` and `AboutView` instead of hardcoded version labels (`1.3.0` / `1.5.0`).
+- **Playlist selection persistence**: Kept unchecked playlist entries across tab switches in `AnalyzerView`.
+- **Queue priority ordering**: Wired `onMoveTaskToTop`, `onMoveTaskUp`, and `onMoveTaskDown` into `QueueView` and respected current queue order in the download scheduler and playlist/batch prepends.
+
+---
+
 ## `[1.7.1]` — `chang_dev` Branch
 
 ### Added

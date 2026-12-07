@@ -28,6 +28,8 @@ import { formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange'
 import { extractBatchUrls } from '../utils/batchUrls';
 import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 import { useLanguage } from '../i18n/LanguageContext';
+
+const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
 import { SubtitlePicker } from './SubtitlePicker';
 import { TitleTooltip } from './TitleTooltip';
 
@@ -161,12 +163,19 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   );
 
   useEffect(() => {
-    if (isPlaylist) {
-      setSelectedIdx(new Set(playlistEntries.map((_, i) => i)));
+    if (metadata && isPlaylist) {
+      const cached = playlistSelectionCache.get(metadata);
+      if (cached) {
+        setSelectedIdx(new Set(cached));
+      } else {
+        const initial = new Set(playlistEntries.map((_, i) => i));
+        playlistSelectionCache.set(metadata, initial);
+        setSelectedIdx(initial);
+      }
     } else {
       setSelectedIdx(new Set());
     }
-  }, [metadata?.id, isPlaylist, playlistEntries.length]);
+  }, [metadata, isPlaylist, playlistEntries.length]);
 
   useEffect(() => {
     if (currentUrl) setInputUrl(currentUrl);
@@ -391,6 +400,13 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     });
   };
 
+  const updatePlaylistSelection = (next: Set<number>) => {
+    if (metadata) {
+      playlistSelectionCache.set(metadata, next);
+    }
+    setSelectedIdx(next);
+  };
+
   const togglePlaylistEntry = (idx: number) => {
     setSelectedIdx((prev) => {
       const next = new Set(prev);
@@ -398,6 +414,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         next.delete(idx);
       } else {
         next.add(idx);
+      }
+      if (metadata) {
+        playlistSelectionCache.set(metadata, next);
       }
       return next;
     });
@@ -407,9 +426,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   const toggleSelectAllPlaylist = () => {
     if (allPlaylistSelected) {
-      setSelectedIdx(new Set());
+      updatePlaylistSelection(new Set());
     } else {
-      setSelectedIdx(new Set(playlistEntries.map((_, i) => i)));
+      updatePlaylistSelection(new Set(playlistEntries.map((_, i) => i)));
     }
   };
 
@@ -759,7 +778,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     {selectedIdx.size > 0 && (
                       <button
                         type="button"
-                        onClick={() => setSelectedIdx(new Set())}
+                        onClick={() => updatePlaylistSelection(new Set())}
                         className="text-rose-400 hover:text-rose-300 font-medium transition-colors"
                       >
                         {t.analyzer.playlistDeselectAll}

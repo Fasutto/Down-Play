@@ -1,5 +1,9 @@
 import type { Language } from '../types';
 
+declare const __APP_VERSION__: string | undefined;
+const APP_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.7.2';
+
 export interface TranslationSchema {
   common: {
     downloading: string;
@@ -19,6 +23,7 @@ export interface TranslationSchema {
     analyzeError: string;
     addedToQueue: string;
     clearedCompleted: string;
+    clearedCancelled: string;
   };
   navbar: {
     minimize: string;
@@ -104,6 +109,10 @@ export interface TranslationSchema {
     filterCompleted: string;
     filterError: string;
     clearCompleted: string;
+    clearCancelled: string;
+    pauseAll: string;
+    resumeAll: string;
+    cancelAll: string;
     emptyMessage: string;
     newDownload: string;
     audioMp3: string;
@@ -409,6 +418,7 @@ export const translations: Record<Language, TranslationSchema> = {
       analyzeError: 'No se pudo obtener información del enlace. Revisa la URL.',
       addedToQueue: 'Añadido a la cola de descargas.',
       clearedCompleted: 'Descargas completadas eliminadas de la lista.',
+      clearedCancelled: 'Descargas canceladas eliminadas de la lista.',
     },
     navbar: {
       minimize: 'Minimizar',
@@ -495,6 +505,10 @@ export const translations: Record<Language, TranslationSchema> = {
       filterCompleted: 'Finalizadas',
       filterError: 'Con error',
       clearCompleted: 'Limpiar completadas',
+      clearCancelled: 'Limpiar canceladas',
+      pauseAll: 'Pausar todo',
+      resumeAll: 'Reanudar todo',
+      cancelAll: 'Cancelar todo',
       emptyMessage: 'No hay descargas en esta vista',
       newDownload: 'Nueva descarga',
       audioMp3: 'Audio MP3',
@@ -690,7 +704,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: 'Versión 1.5.0',
+      version: `Versión ${APP_VERSION}`,
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -810,6 +824,7 @@ export const translations: Record<Language, TranslationSchema> = {
       analyzeError: 'Could not retrieve link info. Check the URL.',
       addedToQueue: 'Added to download queue.',
       clearedCompleted: 'Completed downloads removed from the list.',
+      clearedCancelled: 'Cancelled downloads removed from the list.',
     },
     navbar: {
       minimize: 'Minimize',
@@ -896,6 +911,10 @@ export const translations: Record<Language, TranslationSchema> = {
       filterCompleted: 'Done',
       filterError: 'Errors',
       clearCompleted: 'Clear completed',
+      clearCancelled: 'Clear cancelled',
+      pauseAll: 'Pause all',
+      resumeAll: 'Resume all',
+      cancelAll: 'Cancel all',
       emptyMessage: 'No downloads in this view',
       newDownload: 'New download',
       audioMp3: 'MP3 Audio',
@@ -1091,7 +1110,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: 'Version 1.5.0',
+      version: `Version ${APP_VERSION}`,
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',
