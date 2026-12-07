@@ -10,9 +10,18 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 - **Streaming Playlist Import ("Tune My Music" style)** across Tauri (`src-tauri/src/playlist_import.rs`), Axum server, and Vite dev middleware:
   - Supports public **Spotify**, **Amazon Music** (including regional domains `.com`, `.es`, `.com.mx`, `.co.uk`, `.de`, `.fr`, `.it`, `.co.jp`, `.ca`, `.com.br`, `.in`, `.com.au`), **Apple Music**, and **Deezer** playlist/album URLs under strict SSRF host/redirect validation, plus **CSV** (Exportify, Tune My Music, Tidal, Amazon exports), **M3U/M3U8**, and **TXT** tracklists.
   - **Format-aware YouTube matcher** (`4`-worker bounded concurrency with live progress & cancel support): **Audio (MP3)** prioritizes clean YouTube Music studio tracks (`Artist - Topic`, Auto-generated audio within `±3s`) over music videos/live covers, while **Video (MP4)** prioritizes Official Music Videos (`M/V`, `Official Video`, `VEVO`).
-  - Adds **Import playlist** button and automatic streaming URL detection in `AnalyzerView` opening `PlaylistImportModal`.
+  - **Hidden Tauri WebView Amazon Music importer (`src-tauri/src/amazon_webview.rs`)**: Loads public Amazon Music playlists and albums in an isolated zero-IPC WebView2 window with GraphQL `afterCursor` pagination, Hornet/React Native Web DOM fallback, strict navigation allowlists, and localized error codes (`es`/`en`).
+- **Fullscreen lyrics playback hotkeys**: Supports `ArrowLeft`/`ArrowRight`, `j`/`k`/`l`, `0`–`9` seek, and volume hotkeys inside standalone fullscreen `LyricsStage`.
+- **Import playlist button** and automatic streaming URL detection in `AnalyzerView` opening `PlaylistImportModal`.
+- **Signed app self-updater & CI release pipeline**: Configured `tauri-plugin-updater` + `tauri-plugin-process` with `AboutView` in-app update controls (`Check for updates` -> `Download & Install` -> `Restart now`) and `.github/workflows/release.yml` for publishing signed `latest.json` releases.
+
+### Changed
+- **Default compatibility codec**: Changed the default video codec selector to `VP9` (High quality) across `AnalyzerView`, `PlaylistImportModal`, and `AppSettings`.
+- **Code splitting**: Lazy-loaded `LyricsStage` inside `CustomVideoPlayer` to eliminate mixed static/dynamic chunk warnings.
 
 ### Fixed
+- **Trimmed clip downloads (`--download-sections`)**: Skips `--sponsorblock-remove` when a manual time-range clip trim is active so SponsorBlock no longer truncates trimmed clips.
+- **Lyrics auto-scroll reset**: Resets playback time and scroll position back to the top when advancing to the next song.
 - **Spotify >100-song playlists & Deezer pagination**: Added optional Spotify Web API OAuth2 (`client_credentials`) pagination in Settings + truncation notice with quick CSV/TXT fallback when Spotify's unauthenticated embed preview stops at 100 tracks; added automatic Deezer `tracks.next` pagination and larger SSE channel capacity (`1024`).
 - **Fan-made MV rejection & YT Music fallback**: Rejects `FM/V`, `FMV`, fan channels, lyric/color-coded uploads, and unrequested language/edition tags (`Japanese Ver.`, `Remix`, `Live`); when Video mode finds no credible Official Music Video, automatically falls back cleanly to YouTube Music studio audio instead of fan-made videos.
 - **Large TXT playlist matching speed & SSE stability**: Uses pooled YouTube HTTP search (`var ytInitialData`) with `yt-dlp` fallback and 6 concurrent workers, fixes Unicode/CJK tokenization and premature SSE cancellation on 300+ song lists in Vite dev mode, and surfaces incomplete-stream errors with retry.

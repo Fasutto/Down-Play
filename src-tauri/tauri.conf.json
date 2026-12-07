@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Down-Play",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "identifier": "com.downplay.app",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Down-Play v1.3.0",
+        "title": "Down-Play v1.5.0",
         "width": 1200,
         "height": 800,
         "minWidth": 900,
@@ -30,6 +30,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "resources": [
       "../bin/*"
     ],
@@ -42,6 +43,14 @@
     ],
     "android": {
       "debugApplicationIdSuffix": ".debug"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg5NTQxNzA2M0RCNDUwRkYKUldUL1VMUTlCaGRVaWFaNW5HWjRDQ1BSNnhucVFCb1FsYmh2V2EyTS85K1Z6aXBkNHp6UHZVczgK",
+      "endpoints": [
+        "https://github.com/Fasutto/Down-Play/releases/latest/download/latest.json"
+      ]
     }
   }
 }

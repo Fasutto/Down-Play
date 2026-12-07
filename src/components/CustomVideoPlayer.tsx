@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { Suspense, useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -44,8 +44,11 @@ import {
   formatResumeTime
 } from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
-import { LyricsStage } from './LyricsStage';
 import { useSyncedLyrics } from '../hooks/useSyncedLyrics';
+
+const LyricsStage = React.lazy(() =>
+  import('./LyricsStage').then((m) => ({ default: m.LyricsStage }))
+);
 
 export interface ResumePromptBridge {
   promptTime: number | null;
@@ -1221,12 +1224,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
       {/* Capa de letra sincronizada (audio maximizado) */}
       {isAudio && !hasError && showAudioLyrics && (
-        <LyricsStage
-          embedded
-          track={{ title: title || '', thumbnail: poster, channel }}
-          lyrics={audioLyrics}
-          videoRef={videoRef}
-        />
+        <Suspense fallback={null}>
+          <LyricsStage
+            embedded
+            track={{ title: title || '', thumbnail: poster, channel }}
+            lyrics={audioLyrics}
+            videoRef={videoRef}
+          />
+        </Suspense>
       )}
 
       {/* Prompt para continuar reproducción donde se dejó */}

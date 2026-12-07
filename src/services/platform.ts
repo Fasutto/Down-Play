@@ -38,6 +38,15 @@ export interface MatchProgressEvent {
   item: MatchedTrack;
 }
 
+export interface AppUpdateHandle {
+  currentVersion: string;
+  version: string;
+  body?: string;
+  date?: string;
+  downloadAndInstall: (onProgress?: (percent: number | null) => void) => Promise<void>;
+  close: () => Promise<void>;
+}
+
 export interface DownloadProgressEvent {
   taskId: string;
   progress: number;
@@ -755,6 +764,46 @@ export class PlatformService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId })
     }).catch(() => {});
+  }
+
+  public static async checkForAppUpdate(): Promise<AppUpdateHandle | null> {
+    if (!isTauri()) return null;
+    const { check } = await import('@tauri-apps/plugin-updater');
+    const update = await check();
+    if (!update) return null;
+    return {
+      currentVersion: update.currentVersion,
+      version: update.version,
+      body: update.body,
+      date: update.date,
+      downloadAndInstall: async (onProgress) => {
+        let contentLength: number | undefined;
+        let downloaded = 0;
+        await update.downloadAndInstall((event) => {
+          if (event.event === 'Started') {
+            contentLength = event.data.contentLength;
+            downloaded = 0;
+            onProgress?.(contentLength ? 0 : null);
+          } else if (event.event === 'Progress') {
+            downloaded += event.data.chunkLength;
+            if (contentLength && contentLength > 0) {
+              onProgress?.(Math.min(100, Math.round((downloaded / contentLength) * 100)));
+            } else {
+              onProgress?.(null);
+            }
+          } else if (event.event === 'Finished') {
+            onProgress?.(100);
+          }
+        });
+      },
+      close: () => update.close()
+    };
+  }
+
+  public static async relaunchApp(): Promise<void> {
+    if (!isTauri()) return;
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
   }
 
   public static getStreamUrl(filePath: string): string {

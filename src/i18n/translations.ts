@@ -282,6 +282,15 @@ export interface TranslationSchema {
     descriptionPrefix: string;
     descriptionSuffix: string;
     technologies: string;
+    checkUpdates: string;
+    checkingUpdates: string;
+    upToDate: string;
+    updateAvailable: (version: string) => string;
+    installUpdate: string;
+    downloadingUpdate: (percent: number | null) => string;
+    updateInstalled: string;
+    restartNow: string;
+    updateCheckFailed: string;
     techDescriptions: {
       rust: string;
       tauri: string;
@@ -640,6 +649,16 @@ export const translations: Record<Language, TranslationSchema> = {
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
       technologies: 'Tecnologías',
+      checkUpdates: 'Buscar actualizaciones',
+      checkingUpdates: 'Buscando...',
+      upToDate: 'Tienes la versión más reciente.',
+      updateAvailable: (version) => `Nueva versión disponible: v${version}`,
+      installUpdate: 'Descargar e instalar',
+      downloadingUpdate: (percent) =>
+        percent !== null ? `Descargando actualización (${percent}%)...` : 'Descargando actualización...',
+      updateInstalled: 'Actualización instalada. Reinicia para aplicar los cambios.',
+      restartNow: 'Reiniciar ahora',
+      updateCheckFailed: 'No se pudo comprobar actualizaciones ahora.',
       techDescriptions: {
         rust: 'Motor interno para descargas rápidas, seguras y eficientes.',
         tauri: 'Empaquetado ligero de la aplicación de escritorio sin consumir mucha memoria.',
@@ -1004,6 +1023,16 @@ export const translations: Record<Language, TranslationSchema> = {
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',
       technologies: 'Technologies',
+      checkUpdates: 'Check for updates',
+      checkingUpdates: 'Checking...',
+      upToDate: 'You are up to date.',
+      updateAvailable: (version) => `Update available: v${version}`,
+      installUpdate: 'Download & Install',
+      downloadingUpdate: (percent) =>
+        percent !== null ? `Downloading update (${percent}%)...` : 'Downloading update...',
+      updateInstalled: 'Update installed. Restart the app to finish applying it.',
+      restartNow: 'Restart now',
+      updateCheckFailed: 'Could not check for updates right now.',
       techDescriptions: {
         rust: 'Internal engine for fast, safe, and efficient downloads.',
         tauri: 'Lightweight desktop packaging with low memory usage.',
