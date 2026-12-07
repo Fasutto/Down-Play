@@ -125,6 +125,4 @@ export interface AppSettings {
   sponsorBlock?: SponsorBlockMode;
   cookiesBrowser?: CookiesBrowser;
   cookiesFile?: string;
-  spotifyClientId?: string;
-  spotifyClientSecret?: string;
 }

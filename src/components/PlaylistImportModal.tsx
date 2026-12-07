@@ -26,6 +26,7 @@ import { TitleTooltip } from './TitleTooltip';
 import { SubtitlePicker } from './SubtitlePicker';
 import { extractRawErrorMessage, localizeImportError } from '../utils/importErrors';
 import { findDownloadedTrackIndices } from '../utils/importDuplicates';
+import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 
 interface PlaylistImportModalProps {
   isOpen: boolean;
@@ -33,8 +34,6 @@ interface PlaylistImportModalProps {
   downloadPath?: string;
   cookiesBrowser?: string;
   cookiesFile?: string;
-  spotifyClientId?: string;
-  spotifyClientSecret?: string;
   defaultQuality?: VideoQuality;
   defaultCodec?: VideoCodec;
   onClose: () => void;
@@ -62,8 +61,6 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   downloadPath,
   cookiesBrowser,
   cookiesFile,
-  spotifyClientId,
-  spotifyClientSecret,
   defaultQuality = 'best',
   defaultCodec = 'VP9',
   onClose,
@@ -226,10 +223,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       setLoadingSource(true);
       setSourceError(null);
       try {
-        const loaded = await PlatformService.importExternalPlaylist(clean, {
-          clientId: spotifyClientId,
-          clientSecret: spotifyClientSecret
-        });
+        const loaded = await PlatformService.importExternalPlaylist(clean);
         if (loadRequestIdRef.current !== reqId) return;
         setPlaylist(loaded);
         setFolderName(sanitizeFolderName(loaded.title));
@@ -244,7 +238,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         }
       }
     },
-    [matchMode, runMatching, spotifyClientId, spotifyClientSecret]
+    [matchMode, runMatching]
   );
 
   useEffect(() => {
@@ -578,16 +572,31 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                     <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                     <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericImport)}</span>
                   </div>
-                  {sourceError === 'ERR_AMAZON_AUTH_REQUIRED' && PlatformService.getPlatform() === 'tauri' && (
+                  {(sourceError.startsWith('ERR_AMAZON_') ||
+                    sourceError.startsWith('ERR_SPOTIFY_') ||
+                    detectExternalPlaylistSource(urlInput) === 'amazon' ||
+                    detectExternalPlaylistSource(urlInput) === 'spotify') &&
+                    PlatformService.getPlatform() === 'tauri' && (
                     <div className="flex flex-wrap items-center gap-2 pl-6">
-                      <button
-                        type="button"
-                        onClick={() => PlatformService.openAmazonLoginWebview(urlInput).catch(() => {})}
-                        className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                      >
-                        <LogIn className="w-3.5 h-3.5" />
-                        <span>{t.importModal.signInAmazonBtn}</span>
-                      </button>
+                      {(sourceError.startsWith('ERR_SPOTIFY_') || detectExternalPlaylistSource(urlInput) === 'spotify') ? (
+                        <button
+                          type="button"
+                          onClick={() => PlatformService.openSpotifyLoginWebview(urlInput).then((ok) => { if (ok) handleLoadUrl(urlInput); }).catch(() => {})}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>{t.importModal.signInSpotifyBtn}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => PlatformService.openAmazonLoginWebview(urlInput).then((ok) => { if (ok) handleLoadUrl(urlInput); }).catch(() => {})}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>{t.importModal.signInAmazonBtn}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleLoadUrl(urlInput)}

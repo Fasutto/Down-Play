@@ -4,7 +4,7 @@ use crate::playlist_import::{
 use reqwest::Url as ReqwestUrl;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::webview::NewWindowResponse;
@@ -58,10 +58,7 @@ fn classify_navigation(url: &TauriUrl) -> NavAction {
     if host == BRIDGE_HOST {
         return NavAction::Bridge;
     }
-    let is_amazon_domain = host == "www.amazon.com"
-        || host.ends_with(".amazon.com")
-        || host.contains(".amazon.")
-        || playlist_import::is_amazon_music_host(&host);
+    let is_amazon_domain = is_amazon_host(&host);
     let path_lower = url.path().to_ascii_lowercase();
     if is_amazon_domain && (path_lower.contains("/ap/signin") || path_lower.contains("/signin")) {
         return NavAction::AuthRequired;
@@ -91,6 +88,78 @@ fn classify_apple_navigation(url: &TauriUrl) -> NavAction {
     NavAction::Deny
 }
 
+fn is_spotify_host(host: &str) -> bool {
+    host == "open.spotify.com"
+        || host == "accounts.spotify.com"
+        || host.ends_with(".spotify.com")
+}
+
+fn classify_spotify_navigation(url: &TauriUrl) -> NavAction {
+    if url.as_str() == "about:blank" {
+        return NavAction::Allow;
+    }
+    if url.scheme() != "https" {
+        return NavAction::Deny;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return NavAction::Deny;
+    };
+    if host == BRIDGE_HOST {
+        return NavAction::Bridge;
+    }
+    if host == "accounts.spotify.com" {
+        return NavAction::AuthRequired;
+    }
+    if host == "open.spotify.com" {
+        return NavAction::Allow;
+    }
+    NavAction::Deny
+}
+
+fn is_spotify_login_allowed(url: &TauriUrl) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    is_spotify_host(&host)
+}
+
+fn is_amazon_host(host: &str) -> bool {
+    const AMAZON_DOMAINS: &[&str] = &[
+        "amazon.com",
+        "amazon.com.mx",
+        "amazon.es",
+        "amazon.co.uk",
+        "amazon.de",
+        "amazon.fr",
+        "amazon.it",
+        "amazon.co.jp",
+        "amazon.ca",
+        "amazon.com.br",
+        "amazon.in",
+        "amazon.com.au",
+        "amazon.nl",
+        "amazon.se",
+        "amazon.pl",
+        "amazon.sg",
+        "amazon.ae",
+        "amazon.sa",
+        "amazon.com.tr",
+    ];
+    playlist_import::is_amazon_music_host(host)
+        || AMAZON_DOMAINS.iter().any(|domain| {
+            host == *domain
+                || (host.len() > domain.len()
+                    && host.ends_with(domain)
+                    && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+        })
+}
+
 fn is_amazon_login_allowed(url: &TauriUrl) -> bool {
     if url.as_str() == "about:blank" {
         return true;
@@ -101,10 +170,7 @@ fn is_amazon_login_allowed(url: &TauriUrl) -> bool {
     let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
         return false;
     };
-    host == "www.amazon.com"
-        || host.ends_with(".amazon.com")
-        || host.contains(".amazon.")
-        || playlist_import::is_amazon_music_host(&host)
+    is_amazon_host(&host)
 }
 
 struct ChunkAssembler {
@@ -425,6 +491,12 @@ pub(crate) fn parse_webview_payload(
     if tracks.is_empty() {
         if source == "apple" {
             return Err("ERR_APPLE_EMPTY".to_string());
+        }
+        if source == "spotify" {
+            if payload.error.as_deref() == Some("AUTH_REQUIRED") {
+                return Err("ERR_SPOTIFY_AUTH_REQUIRED".to_string());
+            }
+            return Err("ERR_SPOTIFY_PRIVATE_OR_EMPTY".to_string());
         }
         if payload.error.as_deref() == Some("AUTH_REQUIRED") {
             return Err("ERR_AMAZON_AUTH_REQUIRED".to_string());
@@ -1164,7 +1236,7 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
     if (
       document.getElementById("expo-reset") &&
       !document.querySelector('[data-testid="PageHeaderMetadata"], [data-testid="ListItem"]') &&
-      elapsed < 35000
+      elapsed < 12000
     ) {
       return true;
     }
@@ -1175,6 +1247,11 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
     if (/\/ap\/signin|\/signin/i.test(location.pathname || "")) return true;
     if (document.querySelector('form[name="signIn"], input[name="email"][type="email"]')) return true;
     return false;
+  }
+
+  function isPrivateOrUnavailableVisible() {
+    const txt = (document.body && document.body.innerText) || "";
+    return /not\s+found|unavailable|private|couldn.?t\s+find|something\s+went\s+wrong|no\s+se\s+encontr|no\s+est[aá]\s+disponible|privad|algo\s+sali/i.test(txt);
   }
 
   function chunkUtf16Safe(str, maxChars) {
@@ -1309,12 +1386,17 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
     const currentCount = Math.max(domCount, apiCount);
 
     if (currentCount === 0) {
-      if (elapsed > 8000 && !loaderActive && isAuthWallVisible()) {
+      if (elapsed > 3500 && isAuthWallVisible()) {
         clearInterval(timer);
         sendPayload("AUTH_REQUIRED");
         return;
       }
-      if (elapsed > 60000 || (loaderGoneAt > 0 && elapsed - loaderGoneAt > 15000)) {
+      if (elapsed > 4000 && document.readyState === "complete" && isPrivateOrUnavailableVisible()) {
+        clearInterval(timer);
+        sendPayload("AUTH_REQUIRED");
+        return;
+      }
+      if (elapsed > 22000 || (loaderGoneAt > 0 && elapsed - loaderGoneAt > 6000)) {
         clearInterval(timer);
         sendPayload("EMPTY_PLAYLIST");
         return;
@@ -1597,7 +1679,302 @@ pub async fn import_apple_music_via_webview(
     parse_webview_payload(&raw_json, "apple")
 }
 
-pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<(), String> {
+const SPOTIFY_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
+  if (window.top !== window) return;
+  if (window.__dpSpotifyScraperStarted) return;
+  window.__dpSpotifyScraperStarted = true;
+
+  const NONCE = "__DOWNPLAY_NONCE__";
+  const state = {
+    title: "",
+    coverUrl: "",
+    totalTracksHint: null,
+    domMap: new Map(),
+    apiMap: new Map(),
+    sent: false
+  };
+
+  function cleanText(v) {
+    return String(v || "").replace(/\s+/g, " ").trim();
+  }
+
+  function extractSpotifyApi(obj) {
+    if (!obj || typeof obj !== "object") return;
+    try {
+      const pl = (obj.data && (obj.data.playlistV2 || obj.data.albumUnion)) || obj;
+      if (pl && typeof pl.name === "string" && !state.title) {
+        state.title = cleanText(pl.name);
+      }
+      const content = (pl && (pl.content || pl.tracks || pl.tracksV2)) || obj.tracks;
+      if (content && typeof content.totalCount === "number" && content.totalCount > 0) {
+        state.totalTracksHint = content.totalCount;
+      } else if (content && typeof content.total === "number" && content.total > 0) {
+        state.totalTracksHint = content.total;
+      }
+      const items = Array.isArray(content && content.items) ? content.items : null;
+      if (!items) return;
+      for (const item of items) {
+        const track = (item && (item.itemV2 && item.itemV2.data)) || (item && item.track) || item;
+        if (!track || typeof track.name !== "string") continue;
+        const title = cleanText(track.name);
+        if (!title) continue;
+        let artist = "";
+        if (track.artists && Array.isArray(track.artists.items)) {
+          artist = track.artists.items.map((a) => cleanText(a && a.profile && a.profile.name)).filter(Boolean).join(", ");
+        } else if (Array.isArray(track.artists)) {
+          artist = track.artists.map((a) => cleanText(a && a.name)).filter(Boolean).join(", ");
+        }
+        const album = cleanText((track.albumOfTrack && track.albumOfTrack.name) || (track.album && track.album.name) || "");
+        const ms = (track.duration && track.duration.totalMilliseconds) || track.duration_ms || 0;
+        const dur = ms > 0 ? Math.round(ms / 1000) : null;
+        const key = (artist.toLowerCase() + "|" + title.toLowerCase());
+        if (!state.apiMap.has(key)) {
+          state.apiMap.set(key, { title, artist, album, duration: dur, order: state.apiMap.size + 1 });
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (typeof window.fetch === "function") {
+    const origFetch = window.fetch;
+    window.fetch = async function(...args) {
+      const resp = await origFetch.apply(this, args);
+      try {
+        const u = String((args[0] && args[0].url) || args[0] || "");
+        if (/spotify\.com/i.test(u)) {
+          resp.clone().json().then(extractSpotifyApi).catch(() => {});
+        }
+      } catch (_) {}
+      return resp;
+    };
+  }
+
+  function scanSpotifyDom() {
+    if (!state.title) {
+      const h1 = document.querySelector('h1[data-encore-id="text"], span[data-testid="entityTitle"] h1, h1');
+      if (h1) state.title = cleanText(h1.textContent);
+    }
+    if (!state.coverUrl) {
+      const img = document.querySelector('img[data-testid="playlist-image"], img[data-testid="entity-image"]');
+      if (img && img.src) state.coverUrl = img.src;
+    }
+    const rows = document.querySelectorAll('[data-testid="tracklist-row"]');
+    for (const row of rows) {
+      const titleEl = row.querySelector('a[data-testid="internal-track-link"] div, [data-testid="tracklist-row"] a div');
+      const title = cleanText(titleEl && titleEl.textContent);
+      if (!title) continue;
+      const artistLinks = row.querySelectorAll('a[href^="/artist/"]');
+      const artist = Array.from(artistLinks).map((a) => cleanText(a.textContent)).filter(Boolean).join(", ");
+      const cols = row.querySelectorAll('[role="gridcell"]');
+      let duration = "";
+      if (cols.length > 0) {
+        const lastTxt = cleanText(cols[cols.length - 1].textContent);
+        if (/^\d{1,2}:\d{2}$/.test(lastTxt)) duration = lastTxt;
+      }
+      const key = artist.toLowerCase() + "|" + title.toLowerCase();
+      if (!state.domMap.has(key)) {
+        state.domMap.set(key, { title, artist, duration: duration || undefined, order: state.domMap.size + 1 });
+      }
+    }
+    return rows;
+  }
+
+  function send(errorCode) {
+    if (state.sent) return;
+    state.sent = true;
+    const payload = {
+      title: state.title,
+      coverUrl: state.coverUrl,
+      totalTracksHint: state.totalTracksHint,
+      domTracks: Array.from(state.domMap.values()),
+      apiTracks: Array.from(state.apiMap.values()),
+      error: errorCode || null
+    };
+    const json = JSON.stringify(payload);
+    const maxChars = 2200;
+    const chunks = [];
+    for (let i = 0; i < json.length; i += maxChars) {
+      chunks.push(json.slice(i, i + maxChars));
+    }
+    if (chunks.length === 0) chunks.push("{}");
+    for (let i = 0; i < chunks.length; i++) {
+      const u = "https://downplay-bridge.invalid/chunk?t=" + encodeURIComponent(NONCE) + "&i=" + i + "&n=" + chunks.length + "&d=" + encodeURIComponent(chunks[i]);
+      setTimeout(() => { window.location.href = u; }, i * 25);
+    }
+  }
+
+  const startedAt = Date.now();
+  let lastCount = 0;
+  let stale = 0;
+  const timer = setInterval(() => {
+    if (state.sent) { clearInterval(timer); return; }
+    const elapsed = Date.now() - startedAt;
+    const rows = scanSpotifyDom();
+    const count = Math.max(state.domMap.size, state.apiMap.size);
+    if (count === 0) {
+      const txt = (document.body && document.body.innerText) || "";
+      if (elapsed > 3500 && (/\/login/i.test(location.pathname || "") || /couldn.?t\s+find|page\s+not\s+available|no\s+se\s+pudo\s+encontrar|privad/i.test(txt))) {
+        clearInterval(timer);
+        send("AUTH_REQUIRED");
+        return;
+      }
+      if (elapsed > 20000) {
+        clearInterval(timer);
+        send("EMPTY_PLAYLIST");
+      }
+      return;
+    }
+    if (state.totalTracksHint && count >= state.totalTracksHint) {
+      clearInterval(timer);
+      send(null);
+      return;
+    }
+    if (rows.length > 0) {
+      try { rows[rows.length - 1].scrollIntoView({ block: "end" }); } catch (_) {}
+    }
+    if (count > lastCount) {
+      lastCount = count;
+      stale = 0;
+    } else {
+      stale++;
+    }
+    if (stale >= 8 || elapsed > 55000) {
+      clearInterval(timer);
+      send(null);
+    }
+  }, 500);
+})();
+"##;
+
+const SPOTIFY_LOGIN_WATCHER_SCRIPT: &str = r##"(function() {
+  if (window.top !== window) return;
+  const NONCE = "__DOWNPLAY_NONCE__";
+  const timer = setInterval(() => {
+    if (!/open\.spotify\.com/i.test(location.hostname)) return;
+    if (document.querySelector('[data-testid="tracklist-row"]')) {
+      clearInterval(timer);
+      window.location.href = "https://downplay-bridge.invalid/login-ok?t=" + encodeURIComponent(NONCE);
+    }
+  }, 700);
+})();
+"##;
+
+pub async fn import_spotify_via_webview(
+    app: &AppHandle,
+    parsed_url: &ReqwestUrl,
+) -> Result<ExternalPlaylist, String> {
+    let raw_json = run_hidden_scraper_webview(
+        app,
+        parsed_url,
+        "spotify-import",
+        SPOTIFY_SCRAPER_INIT_SCRIPT,
+        65,
+        classify_spotify_navigation,
+    )
+    .await?;
+    parse_webview_payload(&raw_json, "spotify")
+}
+
+pub async fn open_spotify_login_window(app: &AppHandle, raw_url: &str) -> Result<bool, String> {
+    let (source, parsed) = playlist_import::validate_external_playlist_url(raw_url)?;
+    if source != "spotify" {
+        return Err("ERR_IMPORT_SPOTIFY_PATH".to_string());
+    }
+    if let Some(existing) = app.get_webview_window("spotify-login") {
+        let _ = existing.destroy();
+    }
+    let login_start = format!(
+        "https://accounts.spotify.com/en/login?continue={}",
+        percent_encoding::utf8_percent_encode(parsed.as_str(), percent_encoding::NON_ALPHANUMERIC)
+    );
+    let target_url =
+        TauriUrl::parse(&login_start).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
+    let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nonce = next_nonce(seq);
+    let watcher = SPOTIFY_LOGIN_WATCHER_SCRIPT.replace("__DOWNPLAY_NONCE__", &nonce);
+    let (tx, rx) = oneshot::channel::<bool>();
+    let signal: LoginSignal = Arc::new(Mutex::new(Some(tx)));
+    let saw_signin = Arc::new(AtomicBool::new(false));
+
+    let nav_signal = Arc::clone(&signal);
+    let nav_saw = Arc::clone(&saw_signin);
+    let nav_nonce = nonce.clone();
+    let window = WebviewWindowBuilder::new(app, "spotify-login", WebviewUrl::External(target_url))
+        .title("Spotify Sign In — Down-Play")
+        .visible(true)
+        .focused(true)
+        .inner_size(1024.0, 760.0)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .initialization_script(&watcher)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_navigation(move |url| {
+            if url.host_str().map(|h| h.eq_ignore_ascii_case(BRIDGE_HOST)).unwrap_or(false) {
+                let ok = url.path() == "/login-ok"
+                    && url.query_pairs().any(|(k, v)| k == "t" && v == nav_nonce.as_str());
+                if ok {
+                    fire_login_signal(&nav_signal, true);
+                }
+                return false;
+            }
+            if !is_spotify_login_allowed(url) {
+                return false;
+            }
+            let host_lower = url.host_str().map(|h| h.to_ascii_lowercase()).unwrap_or_default();
+            if host_lower == "accounts.spotify.com" {
+                nav_saw.store(true, Ordering::SeqCst);
+            } else if nav_saw.load(Ordering::SeqCst) && host_lower == "open.spotify.com" {
+                fire_login_signal(&nav_signal, true);
+            }
+            true
+        })
+        .build()
+        .map_err(|e| format!("ERR_AMAZON_WEBVIEW_INIT: {e}"))?;
+
+    let ev_signal = Arc::clone(&signal);
+    let ev_saw = Arc::clone(&saw_signin);
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            fire_login_signal(&ev_signal, ev_saw.load(Ordering::SeqCst));
+        }
+    });
+
+    let guard = WindowCleanupGuard(Some(window));
+    let result = tokio::time::timeout(Duration::from_secs(300), rx).await;
+    let signed_in = matches!(result, Ok(Ok(true)));
+    if signed_in {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    drop(guard);
+    Ok(signed_in)
+}
+
+const AMAZON_LOGIN_WATCHER_SCRIPT: &str = r##"(function() {
+  if (window.top !== window) return;
+  const NONCE = "__DOWNPLAY_NONCE__";
+  const timer = setInterval(() => {
+    const path = (location.pathname || "").toLowerCase();
+    if (!/music\.amazon\./i.test(location.hostname)) return;
+    if (path.indexOf("/ap/") !== -1 || path.indexOf("/signin") !== -1) return;
+    if (document.querySelector('[data-testid="ListItem"], music-image-row, music-text-row')) {
+      clearInterval(timer);
+      window.location.href = "https://downplay-bridge.invalid/login-ok?t=" + encodeURIComponent(NONCE);
+    }
+  }, 700);
+})();
+"##;
+
+type LoginSignal = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
+
+fn fire_login_signal(tx: &LoginSignal, value: bool) {
+    if let Ok(mut guard) = tx.lock() {
+        if let Some(sender) = guard.take() {
+            let _ = sender.send(value);
+        }
+    }
+}
+
+pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<bool, String> {
     let (source, parsed) = playlist_import::validate_external_playlist_url(raw_url)?;
     if source != "amazon" {
         return Err("ERR_IMPORT_AMAZON_PATH".to_string());
@@ -1607,18 +1984,71 @@ pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<
     }
     let target_url =
         TauriUrl::parse(parsed.as_str()).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
-    WebviewWindowBuilder::new(app, "amazon-login", WebviewUrl::External(target_url))
+    let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nonce = next_nonce(seq);
+    let watcher = AMAZON_LOGIN_WATCHER_SCRIPT.replace("__DOWNPLAY_NONCE__", &nonce);
+    let (tx, rx) = oneshot::channel::<bool>();
+    let signal: LoginSignal = Arc::new(Mutex::new(Some(tx)));
+    let saw_signin = Arc::new(AtomicBool::new(false));
+
+    let nav_signal = Arc::clone(&signal);
+    let nav_saw = Arc::clone(&saw_signin);
+    let nav_nonce = nonce.clone();
+    let window = WebviewWindowBuilder::new(app, "amazon-login", WebviewUrl::External(target_url))
         .title("Amazon Music Sign In — Down-Play")
         .visible(true)
         .focused(true)
         .inner_size(1024.0, 760.0)
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .initialization_script(&watcher)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
-        .on_navigation(is_amazon_login_allowed)
+        .on_navigation(move |url| {
+            if url.host_str().map(|h| h.eq_ignore_ascii_case(BRIDGE_HOST)).unwrap_or(false) {
+                let ok = url.path() == "/login-ok"
+                    && url.query_pairs().any(|(k, v)| k == "t" && v == nav_nonce.as_str());
+                if ok {
+                    fire_login_signal(&nav_signal, true);
+                }
+                return false;
+            }
+            if !is_amazon_login_allowed(url) {
+                return false;
+            }
+            let path_lower = url.path().to_ascii_lowercase();
+            if path_lower.contains("/ap/signin") || path_lower.contains("/signin") {
+                nav_saw.store(true, Ordering::SeqCst);
+            } else if nav_saw.load(Ordering::SeqCst)
+                && !path_lower.contains("/ap/")
+                && url
+                    .host_str()
+                    .map(|h| playlist_import::is_amazon_music_host(&h.to_ascii_lowercase()))
+                    .unwrap_or(false)
+            {
+                fire_login_signal(&nav_signal, true);
+            }
+            true
+        })
         .build()
         .map_err(|e| format!("ERR_AMAZON_WEBVIEW_INIT: {e}"))?;
-    Ok(())
+
+    let ev_signal = Arc::clone(&signal);
+    let ev_saw = Arc::clone(&saw_signin);
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            fire_login_signal(&ev_signal, ev_saw.load(Ordering::SeqCst));
+        }
+    });
+
+    let guard = WindowCleanupGuard(Some(window));
+    let result = tokio::time::timeout(Duration::from_secs(300), rx).await;
+    let signed_in = matches!(result, Ok(Ok(true)));
+    if signed_in {
+        // Give WebView2 a moment to commit auth cookies before closing.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    drop(guard);
+    Ok(signed_in)
 }
 
 #[cfg(test)]
@@ -1646,6 +2076,14 @@ mod tests {
 
         let local_signin = TauriUrl::parse("https://music.amazon.com.mx/signin").unwrap();
         assert_eq!(classify_navigation(&local_signin), NavAction::AuthRequired);
+
+        let apex_mx_signin = TauriUrl::parse("https://amazon.com.mx/ap/signin").unwrap();
+        assert_eq!(classify_navigation(&apex_mx_signin), NavAction::AuthRequired);
+        assert!(is_amazon_login_allowed(&apex_mx_signin));
+
+        let lookalike = TauriUrl::parse("https://amazon.evil.com/ap/signin").unwrap();
+        assert_eq!(classify_navigation(&lookalike), NavAction::Deny);
+        assert!(!is_amazon_login_allowed(&lookalike));
 
         let insecure = TauriUrl::parse("http://music.amazon.com/playlists/B0123").unwrap();
         assert_eq!(classify_navigation(&insecure), NavAction::Deny);
@@ -1888,5 +2326,19 @@ mod tests {
         assert_eq!(pl.title, "Summer Hits");
         assert_eq!(pl.tracks[0].title, "Cruel Summer");
         assert_eq!(pl.tracks[0].duration_secs, Some(178.0));
+    }
+
+    #[test]
+    fn spotify_navigation_and_payload_parsing_work_cleanly() {
+        let open = TauriUrl::parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M").unwrap();
+        assert_eq!(classify_spotify_navigation(&open), NavAction::Allow);
+        let auth = TauriUrl::parse("https://accounts.spotify.com/en/login").unwrap();
+        assert_eq!(classify_spotify_navigation(&auth), NavAction::AuthRequired);
+        assert!(is_spotify_login_allowed(&auth));
+        let evil = TauriUrl::parse("https://evil.example.com/").unwrap();
+        assert_eq!(classify_spotify_navigation(&evil), NavAction::Deny);
+
+        let err = parse_webview_payload(r#"{ "domTracks": [], "apiTracks": [], "error": "AUTH_REQUIRED" }"#, "spotify").unwrap_err();
+        assert_eq!(err, "ERR_SPOTIFY_AUTH_REQUIRED");
     }
 }

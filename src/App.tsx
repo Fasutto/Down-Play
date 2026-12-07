@@ -1101,8 +1101,6 @@ export const App: React.FC = () => {
                   onAddBatchDownloads={handleAddBatchDownloads}
                   cookiesBrowser={settings.cookiesBrowser}
                   cookiesFile={settings.cookiesFile}
-                  spotifyClientId={settings.spotifyClientId}
-                  spotifyClientSecret={settings.spotifyClientSecret}
                   downloadPath={settings.downloadPath}
                   onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
                   format={persistedFormat}

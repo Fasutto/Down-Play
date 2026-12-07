@@ -4,6 +4,18 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.8.0]` — `chang_dev` Branch
+
+### Added
+- **Spotify WebView importer & interactive login**: Replaced legacy Spotify Client ID/Secret API credentials with a full WebView scraper (`import_spotify_via_webview`) supporting playlists >100 songs and an interactive **Sign in to Spotify** window (`open_spotify_login_webview`) for private playlists (`amazon_webview.rs`, `lib.rs`, `PlaylistImportModal.tsx`).
+- **Fast private Amazon playlist detection & auto-closing sign-in**: Detects Amazon Music sign-in and private/unavailable messages in ~4s and automatically closes the sign-in window and reloads the playlist once sign-in finishes.
+- **Clear saved WebView logins in Settings**: Added a **Clear logins** (`clear_webview_logins`) control in `SettingsView` to wipe stored Amazon / Apple / Spotify WebView cookies and sessions.
+
+### Removed
+- **Spotify API credentials settings**: Removed `spotifyClientId` and `spotifyClientSecret` inputs, IPC parameters, and Settings fields across frontend and backend (`AppSettings`, `SettingsView`, `lib.rs`, `bin/server.rs`, `devApiMiddleware.ts`).
+
+---
+
 ## `[1.7.2]` — `chang_dev` Branch
 
 ### Added

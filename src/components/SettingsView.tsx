@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, KeyRound, X } from 'lucide-react';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2 } from 'lucide-react';
 import { AppSettings, CookiesBrowser, Language, PlatformType, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
@@ -51,8 +51,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const sponsorBlock: SponsorBlockMode = settings.sponsorBlock ?? 'off';
   const cookiesBrowser: CookiesBrowser = settings.cookiesBrowser ?? 'none';
   const cookiesFile: string = settings.cookiesFile ?? '';
-  const spotifyClientId = settings.spotifyClientId || '';
-  const spotifyClientSecret = settings.spotifyClientSecret || '';
+
+  const [clearingLogins, setClearingLogins] = useState(false);
+  const [loginsCleared, setLoginsCleared] = useState(false);
 
   const savePatch = (patch: Partial<AppSettings>) => {
     onSave({
@@ -350,37 +351,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
-          <div className="flex items-start gap-2.5">
-            <KeyRound className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+        {PlatformService.getPlatform() === 'tauri' && (
+          <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-semibold">{t.settings.spotifyApiTitle}</div>
-              <div className="text-[11px] text-slate-400">{t.settings.spotifyApiSubtitle}</div>
+              <div className="text-xs font-semibold">{t.settings.clearWebviewLoginsTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.clearWebviewLoginsSubtitle}</div>
             </div>
+            <button
+              type="button"
+              disabled={clearingLogins}
+              onClick={async () => {
+                setClearingLogins(true);
+                setLoginsCleared(false);
+                try {
+                  await PlatformService.clearWebviewLogins();
+                  setLoginsCleared(true);
+                  setTimeout(() => setLoginsCleared(false), 3000);
+                } finally {
+                  setClearingLogins(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/35 text-xs font-medium text-slate-200 hover:text-rose-200 flex items-center gap-1.5 self-start sm:self-auto flex-shrink-0 transition-colors disabled:opacity-50"
+            >
+              {loginsCleared ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-emerald-300">{t.settings.clearWebviewLoginsDone}</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                  <span>{t.settings.clearWebviewLoginsBtn}</span>
+                </>
+              )}
+            </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="space-y-1">
-              <label className="text-[11px] text-slate-400">{t.settings.spotifyClientIdLabel}</label>
-              <input
-                type="text"
-                value={spotifyClientId}
-                onChange={(e) => savePatch({ spotifyClientId: e.target.value })}
-                placeholder={t.settings.spotifyClientIdPlaceholder}
-                className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-slate-400">{t.settings.spotifyClientSecretLabel}</label>
-              <input
-                type="password"
-                value={spotifyClientSecret}
-                onChange={(e) => savePatch({ spotifyClientSecret: e.target.value })}
-                placeholder={t.settings.spotifyClientSecretPlaceholder}
-                className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
-              />
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Reproducción */}

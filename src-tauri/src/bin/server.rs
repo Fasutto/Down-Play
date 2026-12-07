@@ -1055,8 +1055,6 @@ async fn lyrics_for_file(Query(q): Query<LyricsQuery>) -> Response {
 #[serde(rename_all = "camelCase")]
 struct ImportPlaylistReq {
     url: String,
-    spotify_client_id: Option<String>,
-    spotify_client_secret: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1077,12 +1075,7 @@ struct MatchTracksReq {
 }
 
 async fn import_playlist_handler(Json(req): Json<ImportPlaylistReq>) -> Response {
-    match import_external_playlist_url(
-        &req.url,
-        req.spotify_client_id.as_deref(),
-        req.spotify_client_secret.as_deref(),
-    )
-    .await
+    match import_external_playlist_url(&req.url, None, None).await
     {
         Ok(pl) => Json(pl).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": err }))).into_response(),

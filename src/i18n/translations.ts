@@ -2,7 +2,7 @@ import type { Language } from '../types';
 
 declare const __APP_VERSION__: string | undefined;
 const APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.7.2';
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.8.0';
 
 export interface TranslationSchema {
   common: {
@@ -289,12 +289,10 @@ export interface TranslationSchema {
     cookiesFileSubtitle: string;
     cookiesFilePlaceholder: string;
     cookiesFilePickBtn: string;
-    spotifyApiTitle: string;
-    spotifyApiSubtitle: string;
-    spotifyClientIdLabel: string;
-    spotifyClientIdPlaceholder: string;
-    spotifyClientSecretLabel: string;
-    spotifyClientSecretPlaceholder: string;
+    clearWebviewLoginsTitle: string;
+    clearWebviewLoginsSubtitle: string;
+    clearWebviewLoginsBtn: string;
+    clearWebviewLoginsDone: string;
     engineTitle: string;
     engineDesc: string;
     updatingEngine: string;
@@ -366,6 +364,7 @@ export interface TranslationSchema {
     pickMatchBtn: string;
     alternativesTitle: string;
     signInAmazonBtn: string;
+    signInSpotifyBtn: string;
     retryLoadBtn: string;
     incompleteMatchError: (completed: number, total: number) => string;
     errors: {
@@ -386,6 +385,7 @@ export interface TranslationSchema {
       ERR_AMAZON_WEBVIEW_INIT: string;
       ERR_AMAZON_INVALID_URL: string;
       ERR_AMAZON_PARSE_FAILED: string;
+      ERR_SPOTIFY_AUTH_REQUIRED: string;
       ERR_SPOTIFY_PRIVATE_OR_EMPTY: string;
       ERR_DEEZER_EMPTY: string;
       ERR_APPLE_EMPTY: string;
@@ -686,12 +686,10 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesFileSubtitle: 'Alternativa para Edge/Chrome: exporta tus cookies de YouTube y selecciona el archivo .txt',
       cookiesFilePlaceholder: 'Sin archivo seleccionado',
       cookiesFilePickBtn: 'Elegir .txt',
-      spotifyApiTitle: 'Spotify API (opcional — listas >100 canciones)',
-      spotifyApiSubtitle: 'Opcional: usa credenciales gratuitas de developer.spotify.com/dashboard para cargar listas completas.',
-      spotifyClientIdLabel: 'Client ID',
-      spotifyClientIdPlaceholder: 'Pega tu Spotify Client ID',
-      spotifyClientSecretLabel: 'Client Secret',
-      spotifyClientSecretPlaceholder: 'Pega tu Spotify Client Secret',
+      clearWebviewLoginsTitle: 'Sesiones web guardadas (Amazon / Apple / Spotify)',
+      clearWebviewLoginsSubtitle: 'Elimina las cookies y sesiones iniciadas dentro del navegador integrado de Down-Play.',
+      clearWebviewLoginsBtn: 'Borrar sesiones',
+      clearWebviewLoginsDone: 'Sesiones borradas',
       engineTitle: 'Motor de descarga (yt-dlp)',
       engineDesc:
         'Se actualiza automáticamente al iniciar, o puedes buscar actualizaciones manualmente.',
@@ -767,6 +765,7 @@ export const translations: Record<Language, TranslationSchema> = {
       pickMatchBtn: 'Elegir',
       alternativesTitle: 'Resultados alternativos en YouTube',
       signInAmazonBtn: 'Iniciar sesión en Amazon Music',
+      signInSpotifyBtn: 'Iniciar sesión en Spotify',
       retryLoadBtn: 'Reintentar',
       incompleteMatchError: (completed, total) =>
         `La búsqueda se detuvo en ${completed} de ${total} pistas. Pulsa "Re-buscar" para reintentar.`,
@@ -793,6 +792,8 @@ export const translations: Record<Language, TranslationSchema> = {
         ERR_AMAZON_WEBVIEW_INIT: 'No se pudo abrir el visor oculto para Amazon Music.',
         ERR_AMAZON_INVALID_URL: 'URL de Amazon Music inválida.',
         ERR_AMAZON_PARSE_FAILED: 'No se pudo leer la respuesta extraída de Amazon Music.',
+        ERR_SPOTIFY_AUTH_REQUIRED:
+          'Spotify solicitó iniciar sesión o la lista es privada. Inicia sesión y pulsa "Reintentar".',
         ERR_SPOTIFY_PRIVATE_OR_EMPTY:
           'No se pudieron leer los datos públicos de la lista de Spotify (puede estar vacía o ser privada).',
         ERR_DEEZER_EMPTY: 'La lista pública de Deezer no contiene pistas visibles.',
@@ -1092,12 +1093,10 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesFileSubtitle: 'Alternative for Edge/Chrome: export your YouTube cookies and select the .txt file',
       cookiesFilePlaceholder: 'No file selected',
       cookiesFilePickBtn: 'Pick .txt',
-      spotifyApiTitle: 'Spotify API (optional — playlists >100 songs)',
-      spotifyApiSubtitle: 'Optional: enter free credentials from developer.spotify.com/dashboard to load full Spotify playlists.',
-      spotifyClientIdLabel: 'Client ID',
-      spotifyClientIdPlaceholder: 'Paste your Spotify Client ID',
-      spotifyClientSecretLabel: 'Client Secret',
-      spotifyClientSecretPlaceholder: 'Paste your Spotify Client Secret',
+      clearWebviewLoginsTitle: 'Saved web logins (Amazon / Apple / Spotify)',
+      clearWebviewLoginsSubtitle: 'Clear cookies and signed-in sessions stored inside Down-Play’s built-in WebView.',
+      clearWebviewLoginsBtn: 'Clear logins',
+      clearWebviewLoginsDone: 'Logins cleared',
       engineTitle: 'Download engine (yt-dlp)',
       engineDesc:
         'Updates automatically on startup, or you can check for updates manually.',
@@ -1173,6 +1172,7 @@ export const translations: Record<Language, TranslationSchema> = {
       pickMatchBtn: 'Pick',
       alternativesTitle: 'Alternate YouTube matches',
       signInAmazonBtn: 'Sign in to Amazon Music',
+      signInSpotifyBtn: 'Sign in to Spotify',
       retryLoadBtn: 'Retry',
       incompleteMatchError: (completed, total) =>
         `Matching stopped early at ${completed} of ${total} tracks. Click "Re-match" to retry.`,
@@ -1199,6 +1199,8 @@ export const translations: Record<Language, TranslationSchema> = {
         ERR_AMAZON_WEBVIEW_INIT: 'Could not open the hidden Amazon Music viewer.',
         ERR_AMAZON_INVALID_URL: 'Invalid Amazon Music URL.',
         ERR_AMAZON_PARSE_FAILED: 'Could not read the extracted Amazon Music playlist data.',
+        ERR_SPOTIFY_AUTH_REQUIRED:
+          'Spotify asked to sign in or this playlist is private. Sign in and click "Retry".',
         ERR_SPOTIFY_PRIVATE_OR_EMPTY:
           'Could not read public tracks from this Spotify link (it may be empty or private).',
         ERR_DEEZER_EMPTY: 'The public Deezer playlist contains no visible tracks.',

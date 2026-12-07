@@ -697,28 +697,33 @@ export class PlatformService {
     };
   }
 
-  public static async openAmazonLoginWebview(url: string): Promise<void> {
-    if (!isTauri()) return;
+  public static async openAmazonLoginWebview(url: string): Promise<boolean> {
+    if (!isTauri()) return false;
     try {
-      await invoke('open_amazon_login_webview', { url });
+      return await invoke<boolean>('open_amazon_login_webview', { url });
     } catch (err) {
       throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
     }
   }
 
-  public static async importExternalPlaylist(
-    url: string,
-    spotifyCredentials?: { clientId?: string; clientSecret?: string }
-  ): Promise<ExternalPlaylist> {
-    const spotifyClientId = spotifyCredentials?.clientId?.trim() || undefined;
-    const spotifyClientSecret = spotifyCredentials?.clientSecret?.trim() || undefined;
+  public static async openSpotifyLoginWebview(url: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    try {
+      return await invoke<boolean>('open_spotify_login_webview', { url });
+    } catch (err) {
+      throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+    }
+  }
+
+  public static async clearWebviewLogins(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('clear_webview_logins');
+  }
+
+  public static async importExternalPlaylist(url: string): Promise<ExternalPlaylist> {
     if (this.getPlatform() === 'tauri') {
       try {
-        return await invoke<ExternalPlaylist>('import_external_playlist', {
-          url,
-          spotifyClientId,
-          spotifyClientSecret
-        });
+        return await invoke<ExternalPlaylist>('import_external_playlist', { url });
       } catch (err) {
         throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
       }
@@ -726,7 +731,7 @@ export class PlatformService {
     const res = await fetch('/api/import-playlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, spotifyClientId, spotifyClientSecret })
+      body: JSON.stringify({ url })
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: 'Error importando lista externa' }));

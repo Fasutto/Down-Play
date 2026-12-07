@@ -721,19 +721,15 @@ async fn fetch_lyrics_for_file(
 async fn import_external_playlist(
     app: AppHandle,
     url: String,
-    spotify_client_id: Option<String>,
-    spotify_client_secret: Option<String>,
 ) -> Result<playlist_import::ExternalPlaylist, String> {
     let (source, parsed) = playlist_import::validate_external_playlist_url(&url)?;
     if source == "amazon" {
         return amazon_webview::import_amazon_playlist_via_webview(&app, &parsed).await;
     }
-    let res = playlist_import::import_external_playlist_url(
-        &url,
-        spotify_client_id.as_deref(),
-        spotify_client_secret.as_deref(),
-    )
-    .await;
+    if source == "spotify" {
+        return amazon_webview::import_spotify_via_webview(&app, &parsed).await;
+    }
+    let res = playlist_import::import_external_playlist_url(&url, None, None).await;
     if source == "apple" && matches!(&res, Err(code) if code == "ERR_APPLE_EMPTY") {
         return amazon_webview::import_apple_music_via_webview(&app, &parsed).await;
     }
@@ -741,8 +737,22 @@ async fn import_external_playlist(
 }
 
 #[tauri::command]
-async fn open_amazon_login_webview(app: AppHandle, url: String) -> Result<(), String> {
+async fn open_amazon_login_webview(app: AppHandle, url: String) -> Result<bool, String> {
     amazon_webview::open_amazon_login_window(&app, &url).await
+}
+
+#[tauri::command]
+async fn open_spotify_login_webview(app: AppHandle, url: String) -> Result<bool, String> {
+    amazon_webview::open_spotify_login_window(&app, &url).await
+}
+
+#[tauri::command]
+fn clear_webview_logins(app: AppHandle) -> Result<(), String> {
+    for win in app.webview_windows().values() {
+        win.clear_all_browsing_data()
+            .map_err(|e| format!("Failed to clear WebView logins: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -842,6 +852,8 @@ pub fn run() {
             prepare_audio_pip_video,
             import_external_playlist,
             open_amazon_login_webview,
+            open_spotify_login_webview,
+            clear_webview_logins,
             parse_playlist_text,
             match_imported_tracks,
             cancel_playlist_import

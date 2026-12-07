@@ -2053,8 +2053,8 @@ export function ytDownloaderApiPlugin(): Plugin {
         req.on('end', async () => {
           res.setHeader('Content-Type', 'application/json');
           try {
-            const { url, spotifyClientId, spotifyClientSecret } = JSON.parse(body);
-            const result = await importExternalPlaylistNode(String(url || ''), spotifyClientId, spotifyClientSecret);
+            const { url } = JSON.parse(body);
+            const result = await importExternalPlaylistNode(String(url || ''));
             res.statusCode = 200;
             res.end(JSON.stringify(result));
           } catch (err: any) {
