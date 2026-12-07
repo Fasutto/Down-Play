@@ -4,6 +4,49 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.9.0]` — `chang_dev` Branch
+
+### Removed
+- **Dead code & legacy config cleanup**: Deleted unused Spotify Web API OAuth helpers (`parse_is_music_meta_line` and leftover client credentials flow), unused TypeScript types/props/translations, dead frontend utility exports, and leftover Electron configuration.
+
+### Changed
+- **Extracted WebView2 scraper scripts**: Moved inline Amazon Music, Apple Music, and Spotify scraper JS into standalone files under `src-tauri/src/scrapers/` (`bridge_prelude.js`, `amazon.js`, `apple.js`, `spotify.js`), fixing Spotify UTF-16 chunk slicing and unifying provider login window creation (`open_provider_login_window`).
+- **Module rename**: Renamed `src-tauri/src/amazon_webview.rs` to `src-tauri/src/webview_import.rs` to reflect multi-provider playlist scraping and login support.
+- **Rust & React deduplication**: Shared `parse_range`, `percent_encoding`, `new_std_command`, `parse_deezer_track`, and split `parse_playlist_text` on the backend; shared `formatDuration`, `keyboard.ts`, `useTimelineScrubber.ts`, `readSseJsonStream`, `finalizeTask*`, and `pruneMissingFiles` on the frontend.
+
+### Fixed
+- **Shuffle-aware player navigation & volume persistence**: Fixed previous/next track navigation when shuffle is enabled and persisted volume/mute state from `LyricsStage`.
+- **Web playlist matcher parity**: Forwarded `cookiesFile` in Web/dev `matchImportedTracks` requests.
+
+---
+
+## `[1.8.3]` — `chang_dev` Branch
+
+### Changed
+- **Centralized constants, storage keys & i18n**: Consolidated localStorage keys into `src/utils/storageKeys.ts`, shared frontend constants into `src/constants/app.ts`, shared backend user-agent/limits/origins constants, and localized previously hardcoded labels in `Sidebar`, `PlayerSettingsMenu`, and `translations.ts`.
+- **Provider-accurate WebView error codes**: Standardized `ERR_AMAZON_*`, `ERR_APPLE_*`, and `ERR_SPOTIFY_*` error codes and `__DOWNPLAY_BRIDGE_HOST__` bridge templating.
+
+### Fixed
+- **Vite dev middleware crashes**: Fixed `cookiesFile`/`trimmed` `ReferenceError` bugs and removed hardcoded legacy sibling paths in `server/devApiMiddleware.ts`.
+
+---
+
+## `[1.8.2]` — `chang_dev` Branch
+
+### Changed
+- **Native Recycle Bin deletion**: Switched local file deletion from permanent `fs::remove_file` to the OS Recycle Bin via the `trash` crate inside `spawn_blocking`.
+- **Backend performance & caching**: Added `OnceLock` caches for `ssrf_safe_client`, `node`, `yt-dlp --version`, and `server.rs` binary resolution; single-pass embedded FFmpeg metadata reading; $O(1)$ sibling cover art stem matching; and `PreparedTrackQuery` precomputation in the YouTube Music matcher.
+- **Async I/O & event-driven engine status**: Moved video subtitle remuxing and Axum library scans to `spawn_blocking`, switched `media_protocol.rs` Range reads to `tokio::fs`, and replaced periodic 12-second engine status polling with `engine-status-updated` events.
+
+---
+
+## `[1.8.1]` — `chang_dev` Branch
+
+### Changed
+- **Frontend render & storage performance**: Memoized `LanguageContext`, `completedTasks`, and `QueueTaskRow`; moved `useSyncedLyrics` into `LyricsStage`; skipped minimized `CustomVideoPlayer` `timeupdate` work; generated audio Picture-in-Picture MP4s on demand; throttled the player controls hide timer; added an in-memory cache in `playbackProgress.ts`; reduced `QueueView` grouping to a single pass; and precomputed the duplicate key set in `PlaylistImportModal`.
+
+---
+
 ## `[1.8.0]` — `chang_dev` Branch
 
 ### Added

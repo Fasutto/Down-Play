@@ -1,33 +1,34 @@
-# Down-Play v1.3.0
+# Down-Play v1.9.0
 
-**Down-Play** is a modern, lightweight desktop application for downloading, organizing, and playing video and audio from YouTube and hundreds of supported platforms. It is built with **React + TypeScript** on the frontend and **Rust + Tauri v2** on the native backend.
+**Down-Play** is a modern, lightweight desktop application for downloading, importing, organizing, and playing video and audio from YouTube and hundreds of supported platforms. It is built with **React + TypeScript** on the frontend and **Rust + Tauri v2** on the native backend.
 
-For detailed technical notes and change history, see:
+For detailed technical notes, release procedures, and security boundaries, see:
 - [Architecture & Implementation Notes](./docs/ARCHITECTURE.md)
 - [Changelog](./docs/CHANGELOG.md)
+- [Releasing Guide](./docs/RELEASING.md)
+- [Security Policy](./SECURITY.md)
 
 ---
 
 ## 1. Key Features
 
-1. **High-Quality Video, Audio & Playlist Downloads:**
-   - Supports resolutions from **144p up to 4K UHD (2160p)** in `.mp4` and high-quality `.mp3` audio.
-   - Automatic metadata and real available quality extraction (including portrait and ultrawide `2:1` YouTube formats) on URL paste.
-   - **Playlist support:** Analyze full playlists and download all entries into a dedicated, sanitized subfolder inside your download directory.
-2. **Download Queue & Bandwidth Control:**
-   - Multi-fragment downloads (`--concurrent-fragments 4`) with configurable concurrency (1, 3, 5, or unlimited).
-   - Custom bandwidth speed limit support and EMA-smoothed live speed & ETA estimation.
-   - Automatic thumbnail and metadata embedding (`--embed-thumbnail`, `--embed-metadata`).
-3. **Local Library & Integrated Media Player:**
-   - Automatic recursive library scanning with `ffmpeg`-cached thumbnails in both Grid and List views.
-   - **Set-based player navigation:** Auto-advances to the next item on completion, wraps around from last to first (and first to last), and provides floating modal side arrows, player control bar Previous/Next buttons, and `Shift+P` / `Shift+N` shortcuts.
-   - **Keyboard playback controls:** `0`–`9` to jump to `0%`–`90%` of the video, `,` / `.` for frame-by-frame stepping, and `Shift+,` / `Shift+.` to decrease/increase playback speed.
-   - **Fullscreen preservation:** Switching to the next/previous video keeps fullscreen active without exiting.
-   - **Responsive modal:** Scales to `80vw` (10% side margins) with double-click fullscreen toggle and persistent **Picture-in-Picture (PiP)** mode.
-4. **Themes, Languages & Auto-Updates:**
+1. **High-Quality Video, Audio, Playlist & Batch Downloads:**
+   - Supports resolutions from **144p up to 4K UHD (2160p)** (`VP9` default or `H.264`/`AV1`) and high-quality `.mp3` audio.
+   - Automatic metadata and real available quality extraction (including portrait and ultrawide `2:1` YouTube formats), clip trimming (`--download-sections`), SponsorBlock segment removal, and browser/file cookie authentication.
+   - **Playlist & batch URL support:** Analyze playlists or paste multiple URLs at once, choose items selectively, and save playlist entries into dedicated sanitized subfolders.
+2. **External Streaming Playlist Import:**
+   - Import playlists/albums from **Spotify**, **Amazon Music**, **Apple Music**, and **Deezer** URLs, or local **CSV / M3U / TXT** tracklists.
+   - Format-aware YouTube / YouTube Music matching with top-5 selectable alternatives per track, duplicate detection against your local library, and interactive WebView2 sign-in windows for private or regional playlists.
+3. **Download Queue & Bandwidth Control:**
+   - Pause/resume downloads (preserving `.part`/`.ytdl` progress), priority reordering (**Move to top / up / down**), bulk queue actions, configurable concurrency, custom speed limits, EMA-smoothed speed & ETA estimation, and automatic cookie-lock fallback retries.
+4. **Local Library & Integrated Media Player:**
+   - Recursive library scanning with sorting (`Newest`, `Oldest`, `Name`, `Size`), search, custom playlists, cover art resolution, and safe native Recycle Bin deletion (`trash`).
+   - Unified playback across the docked `AudioPlayerBar`, full-screen `MediaModal` + `CustomVideoPlayer`, and on-demand audio Picture-in-Picture (PiP), with shuffle/repeat and global hardware media keys (`MediaTrackPrevious` / `MediaTrackNext`).
+   - **Synced Lyrics & Subtitles:** Embedded/sidecar `.lrc` + LRCLIB synced lyrics (`LyricsStage`) with per-track `±0.5s` offset adjustment and manual search, plus customizable embedded/sidecar VTT/SRT subtitles (`SubtitleOverlay`).
+5. **Themes, Languages & Signed Auto-Updates:**
    - **3-mode theme switcher:** `System`, `Light`, and `Dark`.
-   - **Bilingual UI:** Full **English** and **Spanish** support.
-   - Silent `yt-dlp` updates on startup plus manual update trigger in **Settings**.
+   - **Bilingual UI:** Full **English** (`en`) and **Spanish** (`es`) support.
+   - In-app signed updates via `tauri-plugin-updater` and silent/manual `yt-dlp` updates in **Settings**.
 
 ---
 
@@ -36,26 +37,28 @@ For detailed technical notes and change history, see:
 ### Frontend
 | Technology | Version | Purpose |
 | :--- | :--- | :--- |
-| **React** | 18.3 | Component-based reactive UI |
-| **TypeScript** | 5.7 | Static typing between UI and backend |
-| **Vite** | 6.x | Fast bundler and HMR dev server |
-| **Tailwind CSS** | 3.4 | Utility styling and CSS theme variables |
-| **Lucide React** | 0.475 | Vector icon set |
+| **React** | 18.3.1 | Component-based reactive UI |
+| **TypeScript** | 5.7.3 | Static typing between UI and backend |
+| **Vite** | 6.1.0 | Bundler, HMR dev server, and dev API middleware |
+| **Tailwind CSS** | 3.4.19 | Utility styling and CSS theme variables |
+| **Lucide React** | 0.475.0 | Vector icon set |
 
 ### Native Backend & Desktop
 | Technology | Version | Purpose |
 | :--- | :--- | :--- |
 | **Rust** | Edition 2024 | Native backend, process management, concurrency |
-| **Tauri** | 2.12 | Desktop shell bridging WebView2 and Rust |
-| **Tokio** | 1.x | Async runtime for downloads and background tasks |
-| **Axum** | 0.8 | Embedded HTTP server (`bin/server.rs`) for web/hybrid mode with SSE |
-| **Serde / Serde JSON** | 1.0 | Serialization between Rust, `yt-dlp`, and React |
+| **Tauri** | 2.12.5 | Desktop shell bridging WebView2 and Rust |
+| **Tokio** | 1.x | Async runtime for downloads, Range I/O, and blocking pools |
+| **Axum** | 0.8 | Optional standalone HTTP + SSE server (`bin/server.rs`) |
+| **Reqwest / Percent-Encoding** | 0.12 / 2.x | SSRF-guarded HTTP client and URL encoding |
+| **Trash** | 5.x | Safe native Recycle Bin file deletion |
+| **Tauri Plugins** | 2.x | `updater`, `process`, `dialog`, `opener`, `global-shortcut`, `log` |
 
 ### Media Engine & Packaging
 | Tool | Purpose |
 | :--- | :--- |
 | **yt-dlp** | Metadata extraction and multi-fragment media downloading |
-| **FFmpeg / FFprobe** | Video/audio muxing, MP3 conversion, metadata/cover embedding, thumbnail extraction |
+| **FFmpeg / FFprobe** | Video/audio muxing, MP3 conversion, metadata/cover embedding, thumbnail & subtitle extraction |
 | **NSIS / WiX Toolset** | Windows `.exe` and `.msi` installers |
 
 ---
@@ -67,39 +70,57 @@ Down-Play/
 ├── bin/                                # Bundled external binaries (yt-dlp.exe, ffmpeg.exe, ffprobe.exe)
 ├── docs/                               # Project documentation
 │   ├── ARCHITECTURE.md                 # Subsystems and implementation notes
-│   └── CHANGELOG.md                    # Detailed change history
+│   ├── CHANGELOG.md                    # Detailed change history
+│   └── RELEASING.md                    # Release checklist and CI workflow guide
+├── scripts/
+│   └── bump-version.mjs                # Syncs version across package.json, tauri.conf.json, Cargo.toml/lock
+├── server/
+│   └── devApiMiddleware.ts             # Vite dev HTTP + SSE API middleware
 ├── tests/                              # Node unit tests (node --test tests/*.test.ts)
 ├── src/                                # Frontend source (React + TypeScript)
 │   ├── components/
-│   │   ├── TopNavbar.tsx               # Custom titlebar and window controls
+│   │   ├── player/
+│   │   │   ├── PlayerSettingsMenu.tsx  # Playback speed, quality, subtitle & loop menu
+│   │   │   └── SubtitleOverlay.tsx     # Styled subtitle cue renderer
+│   │   ├── TopNavbar.tsx               # Custom titlebar, live app version, window controls
 │   │   ├── Sidebar.tsx                 # Navigation menu and engine status
-│   │   ├── DownloadView.tsx            # URL analyzer, playlist preview, and format picker
-│   │   ├── QueueView.tsx               # Active, paused, and completed download queue
-│   │   ├── LibraryView.tsx             # Local media library (Grid & List) with search/filters
-│   │   ├── MediaModal.tsx              # Playback modal, set navigation, and PiP state
-│   │   ├── CustomVideoPlayer.tsx       # Custom video player with keyboard shortcuts
-│   │   ├── SettingsView.tsx            # Theme, language, folder, concurrency, and updates
-│   │   └── AboutView.tsx               # Version and stack information
-│   ├── i18n/                           # English / Spanish translations and context
-│   ├── services/                       # Tauri IPC (platform.ts) & web fallback (api.ts)
-│   ├── utils/                          # Navigation, quality, speed EMA, theme, URL helpers
-│   ├── App.tsx                         # Root state, concurrency queue, and routing
-│   └── types.ts                        # Shared TypeScript interfaces
+│   │   ├── AnalyzerView.tsx            # URL analyzer, playlist preview, clip trim & format picker
+│   │   ├── PlaylistImportModal.tsx     # Streaming playlist importer, Track matcher & WebView login bar
+│   │   ├── QueueView.tsx               # Active, paused, waiting, and completed download queue
+│   │   ├── LibraryView.tsx             # Local media library (Grid & List), sorting & custom playlists
+│   │   ├── MediaModal.tsx              # Unified playback modal, queue navigation & PiP coordinator
+│   │   ├── CustomVideoPlayer.tsx       # Shared video player with keyboard shortcuts & subtitles
+│   │   ├── AudioPlayerBar.tsx          # Docked persistent audio player bar
+│   │   ├── LyricsStage.tsx             # Synced LRCLIB lyrics viewer, offset controls & manual search
+│   │   ├── SubtitlePicker.tsx          # Embedded/sidecar subtitle selector & styling controls
+│   │   ├── SettingsView.tsx            # Theme, language, folder, cookies, WebView logins & updates
+│   │   └── AboutView.tsx               # Version, stack info & in-app signed updater
+│   ├── constants/app.ts                # Shared frontend constants
+│   ├── hooks/                          # useSyncedLyrics, useTimelineScrubber
+│   ├── i18n/                           # English / Spanish translations and LanguageContext
+│   ├── services/platform.ts            # Unified Tauri IPC & Web HTTP/SSE client
+│   ├── types/index.ts                  # Shared TypeScript interfaces
+│   ├── utils/                          # Quality, EMA speed, navigation, storageKeys, lyrics, etc.
+│   └── App.tsx                         # Root state, download scheduler, queue & playback routing
 └── src-tauri/                          # Native backend (Rust + Tauri v2)
     └── src/
-        ├── lib.rs                      # Tauri command registration and auto-update
-        ├── downloader.rs               # yt-dlp/FFmpeg runner, progress parsing, library scan
-        ├── media_protocol.rs           # local-media:// protocol with HTTP Range support
-        └── bin/server.rs               # Optional Axum HTTP + SSE server
+        ├── scrapers/                   # Zero-IPC WebView2 scraper scripts (bridge_prelude, amazon, apple, spotify)
+        ├── lib.rs                      # Tauri command registration, updater & global media shortcuts
+        ├── downloader.rs               # yt-dlp/FFmpeg runner, pause/resume, progress parsing, library scan
+        ├── media_protocol.rs           # local-media:// protocol with canonical confinement & Range support
+        ├── lyrics.rs                   # Embedded/sidecar/LRCLIB lyrics & manual candidate search
+        ├── playlist_import.rs          # SSRF-safe HTTP scrapers, CSV/M3U/TXT parsers & YT Music matcher
+        ├── webview_import.rs           # Isolated WebView2 playlist scraper & interactive login windows
+        └── bin/server.rs               # Optional standalone Axum HTTP + SSE server
 ```
 
 ---
 
-## 4. Prerequisites & Development
+## 4. Prerequisites, Development & Testing
 
 ### System Requirements
-1. **Node.js** (v18+) and **pnpm**
-2. **Rust & Cargo** via [rustup](https://rustup.rs/)
+1. **Node.js** (v18+, CI uses Node 24) and **pnpm**
+2. **Rust & Cargo** (1.90+, Edition 2024) via [rustup](https://rustup.rs/)
 3. **Microsoft Visual Studio C++ Build Tools** and **WebView2 Runtime**
 4. `yt-dlp.exe`, `ffmpeg.exe`, and `ffprobe.exe` inside `bin/`
 
@@ -111,17 +132,48 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 pnpm tauri:dev
 ```
 
-### Running Tests & Verification
+### Running Tests, Verification & Version Bumps
 
 ```powershell
+# Node unit tests (65 tests across 20 files)
 node --test tests/*.test.ts
+
+# TypeScript + Vite production bundle
 pnpm build
-cargo check --manifest-path src-tauri/Cargo.toml
+
+# Rust unit tests (44 tests) and full target check
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo check --all-targets --manifest-path src-tauri/Cargo.toml
+
+# Bump version across package.json, tauri.conf.json, Cargo.toml, and Cargo.lock
+pnpm version:bump patch --dry-run
+pnpm version:bump patch
 ```
 
 ---
 
-## 5. Production Build
+## 5. Keyboard Shortcuts & Troubleshooting
+
+### Player Shortcuts
+- `Space` / `K`: Play / Pause
+- `ArrowLeft` / `ArrowRight` (or `J` / `L` in video): Seek backward / forward
+- `0`–`9`: Jump to `0%`–`90%` of the current media
+- `,` / `.`: Frame-step backward / forward (paused video)
+- `Shift+,` / `Shift+.`: Decrease / increase playback speed
+- `ArrowUp` / `ArrowDown`: Adjust volume
+- `M`: Mute / unmute
+- `F`: Toggle fullscreen
+- `Shift+P` / `Shift+N`: Previous / Next item in the active playback queue
+- `Esc`: Exit fullscreen or close modal
+
+### Troubleshooting
+- **Missing or outdated `yt-dlp` / `ffmpeg`:** Place `yt-dlp.exe`, `ffmpeg.exe`, and `ffprobe.exe` in `bin/`, or trigger a `yt-dlp` update from **Settings**.
+- **Locked browser cookie database on Windows:** Chromium-based browsers lock their SQLite cookie DB while running; export cookies to a Netscape `cookies.txt` file or close the browser if cookie extraction fails (Down-Play automatically retries without cookies when appropriate).
+- **Private or regional playlists (Spotify / Amazon Music / Apple Music):** When prompted, use the built-in **Sign in** button inside Playlist Import, then click **Retry**. Saved WebView sessions can be cleared anytime in **Settings -> Clear logins**.
+
+---
+
+## 6. Production Build
 
 ```powershell
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
@@ -129,6 +181,6 @@ pnpm tauri:build
 ```
 
 Generated Windows installers and binaries:
-- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.2.0_x64-setup.exe`
-- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.2.0_x64_en-US.msi`
+- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.9.0_x64-setup.exe`
+- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.9.0_x64_en-US.msi`
 - **Standalone Executable:** `src-tauri/target/release/app.exe`
