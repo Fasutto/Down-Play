@@ -119,7 +119,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
                 <div className="w-full px-3.5 py-2.5 flex items-center justify-between text-slate-300">
                   <span className="font-medium text-white">{t.player.qualityMenuLabel}</span>
                   <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/10 text-white">
-                    {videoResolution || 'Auto'}
+                    {videoResolution || t.player.qualityAuto}
                   </span>
                 </div>
               )}
@@ -222,14 +222,14 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
               <div className="py-1 max-h-64 overflow-y-auto">
                 {(
                   [
-                    ['sub-opt:fontFamily', t.player.subFontFamily, SUB_FONT_FAMILY_OPTIONS.find((o) => o.value === subtitleStyle.fontFamily)?.label],
-                    ['sub-opt:fontColor', t.player.subFontColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.fontColor)?.label],
+                    ['sub-opt:fontFamily', t.player.subFontFamily, t.player.subValueLabels[subtitleStyle.fontFamily] || SUB_FONT_FAMILY_OPTIONS.find((o) => o.value === subtitleStyle.fontFamily)?.label],
+                    ['sub-opt:fontColor', t.player.subFontColor, t.player.subValueLabels[subtitleStyle.fontColor] || SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.fontColor)?.label],
                     ['sub-opt:fontSize', t.player.subFontSize, `${subtitleStyle.fontSize}%`],
-                    ['sub-opt:bgColor', t.player.subBgColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.bgColor)?.label],
+                    ['sub-opt:bgColor', t.player.subBgColor, t.player.subValueLabels[subtitleStyle.bgColor] || SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.bgColor)?.label],
                     ['sub-opt:bgOpacity', t.player.subBgOpacity, `${subtitleStyle.bgOpacity}%`],
-                    ['sub-opt:windowColor', t.player.subWindowColor, SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.windowColor)?.label],
+                    ['sub-opt:windowColor', t.player.subWindowColor, t.player.subValueLabels[subtitleStyle.windowColor] || SUB_COLOR_OPTIONS.find((o) => o.value === subtitleStyle.windowColor)?.label],
                     ['sub-opt:windowOpacity', t.player.subWindowOpacity, `${subtitleStyle.windowOpacity}%`],
-                    ['sub-opt:edgeStyle', t.player.subEdgeStyle, SUB_EDGE_OPTIONS.find((o) => o.value === subtitleStyle.edgeStyle)?.label],
+                    ['sub-opt:edgeStyle', t.player.subEdgeStyle, t.player.subValueLabels[subtitleStyle.edgeStyle] || SUB_EDGE_OPTIONS.find((o) => o.value === subtitleStyle.edgeStyle)?.label],
                     ['sub-opt:fontOpacity', t.player.subFontOpacity, `${subtitleStyle.fontOpacity}%`]
                   ] as [SettingsMenuView, string, string | undefined][]
                 ).map(([viewKey, label, val]) => (
@@ -272,16 +272,16 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
             };
             const items: { value: string | number; label: string }[] =
               key === 'fontFamily'
-                ? SUB_FONT_FAMILY_OPTIONS
+                ? SUB_FONT_FAMILY_OPTIONS.map((o) => ({ value: o.value, label: t.player.subValueLabels[o.value] || o.label }))
                 : key === 'fontColor' || key === 'bgColor' || key === 'windowColor'
-                  ? SUB_COLOR_OPTIONS
+                  ? SUB_COLOR_OPTIONS.map((o) => ({ value: o.value, label: t.player.subValueLabels[o.value] || o.label }))
                   : key === 'fontSize'
                     ? SUB_FONT_SIZE_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
                     : key === 'bgOpacity' || key === 'windowOpacity'
                       ? SUB_OPACITY_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
                       : key === 'fontOpacity'
                         ? SUB_FONT_OPACITY_OPTIONS.map((v) => ({ value: v, label: `${v}%` }))
-                        : SUB_EDGE_OPTIONS;
+                        : SUB_EDGE_OPTIONS.map((o) => ({ value: o.value, label: t.player.subValueLabels[o.value] || o.label }));
             return (
               <div>
                 <div className="px-3 py-2.5 border-b border-white/10 flex items-center">

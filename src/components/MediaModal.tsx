@@ -7,6 +7,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { getAdjacentTask } from '../utils/playerNavigation';
 import { resolveMediaIsMusic } from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
+import { buildYouTubeEmbedUrl } from '../constants/app';
 
 interface MediaModalProps {
   task: DownloadTask | null;
@@ -264,7 +265,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
               />
             ) : videoId ? (
               <iframe
-                src={`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0`}
+                src={buildYouTubeEmbedUrl(videoId)}
                 title={task.title}
                 className="w-full h-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"

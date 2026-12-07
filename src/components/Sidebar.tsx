@@ -150,7 +150,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className={`text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] ${
             engineStatus && !engineStatus.ffmpegReady ? 'text-amber-400' : 'text-slate-400'
           }`}>
-            {engineStatus && !engineStatus.ffmpegReady ? 'FFmpeg missing' : t.sidebar.ffmpegReady}
+            {engineStatus && !engineStatus.ffmpegReady ? t.sidebar.ffmpegMissing : t.sidebar.ffmpegReady}
           </span>
         </div>
       </div>

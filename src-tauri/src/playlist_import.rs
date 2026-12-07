@@ -10,6 +10,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
+pub const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub const MAX_IMPORTED_TRACKS: usize = 2000;
+const YTM_INNERTUBE_CLIENT_VERSION: &str = "1.20260101.01.00";
+const YTM_INNERTUBE_CLIENT_NAME_ID: &str = "67";
+const YTM_SONGS_SEARCH_PARAMS: &str = "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D";
+
 const AMAZON_MUSIC_HOSTS: &[&str] = &[
     "music.amazon.com",
     "music.amazon.es",
@@ -191,7 +198,7 @@ fn ssrf_safe_client() -> Result<&'static Client, String> {
     let client = Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(policy)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .user_agent(BROWSER_USER_AGENT)
         .build()
         .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
     let _ = SSRF_CLIENT.set(client);
@@ -598,7 +605,7 @@ fn collect_tracks_recursively(
     out: &mut Vec<ImportedTrack>,
     seen: &mut HashSet<String>,
 ) {
-    if out.len() >= 2000 {
+    if out.len() >= MAX_IMPORTED_TRACKS {
         return;
     }
     match node {
@@ -1188,7 +1195,7 @@ pub async fn import_external_playlist_url(
             let mut next_url = json["tracks"]["next"].as_str().map(|s| s.to_string());
             let mut pages = 0_usize;
             while let Some(page_url) = next_url.take() {
-                if pages >= 20 || pl.tracks.len() >= 2000 {
+                if pages >= 20 || pl.tracks.len() >= MAX_IMPORTED_TRACKS {
                     break;
                 }
                 let Ok(parsed_next) = Url::parse(&page_url) else {
@@ -1809,7 +1816,7 @@ fn youtube_search_client() -> Result<&'static Client, String> {
     let built = Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(policy)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .user_agent(BROWSER_USER_AGENT)
         .build()
         .map_err(|e| format!("Error creando cliente YouTube HTTP: {e}"))?;
     let _ = YT_CLIENT.set(built);
@@ -2091,21 +2098,21 @@ async fn search_yt_music_songs(query: &str) -> Vec<MatchCandidate> {
         "context": {
             "client": {
                 "clientName": "WEB_REMIX",
-                "clientVersion": "1.20241201.01.00",
+                "clientVersion": YTM_INNERTUBE_CLIENT_VERSION,
                 "hl": "en",
                 "gl": "US"
             }
         },
         "query": query,
-        "params": "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"
+        "params": YTM_SONGS_SEARCH_PARAMS
     });
     let Ok(resp) = client
         .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
         .header("Content-Type", "application/json")
         .header("Origin", "https://music.youtube.com")
         .header("Referer", "https://music.youtube.com/")
-        .header("X-YouTube-Client-Name", "67")
-        .header("X-YouTube-Client-Version", "1.20241201.01.00")
+        .header("X-YouTube-Client-Name", YTM_INNERTUBE_CLIENT_NAME_ID)
+        .header("X-YouTube-Client-Version", YTM_INNERTUBE_CLIENT_VERSION)
         .json(&body)
         .send()
         .await

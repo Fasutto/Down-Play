@@ -5,15 +5,34 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 use tauri::http::{Request, Response, StatusCode, header};
 
-const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024; // 2 MB per range chunk
+pub const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024; // 2 MB per range chunk
 const MAX_NON_RANGE_BYTES: u64 = 32 * 1024 * 1024; // 32 MB cap for non-Range responses
 
-const ALLOWED_ORIGINS: &[&str] = &[
+pub const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "webm", "mkv", "mov", "avi"];
+pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
+pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+pub const SIDECAR_TEXT_EXTS: &[&str] = &["vtt", "lrc"];
+
+pub fn is_video_ext(ext: &str) -> bool {
+    VIDEO_EXTS.contains(&ext)
+}
+
+pub fn is_audio_ext(ext: &str) -> bool {
+    AUDIO_EXTS.contains(&ext)
+}
+
+pub fn is_image_ext(ext: &str) -> bool {
+    IMAGE_EXTS.contains(&ext)
+}
+
+pub const ALLOWED_ORIGINS: &[&str] = &[
     "http://tauri.localhost",
     "https://tauri.localhost",
     "tauri://localhost",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "http://localhost:4000",
+    "http://127.0.0.1:4000",
 ];
 
 static ALLOWED_MEDIA_ROOTS: OnceLock<RwLock<Vec<PathBuf>>> = OnceLock::new();
@@ -141,51 +160,31 @@ pub fn to_local_media_url(file_path: &Path) -> String {
 }
 
 pub fn is_playable_media_ext(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .as_deref(),
-        Some(
-            "mp4"
-                | "m4v"
-                | "webm"
-                | "mkv"
-                | "mov"
-                | "avi"
-                | "mp3"
-                | "m4a"
-                | "aac"
-                | "wav"
-                | "flac"
-                | "ogg"
-                | "opus"
-        )
-    )
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .as_deref()
+        .is_some_and(|ext| is_video_ext(ext) || is_audio_ext(ext))
 }
 
-fn is_image_ext(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .as_deref(),
-        Some("jpg" | "jpeg" | "png" | "webp")
-    )
+fn is_image_path_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .as_deref()
+        .is_some_and(is_image_ext)
 }
 
 fn is_sidecar_text_ext(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .as_deref(),
-        Some("vtt" | "lrc")
-    )
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .as_deref()
+        .is_some_and(|ext| SIDECAR_TEXT_EXTS.contains(&ext))
 }
 
 pub fn is_allowed_media_ext(path: &Path) -> bool {
-    is_playable_media_ext(path) || is_image_ext(path) || is_sidecar_text_ext(path)
+    is_playable_media_ext(path) || is_image_path_ext(path) || is_sidecar_text_ext(path)
 }
 
 pub fn mime_type_for(path: &Path) -> &'static str {

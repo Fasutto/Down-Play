@@ -39,6 +39,7 @@ export interface TranslationSchema {
     engineName: string;
     engineQuality: string;
     ffmpegReady: string;
+    ffmpegMissing: string;
   };
   analyzer: {
     inputPlaceholder: string;
@@ -240,7 +241,10 @@ export interface TranslationSchema {
     subWindowOpacity: string;
     subEdgeStyle: string;
     subFontOpacity: string;
-    subReset: string;  };
+    subReset: string;
+    qualityAuto: string;
+    subValueLabels: Record<string, string>;
+  };
   settings: {
     appearanceTitle: string;
     appearanceLightActive: string;
@@ -383,8 +387,19 @@ export interface TranslationSchema {
       ERR_AMAZON_PARSE_FAILED: string;
       ERR_SPOTIFY_AUTH_REQUIRED: string;
       ERR_SPOTIFY_PRIVATE_OR_EMPTY: string;
+      ERR_SPOTIFY_TIMEOUT: string;
+      ERR_SPOTIFY_WEBVIEW_CLOSED: string;
+      ERR_SPOTIFY_WEBVIEW_INIT: string;
+      ERR_SPOTIFY_INVALID_URL: string;
+      ERR_SPOTIFY_PARSE_FAILED: string;
       ERR_DEEZER_EMPTY: string;
       ERR_APPLE_EMPTY: string;
+      ERR_APPLE_AUTH_REQUIRED: string;
+      ERR_APPLE_TIMEOUT: string;
+      ERR_APPLE_WEBVIEW_CLOSED: string;
+      ERR_APPLE_WEBVIEW_INIT: string;
+      ERR_APPLE_INVALID_URL: string;
+      ERR_APPLE_PARSE_FAILED: string;
       ERR_TEXT_EMPTY: string;
       ERR_TEXT_NO_TRACKS: string;
       genericImport: string;
@@ -434,6 +449,7 @@ export const translations: Record<Language, TranslationSchema> = {
       engineName: 'yt-dlp Engine',
       engineQuality: 'Hasta 4K UHD',
       ffmpegReady: 'FFmpeg listo',
+      ffmpegMissing: 'Falta FFmpeg',
     },
     analyzer: {
       inputPlaceholder: 'Pega aquí el enlace del video o música...',
@@ -637,7 +653,31 @@ export const translations: Record<Language, TranslationSchema> = {
       subWindowOpacity: 'Opacidad de ventana',
       subEdgeStyle: 'Estilo de borde',
       subFontOpacity: 'Opacidad de fuente',
-      subReset: 'Restablecer',    },
+      subReset: 'Restablecer',
+      qualityAuto: 'Auto',
+      subValueLabels: {
+        white: 'Blanco',
+        yellow: 'Amarillo',
+        green: 'Verde',
+        cyan: 'Cian',
+        blue: 'Azul',
+        magenta: 'Magenta',
+        red: 'Rojo',
+        black: 'Negro',
+        'mono-serif': 'Monoespaciada con serifa',
+        'prop-serif': 'Proporcional con serifa',
+        'mono-sans': 'Monoespaciada sin serifa',
+        'prop-sans': 'Proporcional sin serifa',
+        casual: 'Casual',
+        cursive: 'Cursiva',
+        'small-caps': 'Versalitas',
+        none: 'Ninguno',
+        'drop-shadow': 'Sombra',
+        raised: 'Relieve',
+        depressed: 'Hundido',
+        outline: 'Contorno',
+      },
+    },
     settings: {
       appearanceTitle: 'Apariencia',
       appearanceLightActive: 'Modo Claro activo',
@@ -792,8 +832,19 @@ export const translations: Record<Language, TranslationSchema> = {
           'Spotify solicitó iniciar sesión o la lista es privada. Inicia sesión y pulsa "Reintentar".',
         ERR_SPOTIFY_PRIVATE_OR_EMPTY:
           'No se pudieron leer los datos públicos de la lista de Spotify (puede estar vacía o ser privada).',
+        ERR_SPOTIFY_TIMEOUT: 'Tiempo de espera agotado al cargar la lista de Spotify.',
+        ERR_SPOTIFY_WEBVIEW_CLOSED: 'El visor oculto de Spotify se cerró antes de completar la lectura.',
+        ERR_SPOTIFY_WEBVIEW_INIT: 'No se pudo abrir el visor oculto para Spotify.',
+        ERR_SPOTIFY_INVALID_URL: 'URL de Spotify inválida.',
+        ERR_SPOTIFY_PARSE_FAILED: 'No se pudo leer la respuesta extraída de Spotify.',
         ERR_DEEZER_EMPTY: 'La lista pública de Deezer no contiene pistas visibles.',
         ERR_APPLE_EMPTY: 'No se encontraron pistas públicas en la página de Apple Music.',
+        ERR_APPLE_AUTH_REQUIRED: 'Apple Music solicitó iniciar sesión o verificar tu cuenta.',
+        ERR_APPLE_TIMEOUT: 'Tiempo de espera agotado al cargar la lista de Apple Music.',
+        ERR_APPLE_WEBVIEW_CLOSED: 'El visor oculto de Apple Music se cerró antes de completar la lectura.',
+        ERR_APPLE_WEBVIEW_INIT: 'No se pudo abrir el visor oculto para Apple Music.',
+        ERR_APPLE_INVALID_URL: 'URL de Apple Music inválida.',
+        ERR_APPLE_PARSE_FAILED: 'No se pudo leer la respuesta extraída de Apple Music.',
         ERR_TEXT_EMPTY: 'El archivo o texto de la lista está vacío.',
         ERR_TEXT_NO_TRACKS: 'No se pudieron extraer canciones del texto proporcionado.',
         genericImport: 'Error importando playlist',
@@ -841,6 +892,7 @@ export const translations: Record<Language, TranslationSchema> = {
       engineName: 'yt-dlp Engine',
       engineQuality: 'Up to 4K UHD',
       ffmpegReady: 'FFmpeg ready',
+      ffmpegMissing: 'FFmpeg missing',
     },
     analyzer: {
       inputPlaceholder: 'Paste video or music link here...',
@@ -1044,7 +1096,31 @@ export const translations: Record<Language, TranslationSchema> = {
       subWindowOpacity: 'Window opacity',
       subEdgeStyle: 'Character edge style',
       subFontOpacity: 'Font opacity',
-      subReset: 'Reset',    },
+      subReset: 'Reset',
+      qualityAuto: 'Auto',
+      subValueLabels: {
+        white: 'White',
+        yellow: 'Yellow',
+        green: 'Green',
+        cyan: 'Cyan',
+        blue: 'Blue',
+        magenta: 'Magenta',
+        red: 'Red',
+        black: 'Black',
+        'mono-serif': 'Monospaced Serif',
+        'prop-serif': 'Proportional Serif',
+        'mono-sans': 'Monospaced Sans-Serif',
+        'prop-sans': 'Proportional Sans-Serif',
+        casual: 'Casual',
+        cursive: 'Cursive',
+        'small-caps': 'Small Caps',
+        none: 'None',
+        'drop-shadow': 'Drop shadow',
+        raised: 'Raised',
+        depressed: 'Depressed',
+        outline: 'Outline',
+      },
+    },
     settings: {
       appearanceTitle: 'Appearance',
       appearanceLightActive: 'Light Mode active',
@@ -1199,8 +1275,19 @@ export const translations: Record<Language, TranslationSchema> = {
           'Spotify asked to sign in or this playlist is private. Sign in and click "Retry".',
         ERR_SPOTIFY_PRIVATE_OR_EMPTY:
           'Could not read public tracks from this Spotify link (it may be empty or private).',
+        ERR_SPOTIFY_TIMEOUT: 'Timed out loading the Spotify playlist.',
+        ERR_SPOTIFY_WEBVIEW_CLOSED: 'The hidden Spotify viewer closed before finishing.',
+        ERR_SPOTIFY_WEBVIEW_INIT: 'Could not open the hidden Spotify viewer.',
+        ERR_SPOTIFY_INVALID_URL: 'Invalid Spotify URL.',
+        ERR_SPOTIFY_PARSE_FAILED: 'Could not read the extracted Spotify playlist data.',
         ERR_DEEZER_EMPTY: 'The public Deezer playlist contains no visible tracks.',
         ERR_APPLE_EMPTY: 'No public tracks were found on the Apple Music page.',
+        ERR_APPLE_AUTH_REQUIRED: 'Apple Music requested sign in or account verification.',
+        ERR_APPLE_TIMEOUT: 'Timed out loading the Apple Music playlist.',
+        ERR_APPLE_WEBVIEW_CLOSED: 'The hidden Apple Music viewer closed before finishing.',
+        ERR_APPLE_WEBVIEW_INIT: 'Could not open the hidden Apple Music viewer.',
+        ERR_APPLE_INVALID_URL: 'Invalid Apple Music URL.',
+        ERR_APPLE_PARSE_FAILED: 'Could not read the extracted Apple Music playlist data.',
         ERR_TEXT_EMPTY: 'The playlist file or text is empty.',
         ERR_TEXT_NO_TRACKS: 'Could not extract any tracks from the provided text.',
         genericImport: 'Error importing playlist',

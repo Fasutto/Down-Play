@@ -39,9 +39,15 @@ import {
   Language
 } from './types';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { STORAGE_KEYS } from './utils/storageKeys';
+import {
+  DEFAULT_SERVER_URL,
+  DEFAULT_VIDEO_CODEC,
+  MAX_PERSISTED_QUEUE_TASKS,
+} from './constants/app';
 
-const SETTINGS_STORAGE_KEY = 'yt_studio_settings';
-const QUEUE_STORAGE_KEY = 'downplay_queue_tasks';
+const SETTINGS_STORAGE_KEY = STORAGE_KEYS.settings;
+const QUEUE_STORAGE_KEY = STORAGE_KEYS.queueTasks;
 
 function extractErrorMessage(err: unknown, fallback: string): string {
   if (typeof err === 'string' && err.trim()) {
@@ -63,7 +69,7 @@ function loadPersistedQueue(): DownloadTask[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .slice(0, 200)
+      .slice(0, MAX_PERSISTED_QUEUE_TASKS)
       .filter((item: DownloadTask) => item.status !== 'completed')
       .map((item: DownloadTask) => {
         if (item.status === 'downloading') {
@@ -87,11 +93,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   language: 'es',
   downloadPath: '',
-  serverUrl: 'http://localhost:4000',
+  serverUrl: DEFAULT_SERVER_URL,
   autoOpenFolder: true,
   defaultFormat: 'video',
   defaultQuality: 'best',
-  defaultCodec: 'VP9',
+  defaultCodec: DEFAULT_VIDEO_CODEC,
   defaultProfile: 'best',
   maxConcurrentDownloads: 5,
   speedLimit: 'unlimited',

@@ -6,6 +6,16 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 
+const APP_VERSION: string = (() => {
+  try {
+    const pkgPath = path.resolve(__dirname, '..', 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    return typeof pkg?.version === 'string' && pkg.version ? pkg.version : '1.8.3';
+  } catch {
+    return '1.8.3';
+  }
+})();
+
 function findInSystemPath(exeName: string): string | null {
   const pathEnv = process.env.PATH || '';
   for (const dir of pathEnv.split(path.delimiter)) {
@@ -25,26 +35,16 @@ function getBinaryPaths() {
 
   const projectRoot = path.resolve(__dirname, '..');
   const localBin = path.join(projectRoot, 'bin');
-  const parentDir = path.resolve(projectRoot, '..');
 
   const localYtDlp = path.join(localBin, ytExe);
-  const venvYtDlp = path.join(parentDir, 'download-from-yt', '.venv', 'Scripts', ytExe);
-  const directYtDlp = path.join(parentDir, 'download-from-yt', ytExe);
   const ytDlpPath = fs.existsSync(localYtDlp)
     ? localYtDlp
-    : fs.existsSync(venvYtDlp)
-      ? venvYtDlp
-      : fs.existsSync(directYtDlp)
-        ? directYtDlp
-        : findInSystemPath(ytExe);
+    : findInSystemPath(ytExe);
 
   const localFfmpeg = path.join(localBin, ffExe);
-  const directFfmpeg = path.join(parentDir, 'download-from-yt', ffExe);
   const ffmpegPath = fs.existsSync(localFfmpeg)
     ? localFfmpeg
-    : fs.existsSync(directFfmpeg)
-      ? directFfmpeg
-      : findInSystemPath(ffExe);
+    : findInSystemPath(ffExe);
 
   return { ytDlpPath, ffmpegPath };
 }
@@ -316,7 +316,7 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
     .trim();
   if (!cleanTrack) return null;
   const cleanArtist = artist.trim().replace(/\s*-\s*Topic$/, '').trim();
-  const headers = { 'User-Agent': 'Down-Play/1.3.0' };
+  const headers = { 'User-Agent': `Down-Play/${APP_VERSION}` };
   const signal = AbortSignal.timeout(10000);
   if (cleanArtist) {
     try {
@@ -2313,11 +2313,14 @@ export function ytDownloaderApiPlugin(): Plugin {
               }
             };
 
-            const workers = Array.from({ length: Math.min(6, Math.max(1, total)) }, () => worker());
-            await Promise.all(workers);
-            matchCancelMapNode.delete(sessionId);
-            sendEvent({ type: 'complete', matches: results.filter(Boolean) });
-            res.end();
+            try {
+              const workers = Array.from({ length: Math.min(6, Math.max(1, total)) }, () => worker());
+              await Promise.all(workers);
+              sendEvent({ type: 'complete', matches: results.filter(Boolean) });
+              res.end();
+            } finally {
+              matchCancelMapNode.delete(sessionId);
+            }
           } catch {
             if (!res.headersSent) {
               res.statusCode = 400;
@@ -2873,6 +2876,7 @@ export function ytDownloaderApiPlugin(): Plugin {
               customTitle,
               sponsorBlock,
               cookiesBrowser,
+              cookiesFile,
               clipStart,
               clipEnd,
               splitChapters,
@@ -3028,8 +3032,7 @@ export function ytDownloaderApiPlugin(): Plugin {
             let activeProc: ReturnType<typeof spawn> | null = null;
 
             const parseIsMusicMeta = (line: string): { isMusic: boolean; track: string; artist: string; durationSecs?: number } | null => {
-              if (trimmed.startsWith('DOWNPLAY_FILEPATH:')) { const fp = trimmed.slice('DOWNPLAY_FILEPATH:'.length).trim().replace(/^"|"$/g,''); if (fp) printedPath = fp; return; }
-                  const marker = 'DOWNPLAY_META:';
+              const marker = 'DOWNPLAY_META:';
               const idx = line.indexOf(marker);
               if (idx === -1) return null;
               const parts = line.slice(idx + marker.length).split('|');
@@ -3094,6 +3097,12 @@ export function ytDownloaderApiPlugin(): Plugin {
                 for (const line of lines) {
                   const trimmed = line.trim();
                   if (!trimmed) continue;
+
+                  if (trimmed.startsWith('DOWNPLAY_FILEPATH:')) {
+                    const fp = trimmed.slice('DOWNPLAY_FILEPATH:'.length).trim().replace(/^"|"$/g, '');
+                    if (fp) printedPath = fp;
+                    continue;
+                  }
 
                   const parsedMusic = parseIsMusicMeta(trimmed);
                   if (parsedMusic !== null) {

@@ -42,8 +42,9 @@ import {
   normalizeMediaPathKey
 } from '../utils/customPlaylists';
 import { TitleTooltip } from './TitleTooltip';
+import { STORAGE_KEYS } from '../utils/storageKeys';
 
-const LIBRARY_GROUP_KEY = 'downplay_library_grouping';
+const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
 const SINGLE_GROUP_KEY = '__single__';
 
 type LibraryGroupMode = 'flatten' | 'playlist' | 'custom';

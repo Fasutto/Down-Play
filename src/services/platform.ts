@@ -99,11 +99,13 @@ export interface LibraryScanItem {
   artist?: string | null;
 }
 
+import { DEFAULT_SERVER_URL, DEFAULT_VIDEO_CODEC } from '../constants/app';
+
 const webAbortControllers = new Map<string, AbortController>();
 const webPausedTaskIds = new Set<string>();
 
 function resolveSafeServerBase(serverUrl?: string): string {
-  if (!serverUrl || serverUrl === 'http://localhost:4000') return '';
+  if (!serverUrl || serverUrl === DEFAULT_SERVER_URL) return '';
   try {
     const parsed = new URL(serverUrl);
     const isLocalHttp =
@@ -317,7 +319,7 @@ export class PlatformService {
           outputDir,
           format: task.format,
           quality: task.quality,
-          codec: task.codec || 'VP9',
+          codec: task.codec || DEFAULT_VIDEO_CODEC,
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,

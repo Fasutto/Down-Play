@@ -28,6 +28,7 @@ import { formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange'
 import { extractBatchUrls } from '../utils/batchUrls';
 import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 import { useLanguage } from '../i18n/LanguageContext';
+import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../constants/app';
 
 const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
 import { SubtitlePicker } from './SubtitlePicker';
@@ -352,7 +353,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         format: format || 'video',
         quality: chosenQuality,
         qualityLabel,
-        codec: codec || 'VP9',
+        codec: codec || DEFAULT_VIDEO_CODEC,
         subtitleLang: playlistSubLang,
         outputSubdir: subdir
       });
@@ -387,7 +388,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       format: format || 'video',
       quality: chosenQuality,
       qualityLabel,
-      codec: codec || 'VP9',
+      codec: codec || DEFAULT_VIDEO_CODEC,
       clipStart,
       clipEnd,
       splitChapters: splitChapters && chapters.length > 1 ? true : undefined,
@@ -616,7 +617,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     urls: batchUrls,
                     format: activeFormat,
                     quality: activeQuality,
-                    codec: codec || 'VP9'
+                    codec: codec || DEFAULT_VIDEO_CODEC
                   });
                   setBatchUrls([]);
                 }}
@@ -660,7 +661,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <div className="relative aspect-video rounded-xl overflow-hidden bg-black/40 border border-white/[0.06] group">
               {!isPlaylist && isPlayingPreview && metadata.id ? (
                 <iframe
-                  src={`https://www.youtube.com/embed/${metadata.id}?autoplay=1`}
+                  src={buildYouTubeEmbedUrl(metadata.id)}
                   title={metadata.title}
                   className="w-full h-full"
                   allow="autoplay; encrypted-media"
@@ -1060,7 +1061,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             cookiesBrowser={cookiesBrowser}
             cookiesFile={cookiesFile}
             defaultQuality={activeQuality}
-            defaultCodec={codec || 'H264'}
+            defaultCodec={codec || DEFAULT_VIDEO_CODEC}
             onClose={() => {
               setShowImportModal(false);
               setImportInitialUrl('');

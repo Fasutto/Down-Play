@@ -24,6 +24,20 @@ fn scrape_semaphore() -> &'static Semaphore {
     SCRAPE_SEMAPHORE.get_or_init(|| Semaphore::new(1))
 }
 
+fn render_bridge_script(template: &str, nonce: &str) -> String {
+    template
+        .replace("__DOWNPLAY_NONCE__", nonce)
+        .replace("__DOWNPLAY_BRIDGE_HOST__", BRIDGE_HOST)
+}
+
+fn provider_error_prefix(source: &str) -> &'static str {
+    match source {
+        "apple" => "APPLE",
+        "spotify" => "SPOTIFY",
+        _ => "AMAZON",
+    }
+}
+
 fn next_nonce(seq: u64) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -361,7 +375,7 @@ fn normalize_scraped_tracks(
     let mut seen = HashSet::new();
 
     for item in raw {
-        if out.len() >= 2000 {
+        if out.len() >= playlist_import::MAX_IMPORTED_TRACKS {
             break;
         }
         let title = decode_html_entities_basic(&item.title);
@@ -454,8 +468,9 @@ pub(crate) fn parse_webview_payload(
     raw_json: &str,
     source: &str,
 ) -> Result<ExternalPlaylist, String> {
-    let payload: ScrapedPayload =
-        serde_json::from_str(raw_json).map_err(|e| format!("ERR_AMAZON_PARSE_FAILED: {e}"))?;
+    let err_prefix = provider_error_prefix(source);
+    let payload: ScrapedPayload = serde_json::from_str(raw_json)
+        .map_err(|e| format!("ERR_{err_prefix}_PARSE_FAILED: {e}"))?;
 
     let title = clean_playlist_title(payload.title.as_deref(), source);
     let cover_url = clean_https_url(payload.cover_url.as_deref());
@@ -876,7 +891,7 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
         const reqUrl = typeof input === "string" ? input : (input && (input.url || input.href)) || String(input || "");
         let reqHeaders = {};
         let directBodyPromise = null;
-        if (API_URL_RE.test(reqUrl) && !reqUrl.includes("downplay-bridge.invalid")) {
+        if (API_URL_RE.test(reqUrl) && !reqUrl.includes("__DOWNPLAY_BRIDGE_HOST__")) {
           try {
             reqHeaders = headersToPlainObject((init && init.headers) || (input && input.headers));
             if (init && typeof init.body === "string") {
@@ -888,7 +903,7 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
         }
 
         const promise = origFetch.apply(this, arguments);
-        if (API_URL_RE.test(reqUrl) && !reqUrl.includes("downplay-bridge.invalid")) {
+        if (API_URL_RE.test(reqUrl) && !reqUrl.includes("__DOWNPLAY_BRIDGE_HOST__")) {
           promise.then((resp) => {
             try {
               if (!resp || typeof resp.clone !== "function") return;
@@ -937,7 +952,7 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
         this.addEventListener("load", () => {
           try {
             const reqUrl = this.__dpUrl || "";
-            if (!API_URL_RE.test(reqUrl) || reqUrl.includes("downplay-bridge.invalid")) return;
+            if (!API_URL_RE.test(reqUrl) || reqUrl.includes("__DOWNPLAY_BRIDGE_HOST__")) return;
             if (this.responseType === "json" && this.response) {
               inspectApiJson(this.response);
             } else if ((!this.responseType || this.responseType === "text") && typeof this.responseText === "string") {
@@ -1337,7 +1352,7 @@ const AMAZON_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
 
     for (let i = 0; i < total; i++) {
       const url =
-        "https://downplay-bridge.invalid/chunk?t=" +
+        "https://__DOWNPLAY_BRIDGE_HOST__/chunk?t=" +
         encodeURIComponent(NONCE) +
         "&i=" +
         i +
@@ -1544,7 +1559,7 @@ const APPLE_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
     sent = true;
     const chunks = chunkUtf16Safe(JSON.stringify(payload), 2200);
     for (let i = 0; i < chunks.length; i++) {
-      const url = "https://downplay-bridge.invalid/chunk?t=" + encodeURIComponent(NONCE)
+      const url = "https://__DOWNPLAY_BRIDGE_HOST__/chunk?t=" + encodeURIComponent(NONCE)
         + "&i=" + i + "&n=" + chunks.length + "&d=" + encodeURIComponent(chunks[i]);
       setTimeout(() => { window.location.href = url; }, i * 25);
     }
@@ -1581,6 +1596,7 @@ async fn run_hidden_scraper_webview<F>(
     app: &AppHandle,
     parsed_url: &ReqwestUrl,
     label_prefix: &str,
+    error_prefix: &str,
     template_script: &str,
     timeout_secs: u64,
     classifier: F,
@@ -1591,14 +1607,14 @@ where
     let _permit = scrape_semaphore()
         .acquire()
         .await
-        .map_err(|_| "ERR_AMAZON_WEBVIEW_INIT".to_string())?;
+        .map_err(|_| format!("ERR_{error_prefix}_WEBVIEW_INIT"))?;
 
-    let target_url =
-        TauriUrl::parse(parsed_url.as_str()).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
+    let target_url = TauriUrl::parse(parsed_url.as_str())
+        .map_err(|_| format!("ERR_{error_prefix}_INVALID_URL"))?;
     let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
     let label = format!("{label_prefix}-{seq}");
     let nonce = next_nonce(seq);
-    let init_script = template_script.replace("__DOWNPLAY_NONCE__", &nonce);
+    let init_script = render_bridge_script(template_script, &nonce);
 
     let (tx, rx) = oneshot::channel::<Result<String, String>>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
@@ -1606,6 +1622,7 @@ where
 
     let nav_tx = Arc::clone(&tx_slot);
     let nav_assembler = Arc::clone(&assembler);
+    let auth_err = format!("ERR_{error_prefix}_AUTH_REQUIRED");
 
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(target_url))
         .visible(false)
@@ -1613,7 +1630,7 @@ where
         .skip_taskbar(true)
         .decorations(false)
         .inner_size(1280.0, 960.0)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .user_agent(playlist_import::BROWSER_USER_AGENT)
         .initialization_script(&init_script)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
@@ -1628,20 +1645,20 @@ where
             }
             NavAction::Allow => true,
             NavAction::AuthRequired => {
-                split_sender(&nav_tx, Err("ERR_AMAZON_AUTH_REQUIRED".to_string()));
+                split_sender(&nav_tx, Err(auth_err.clone()));
                 false
             }
             NavAction::Deny => false,
         })
         .build()
-        .map_err(|e| format!("ERR_AMAZON_WEBVIEW_INIT: {e}"))?;
+        .map_err(|e| format!("ERR_{error_prefix}_WEBVIEW_INIT: {e}"))?;
 
     let guard = WindowCleanupGuard(Some(window));
 
     let raw_json = tokio::time::timeout(Duration::from_secs(timeout_secs), rx)
         .await
-        .map_err(|_| "ERR_AMAZON_TIMEOUT".to_string())?
-        .map_err(|_| "ERR_AMAZON_WEBVIEW_CLOSED".to_string())??;
+        .map_err(|_| format!("ERR_{error_prefix}_TIMEOUT"))?
+        .map_err(|_| format!("ERR_{error_prefix}_WEBVIEW_CLOSED"))??;
 
     drop(guard);
     Ok(raw_json)
@@ -1655,6 +1672,7 @@ pub async fn import_amazon_playlist_via_webview(
         app,
         parsed_url,
         "amazon-import",
+        "AMAZON",
         AMAZON_SCRAPER_INIT_SCRIPT,
         SCRAPE_TIMEOUT_SECS,
         classify_navigation,
@@ -1671,6 +1689,7 @@ pub async fn import_apple_music_via_webview(
         app,
         parsed_url,
         "apple-import",
+        "APPLE",
         APPLE_SCRAPER_INIT_SCRIPT,
         28,
         classify_apple_navigation,
@@ -1798,7 +1817,7 @@ const SPOTIFY_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
     }
     if (chunks.length === 0) chunks.push("{}");
     for (let i = 0; i < chunks.length; i++) {
-      const u = "https://downplay-bridge.invalid/chunk?t=" + encodeURIComponent(NONCE) + "&i=" + i + "&n=" + chunks.length + "&d=" + encodeURIComponent(chunks[i]);
+      const u = "https://__DOWNPLAY_BRIDGE_HOST__/chunk?t=" + encodeURIComponent(NONCE) + "&i=" + i + "&n=" + chunks.length + "&d=" + encodeURIComponent(chunks[i]);
       setTimeout(() => { window.location.href = u; }, i * 25);
     }
   }
@@ -1853,7 +1872,7 @@ const SPOTIFY_LOGIN_WATCHER_SCRIPT: &str = r##"(function() {
     if (!/open\.spotify\.com/i.test(location.hostname)) return;
     if (document.querySelector('[data-testid="tracklist-row"]')) {
       clearInterval(timer);
-      window.location.href = "https://downplay-bridge.invalid/login-ok?t=" + encodeURIComponent(NONCE);
+      window.location.href = "https://__DOWNPLAY_BRIDGE_HOST__/login-ok?t=" + encodeURIComponent(NONCE);
     }
   }, 700);
 })();
@@ -1867,6 +1886,7 @@ pub async fn import_spotify_via_webview(
         app,
         parsed_url,
         "spotify-import",
+        "SPOTIFY",
         SPOTIFY_SCRAPER_INIT_SCRIPT,
         65,
         classify_spotify_navigation,
@@ -1888,10 +1908,10 @@ pub async fn open_spotify_login_window(app: &AppHandle, raw_url: &str) -> Result
         percent_encoding::utf8_percent_encode(parsed.as_str(), percent_encoding::NON_ALPHANUMERIC)
     );
     let target_url =
-        TauriUrl::parse(&login_start).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
+        TauriUrl::parse(&login_start).map_err(|_| "ERR_SPOTIFY_INVALID_URL".to_string())?;
     let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
     let nonce = next_nonce(seq);
-    let watcher = SPOTIFY_LOGIN_WATCHER_SCRIPT.replace("__DOWNPLAY_NONCE__", &nonce);
+    let watcher = render_bridge_script(SPOTIFY_LOGIN_WATCHER_SCRIPT, &nonce);
     let (tx, rx) = oneshot::channel::<bool>();
     let signal: LoginSignal = Arc::new(Mutex::new(Some(tx)));
     let saw_signin = Arc::new(AtomicBool::new(false));
@@ -1904,7 +1924,7 @@ pub async fn open_spotify_login_window(app: &AppHandle, raw_url: &str) -> Result
         .visible(true)
         .focused(true)
         .inner_size(1024.0, 760.0)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .user_agent(playlist_import::BROWSER_USER_AGENT)
         .initialization_script(&watcher)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
@@ -1929,7 +1949,7 @@ pub async fn open_spotify_login_window(app: &AppHandle, raw_url: &str) -> Result
             true
         })
         .build()
-        .map_err(|e| format!("ERR_AMAZON_WEBVIEW_INIT: {e}"))?;
+        .map_err(|e| format!("ERR_SPOTIFY_WEBVIEW_INIT: {e}"))?;
 
     let ev_signal = Arc::clone(&signal);
     let ev_saw = Arc::clone(&saw_signin);
@@ -1958,7 +1978,7 @@ const AMAZON_LOGIN_WATCHER_SCRIPT: &str = r##"(function() {
     if (path.indexOf("/ap/") !== -1 || path.indexOf("/signin") !== -1) return;
     if (document.querySelector('[data-testid="ListItem"], music-image-row, music-text-row')) {
       clearInterval(timer);
-      window.location.href = "https://downplay-bridge.invalid/login-ok?t=" + encodeURIComponent(NONCE);
+      window.location.href = "https://__DOWNPLAY_BRIDGE_HOST__/login-ok?t=" + encodeURIComponent(NONCE);
     }
   }, 700);
 })();
@@ -1986,7 +2006,7 @@ pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<
         TauriUrl::parse(parsed.as_str()).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
     let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
     let nonce = next_nonce(seq);
-    let watcher = AMAZON_LOGIN_WATCHER_SCRIPT.replace("__DOWNPLAY_NONCE__", &nonce);
+    let watcher = render_bridge_script(AMAZON_LOGIN_WATCHER_SCRIPT, &nonce);
     let (tx, rx) = oneshot::channel::<bool>();
     let signal: LoginSignal = Arc::new(Mutex::new(Some(tx)));
     let saw_signin = Arc::new(AtomicBool::new(false));
@@ -1999,7 +2019,7 @@ pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<
         .visible(true)
         .focused(true)
         .inner_size(1024.0, 760.0)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .user_agent(playlist_import::BROWSER_USER_AGENT)
         .initialization_script(&watcher)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)

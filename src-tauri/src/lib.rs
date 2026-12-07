@@ -156,11 +156,8 @@ fn collect_media_from_dir(
             continue;
         }
 
-        let is_video = matches!(ext_lower.as_str(), "mp4" | "mkv" | "webm" | "avi" | "mov");
-        let is_audio = matches!(
-            ext_lower.as_str(),
-            "mp3" | "m4a" | "wav" | "flac" | "aac" | "ogg"
-        );
+        let is_video = media_protocol::is_video_ext(&ext_lower);
+        let is_audio = media_protocol::is_audio_ext(&ext_lower);
         if !is_video && !is_audio {
             continue;
         }

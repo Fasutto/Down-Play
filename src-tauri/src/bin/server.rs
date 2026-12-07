@@ -14,8 +14,9 @@ use app_lib::playlist_import::{
     match_tracks_with_yt_dlp, parse_playlist_text as parse_playlist_text_impl,
 };
 use app_lib::media_protocol::{
-    canonicalize_within_allowed_roots, ensure_and_register_root, is_allowed_media_ext,
-    is_safe_user_dir, mime_type_for, register_existing_root,
+    ALLOWED_ORIGINS, MAX_CHUNK_SIZE, canonicalize_within_allowed_roots, ensure_and_register_root,
+    is_allowed_media_ext, is_audio_ext, is_safe_user_dir, is_video_ext, mime_type_for,
+    register_existing_root,
 };
 use axum::{
     Router,
@@ -45,18 +46,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
 const STREAM_BUF_SIZE: usize = 64 * 1024;
-
-const ALLOWED_LOCAL_ORIGINS: &[&str] = &[
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:4000",
-    "http://127.0.0.1:4000",
-    "http://tauri.localhost",
-    "https://tauri.localhost",
-    "tauri://localhost",
-];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,7 +171,7 @@ fn new_cmd(program: &Path) -> Command {
 
 async fn security_guard(req: Request, next: Next) -> Response {
     if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        if !ALLOWED_LOCAL_ORIGINS.contains(&origin) {
+        if !ALLOWED_ORIGINS.contains(&origin) {
             return (StatusCode::FORBIDDEN, "Forbidden origin").into_response();
         }
     }
@@ -735,8 +725,8 @@ fn scan_server_dir(
             .and_then(|e| e.to_str())
             .map(|e| e.to_lowercase())
             .unwrap_or_default();
-        let is_video = matches!(ext.as_str(), "mp4" | "mkv" | "webm" | "avi" | "mov");
-        let is_audio = matches!(ext.as_str(), "mp3" | "m4a" | "wav" | "flac" | "aac" | "ogg");
+        let is_video = is_video_ext(&ext);
+        let is_audio = is_audio_ext(&ext);
         if !is_video && !is_audio {
             continue;
         }
@@ -1136,7 +1126,7 @@ async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "4000".to_string());
     let addr = format!("{host}:{port}");
 
-    let allowed_origins: Vec<HeaderValue> = ALLOWED_LOCAL_ORIGINS
+    let allowed_origins: Vec<HeaderValue> = ALLOWED_ORIGINS
         .iter()
         .filter_map(|o| o.parse::<HeaderValue>().ok())
         .collect();
