@@ -12,9 +12,13 @@ import {
   Trash2,
   FolderOpen,
   Play,
+  Pause,
   Plus,
   X,
-  RotateCw
+  RotateCw,
+  ChevronsUp,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 
 interface QueueViewProps {
@@ -24,8 +28,13 @@ interface QueueViewProps {
   maxConcurrentDownloads?: number;
   onClearCompleted: () => void;
   onCancelTask: (taskId: string) => void;
+  onPauseTask?: (taskId: string) => void;
+  onResumeTask?: (taskId: string) => void;
   onRetryTask: (taskId: string) => void;
   onRemoveTask: (taskId: string) => void;
+  onMoveTaskToTop?: (taskId: string) => void;
+  onMoveTaskUp?: (taskId: string) => void;
+  onMoveTaskDown?: (taskId: string) => void;
   onOpenLocation: (filePath?: string) => void;
   onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
@@ -38,8 +47,13 @@ export const QueueView: React.FC<QueueViewProps> = ({
   maxConcurrentDownloads = 5,
   onClearCompleted,
   onCancelTask,
+  onPauseTask,
+  onResumeTask,
   onRetryTask,
   onRemoveTask,
+  onMoveTaskToTop,
+  onMoveTaskUp,
+  onMoveTaskDown,
   onOpenLocation,
   onPlayMedia,
   onGoToAnalyzer
@@ -49,17 +63,20 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
   const activeTasks = tasks.filter((t) => t.status === 'downloading');
   const countActive = activeTasks.length;
-  const countPending = tasks.filter((t) => t.status === 'pending').length;
+  const countPending = tasks.filter((t) => t.status === 'pending' || t.status === 'paused').length;
   const countCompleted = tasks.filter((t) => t.status === 'completed').length;
   const countError = tasks.filter((t) => t.status === 'error' || t.status === 'cancelled').length;
 
   const filteredTasks = tasks.filter((t) => {
     if (filter === 'active') return t.status === 'downloading';
-    if (filter === 'pending') return t.status === 'pending';
+    if (filter === 'pending') return t.status === 'pending' || t.status === 'paused';
     if (filter === 'completed') return t.status === 'completed';
     if (filter === 'error') return t.status === 'error' || t.status === 'cancelled';
     return true;
   });
+  const pendingIds = tasks.filter((t) => t.status === 'pending').map((t) => t.id);
+  const firstPendingId = pendingIds[0];
+  const lastPendingId = pendingIds[pendingIds.length - 1];
 
   const fallbackMetrics =
     !queueSpeed || !queueEta ? computeQueueMetrics(activeTasks, countPending) : null;
@@ -230,6 +247,9 @@ export const QueueView: React.FC<QueueViewProps> = ({
                       </>
                     )}
                     {task.status === 'pending' && <span>• {t.queue.waiting}</span>}
+                    {task.status === 'paused' && (
+                      <span className="text-amber-400 font-medium">• {t.queue.pausedStatus}</span>
+                    )}
                     {task.status === 'completed' && (
                       <span className="text-emerald-400 font-medium">• {t.queue.completed}</span>
                     )}
@@ -251,27 +271,87 @@ export const QueueView: React.FC<QueueViewProps> = ({
               </div>
 
               {/* Progreso o acciones */}
-              <div className="flex items-center gap-2.5 sm:w-64 justify-end flex-shrink-0">
-                {(task.status === 'downloading' || task.status === 'pending') && (
+              <div className="flex items-center gap-2 sm:w-80 justify-end flex-shrink-0">
+                {(task.status === 'downloading' || task.status === 'pending' || task.status === 'paused') && (
                   <>
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex justify-between text-[11px] font-mono text-slate-300">
                         <span>
-                          {task.status === 'pending'
-                            ? t.queue.queuedStatus
-                            : task.stage === 'merging'
-                              ? t.queue.mergingStatus
-                              : t.queue.downloadingStatus}
+                          {task.status === 'paused'
+                            ? t.queue.pausedStatus
+                            : task.status === 'pending'
+                              ? t.queue.queuedStatus
+                              : task.stage === 'merging'
+                                ? t.queue.mergingStatus
+                                : t.queue.downloadingStatus}
                         </span>
                         <span>{Math.round(task.progress)}%</span>
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
                         <div
-                          className="h-full bg-rose-500 transition-all duration-300"
+                          className={`h-full transition-all duration-300 ${
+                            task.status === 'paused' ? 'bg-amber-400' : 'bg-rose-500'
+                          }`}
                           style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
                         />
                       </div>
                     </div>
+                    {task.status === 'pending' && pendingIds.length > 1 && onMoveTaskToTop && onMoveTaskUp && onMoveTaskDown && (
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <button
+                          type="button"
+                          disabled={task.id === firstPendingId}
+                          onClick={() => onMoveTaskToTop(task.id)}
+                          title={t.queue.moveToTopTitle}
+                          aria-label={t.queue.moveToTopTitle}
+                          className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                        >
+                          <ChevronsUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={task.id === firstPendingId}
+                          onClick={() => onMoveTaskUp(task.id)}
+                          title={t.queue.moveUpTitle}
+                          aria-label={t.queue.moveUpTitle}
+                          className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                        >
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={task.id === lastPendingId}
+                          onClick={() => onMoveTaskDown(task.id)}
+                          title={t.queue.moveDownTitle}
+                          aria-label={t.queue.moveDownTitle}
+                          className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    {onPauseTask && (task.status === 'pending' || (task.status === 'downloading' && task.stage !== 'merging')) && (
+                      <button
+                        type="button"
+                        onClick={() => onPauseTask(task.id)}
+                        title={t.queue.pauseTitle}
+                        aria-label={t.queue.pauseTitle}
+                        className="p-2 rounded-lg bg-white/[0.05] hover:bg-amber-500/20 border border-white/[0.08] hover:border-amber-500/40 text-slate-300 hover:text-amber-300 transition-colors flex-shrink-0"
+                      >
+                        <Pause className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {onResumeTask && task.status === 'paused' && (
+                      <button
+                        type="button"
+                        onClick={() => onResumeTask(task.id)}
+                        title={t.queue.resumeTitle}
+                        aria-label={t.queue.resumeTitle}
+                        className="p-2 rounded-lg bg-amber-500/15 hover:bg-emerald-500/20 border border-amber-500/30 hover:border-emerald-500/40 text-amber-300 hover:text-emerald-300 transition-colors flex-shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onCancelTask(task.id)}

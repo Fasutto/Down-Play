@@ -99,6 +99,7 @@ struct DownloadRequest {
     output_dir: Option<String>,
     speed_limit: Option<String>,
     embed_metadata: Option<bool>,
+    embed_thumbnails: Option<bool>,
     custom_title: Option<String>,
     sponsor_block: Option<String>,
     cookies_browser: Option<String>,
@@ -411,6 +412,11 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
 
         if req.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".to_string());
+        }
+        if req
+            .embed_thumbnails
+            .unwrap_or_else(|| req.embed_metadata.unwrap_or(false))
+        {
             args.push("--embed-thumbnail".to_string());
             args.push("--convert-thumbnails".to_string());
             args.push("jpg".to_string());

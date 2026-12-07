@@ -69,7 +69,7 @@ export interface DownloadTask {
   splitChapters?: boolean;
   subtitleLang?: string;
   stage?: 'downloading' | 'merging';
-  status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
+  status: 'pending' | 'downloading' | 'paused' | 'completed' | 'error' | 'cancelled';
   progress: number;
   totalSize?: string;
   downloadedSize?: string;

@@ -113,12 +113,18 @@ export interface TranslationSchema {
     completed: string;
     downloadErrorFallback: string;
     queuedStatus: string;
+    pausedStatus: string;
     downloadingStatus: string;
     mergingStatus: string;
     cancelledStatus: string;
     cancelTitle: string;
+    pauseTitle: string;
+    resumeTitle: string;
     retryTitle: string;
     removeTitle: string;
+    moveToTopTitle: string;
+    moveUpTitle: string;
+    moveDownTitle: string;
   };
   library: {
     searchPlaceholder: string;
@@ -498,12 +504,18 @@ export const translations: Record<Language, TranslationSchema> = {
       completed: 'Completado',
       downloadErrorFallback: 'Error al descargar',
       queuedStatus: 'En cola',
+      pausedStatus: 'Pausado',
       downloadingStatus: 'Descargando',
       mergingStatus: 'Procesando...',
       cancelledStatus: 'Cancelado',
       cancelTitle: 'Cancelar descarga',
+      pauseTitle: 'Pausar descarga',
+      resumeTitle: 'Reanudar descarga',
       retryTitle: 'Reintentar descarga',
       removeTitle: 'Quitar de la lista',
+      moveToTopTitle: 'Mover al inicio de espera',
+      moveUpTitle: 'Subir en la cola',
+      moveDownTitle: 'Bajar en la cola',
     },
     library: {
       searchPlaceholder: 'Buscar en tu biblioteca...',
@@ -893,12 +905,18 @@ export const translations: Record<Language, TranslationSchema> = {
       completed: 'Completed',
       downloadErrorFallback: 'Download error',
       queuedStatus: 'Queued',
+      pausedStatus: 'Paused',
       downloadingStatus: 'Downloading',
       mergingStatus: 'Merging...',
       cancelledStatus: 'Cancelled',
       cancelTitle: 'Cancel download',
+      pauseTitle: 'Pause download',
+      resumeTitle: 'Resume download',
       retryTitle: 'Retry download',
       removeTitle: 'Remove from list',
+      moveToTopTitle: 'Move to top of queue',
+      moveUpTitle: 'Move up',
+      moveDownTitle: 'Move down',
     },
     library: {
       searchPlaceholder: 'Search your library...',

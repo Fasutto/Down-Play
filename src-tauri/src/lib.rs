@@ -64,6 +64,11 @@ async fn cancel_download(task_id: String) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+fn pause_download(task_id: String) -> bool {
+    downloader::pause_download_task(&task_id)
+}
+
+#[tauri::command]
 async fn get_engine_status(app: AppHandle) -> Result<EngineStatus, String> {
     Ok(downloader::get_engine_status(&app).await)
 }
@@ -820,6 +825,7 @@ pub fn run() {
             get_video_info,
             start_download,
             cancel_download,
+            pause_download,
             get_engine_status,
             get_default_dir,
             scan_library_folder,

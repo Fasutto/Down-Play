@@ -2869,6 +2869,7 @@ export function ytDownloaderApiPlugin(): Plugin {
               outputDir,
               speedLimit,
               embedMetadata,
+              embedThumbnails,
               customTitle,
               sponsorBlock,
               cookiesBrowser,
@@ -2987,7 +2988,10 @@ export function ytDownloaderApiPlugin(): Plugin {
             }
 
             if (embedMetadata) {
-              args.push('--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg', '--ppa', 'ThumbnailsConvertor+ffmpeg_o:-q:v 2');
+              args.push('--embed-metadata');
+            }
+            if (embedThumbnails ?? embedMetadata) {
+              args.push('--embed-thumbnail', '--convert-thumbnails', 'jpg', '--ppa', 'ThumbnailsConvertor+ffmpeg_o:-q:v 2');
             }
 
             if (format === 'audio') {

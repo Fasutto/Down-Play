@@ -307,7 +307,7 @@ export const App: React.FC = () => {
     });
     setTasks((prev) =>
       prev.map((t) =>
-        t.id === payload.taskId && t.status !== 'cancelled'
+        t.id === payload.taskId && t.status !== 'cancelled' && t.status !== 'paused'
           ? {
               ...t,
               progress: payload.progress,
@@ -420,7 +420,7 @@ export const App: React.FC = () => {
         emaTrackerRef.current.remove(taskId);
         setTasks((prev) =>
           prev.map((t) =>
-            t.id === taskId && t.status !== 'cancelled'
+            t.id === taskId && t.status !== 'cancelled' && t.status !== 'paused'
               ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
               : t
           )
@@ -435,6 +435,17 @@ export const App: React.FC = () => {
           prev.map((t) =>
             t.id === taskId
               ? { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined }
+              : t
+          )
+        );
+      },
+      onPaused: ({ taskId }) => {
+        runningTaskIdsRef.current.delete(taskId);
+        emaTrackerRef.current.remove(taskId);
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId && t.status !== 'cancelled'
+              ? { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined }
               : t
           )
         );
@@ -530,7 +541,7 @@ export const App: React.FC = () => {
           emaTrackerRef.current.remove(task.id);
           setTasks((prev) =>
             prev.map((t) =>
-              t.id === task.id && t.status !== 'cancelled'
+              t.id === task.id && t.status !== 'cancelled' && t.status !== 'paused'
                 ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
                 : t
             )
@@ -549,13 +560,24 @@ export const App: React.FC = () => {
                 : t
             )
           );
+        },
+        () => {
+          runningTaskIdsRef.current.delete(task.id);
+          emaTrackerRef.current.remove(task.id);
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id && t.status !== 'cancelled'
+                ? { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined }
+                : t
+            )
+          );
         }
       );
     } catch (err: unknown) {
       runningTaskIdsRef.current.delete(task.id);
       emaTrackerRef.current.remove(task.id);
       const current = tasksRef.current.find((t) => t.id === task.id);
-      if (current?.status === 'cancelled') return;
+      if (current?.status === 'cancelled' || current?.status === 'paused') return;
       const liveT = translations[settingsRef.current.language || 'es'];
       const msg = extractErrorMessage(err, liveT.app.downloadStartError);
       setTasks((prev) =>
@@ -731,6 +753,35 @@ export const App: React.FC = () => {
       )
     );
     PlatformService.cancelDownload(taskId).catch(() => {});
+  }, []);
+
+  const handlePauseTask = useCallback((taskId: string) => {
+    const existing = tasksRef.current.find((t) => t.id === taskId);
+    if (!existing || (existing.status !== 'downloading' && existing.status !== 'pending')) return;
+    runningTaskIdsRef.current.delete(taskId);
+    emaTrackerRef.current.remove(taskId);
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined }
+          : t
+      )
+    );
+    if (existing.status === 'downloading') {
+      PlatformService.pauseDownload(taskId).catch(() => {});
+    }
+  }, []);
+
+  const handleResumeTask = useCallback((taskId: string) => {
+    runningTaskIdsRef.current.delete(taskId);
+    emaTrackerRef.current.remove(taskId);
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId && t.status === 'paused'
+          ? { ...t, status: 'pending', error: undefined, stage: undefined, speed: undefined, eta: undefined }
+          : t
+      )
+    );
   }, []);
 
   const handleRetryTask = useCallback((taskId: string) => {
@@ -1004,6 +1055,8 @@ export const App: React.FC = () => {
                   maxConcurrentDownloads={settings.maxConcurrentDownloads}
                   onClearCompleted={handleClearCompleted}
                   onCancelTask={handleCancelTask}
+                  onPauseTask={handlePauseTask}
+                  onResumeTask={handleResumeTask}
                   onRetryTask={handleRetryTask}
                   onRemoveTask={handleRemoveTask}
                   onOpenLocation={handleOpenLocation}

@@ -72,6 +72,7 @@ pub struct DownloadOptions {
     pub codec: Option<String>,
     pub speed_limit: Option<String>,
     pub embed_metadata: Option<bool>,
+    pub embed_thumbnails: Option<bool>,
     pub custom_title: Option<String>,
     pub title: Option<String>,
     pub sponsor_block: Option<String>,
@@ -119,6 +120,12 @@ pub struct DownloadCancelledPayload {
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct DownloadPausedPayload {
+    pub task_id: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
     pub yt_dlp_version: Option<String>,
     pub ffmpeg_ready: bool,
@@ -127,6 +134,7 @@ pub struct EngineStatus {
 static YT_DLP_LOCK: OnceLock<Arc<AsyncRwLock<()>>> = OnceLock::new();
 static ACTIVE_PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
 static CANCELLED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static PAUSED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 pub fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
     YT_DLP_LOCK.get_or_init(|| Arc::new(AsyncRwLock::new(())))
@@ -138,6 +146,10 @@ fn active_pids() -> &'static Mutex<HashMap<String, u32>> {
 
 fn cancelled_tasks() -> &'static Mutex<HashSet<String>> {
     CANCELLED_TASKS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn paused_tasks() -> &'static Mutex<HashSet<String>> {
+    PAUSED_TASKS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 pub fn sanitize_filename(name: &str) -> Option<String> {
@@ -183,7 +195,26 @@ pub fn kill_process_tree(pid: u32) {
 }
 
 pub fn cancel_download_task(task_id: &str) -> bool {
+    if let Ok(mut paused) = paused_tasks().lock() {
+        paused.remove(task_id);
+    }
     if let Ok(mut set) = cancelled_tasks().lock() {
+        set.insert(task_id.to_string());
+    }
+    let pid_opt = active_pids()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(task_id));
+    if let Some(pid) = pid_opt {
+        kill_process_tree(pid);
+        true
+    } else {
+        false
+    }
+}
+
+pub fn pause_download_task(task_id: &str) -> bool {
+    if let Ok(mut set) = paused_tasks().lock() {
         set.insert(task_id.to_string());
     }
     let pid_opt = active_pids()
@@ -1479,6 +1510,12 @@ fn resolve_unique_output_template(
 
 /// Spawns `yt-dlp` in the background and streams progress/completion/error events to the frontend.
 pub fn start_download(app: AppHandle, options: DownloadOptions) {
+    if let Ok(mut paused) = paused_tasks().lock() {
+        paused.remove(&options.task_id);
+    }
+    if let Ok(mut cancelled) = cancelled_tasks().lock() {
+        cancelled.remove(&options.task_id);
+    }
     tauri::async_runtime::spawn(async move {
         let clean_url = match validate_http_url(&options.url) {
             Ok(u) => u,
@@ -1606,6 +1643,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
         let mut args: Vec<String> = vec![
             "--no-warnings".into(),
+            "--continue".into(),
             "--newline".into(),
             "--progress".into(),
             "--progress-delta".into(),
@@ -1676,6 +1714,11 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
         if options.embed_metadata.unwrap_or(false) {
             args.push("--embed-metadata".into());
+        }
+        if options
+            .embed_thumbnails
+            .unwrap_or_else(|| options.embed_metadata.unwrap_or(false))
+        {
             args.push("--embed-thumbnail".into());
             args.push("--convert-thumbnails".into());
             args.push("jpg".into());
@@ -1761,6 +1804,17 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 );
                 return None;
             }
+            if paused_tasks()
+                .lock()
+                .map(|mut set| set.remove(&task_id))
+                .unwrap_or(false)
+            {
+                let _ = app_clone.emit(
+                    "download-paused",
+                    DownloadPausedPayload { task_id },
+                );
+                return None;
+            }
 
             let mut current_args = args;
             let mut used_cookies = has_browser_cookies;
@@ -1775,6 +1829,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     let _ = app_clone.emit(
                         "download-cancelled",
                         DownloadCancelledPayload { task_id },
+                    );
+                    return None;
+                }
+                if attempt == 1
+                    && paused_tasks()
+                        .lock()
+                        .map(|mut set| set.remove(&task_id))
+                        .unwrap_or(false)
+                {
+                    let _ = app_clone.emit(
+                        "download-paused",
+                        DownloadPausedPayload { task_id },
                     );
                     return None;
                 }
@@ -1807,6 +1873,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     .lock()
                     .map(|set| set.contains(&task_id))
                     .unwrap_or(false)
+                    || paused_tasks()
+                        .lock()
+                        .map(|set| set.contains(&task_id))
+                        .unwrap_or(false)
                 {
                     kill_process_tree(pid);
                 }
@@ -1914,6 +1984,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     .lock()
                     .map(|mut set| set.remove(&task_id))
                     .unwrap_or(false);
+                let was_paused = paused_tasks()
+                    .lock()
+                    .map(|mut set| set.remove(&task_id))
+                    .unwrap_or(false);
                 let stderr_text = stderr_handle.join().unwrap_or_default();
 
                 if was_cancelled {
@@ -1924,6 +1998,14 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     let _ = app_clone.emit(
                         "download-cancelled",
                         DownloadCancelledPayload { task_id },
+                    );
+                    return None;
+                }
+
+                if was_paused {
+                    let _ = app_clone.emit(
+                        "download-paused",
+                        DownloadPausedPayload { task_id },
                     );
                     return None;
                 }

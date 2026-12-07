@@ -100,6 +100,7 @@ export interface LibraryScanItem {
 }
 
 const webAbortControllers = new Map<string, AbortController>();
+const webPausedTaskIds = new Set<string>();
 
 function resolveSafeServerBase(serverUrl?: string): string {
   if (!serverUrl || serverUrl === 'http://localhost:4000') return '';
@@ -128,6 +129,7 @@ export class PlatformService {
     onComplete: (data: { taskId: string; filePath: string; isMusic?: boolean }) => void;
     onError: (data: { taskId: string; error: string }) => void;
     onCancelled?: (data: { taskId: string }) => void;
+    onPaused?: (data: { taskId: string }) => void;
   }): () => void {
     if (isTauri()) {
       const unlistenPromises = [
@@ -142,6 +144,9 @@ export class PlatformService {
         ),
         listen<{ taskId: string }>('download-cancelled', (e) =>
           handlers.onCancelled?.(e.payload)
+        ),
+        listen<{ taskId: string }>('download-paused', (e) =>
+          handlers.onPaused?.(e.payload)
         )
       ];
       return () => {
@@ -192,6 +197,20 @@ export class PlatformService {
       await invoke('cancel_download', { taskId }).catch(() => {});
       return;
     }
+    webPausedTaskIds.delete(taskId);
+    const controller = webAbortControllers.get(taskId);
+    if (controller) {
+      controller.abort();
+      webAbortControllers.delete(taskId);
+    }
+  }
+
+  public static async pauseDownload(taskId: string): Promise<void> {
+    if (isTauri()) {
+      await invoke('pause_download', { taskId }).catch(() => {});
+      return;
+    }
+    webPausedTaskIds.add(taskId);
     const controller = webAbortControllers.get(taskId);
     if (controller) {
       controller.abort();
@@ -279,7 +298,8 @@ export class PlatformService {
       cookiesBrowser?: string;
       cookiesFile?: string;
     },
-    onCancelled?: () => void
+    onCancelled?: () => void,
+    onPaused?: () => void
   ): Promise<void> {
     if (this.getPlatform() === 'tauri') {
       await invoke('start_download', {
@@ -388,12 +408,17 @@ export class PlatformService {
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') {
-        if (onCancelled) onCancelled();
+        if (webPausedTaskIds.delete(task.id)) {
+          if (onPaused) onPaused();
+        } else if (onCancelled) {
+          onCancelled();
+        }
         return;
       }
       throw err;
     } finally {
       webAbortControllers.delete(task.id);
+      webPausedTaskIds.delete(task.id);
     }
   }
 

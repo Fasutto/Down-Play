@@ -4,6 +4,17 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.7.1]` — `chang_dev` Branch
+
+### Added
+- **Download Pause & Resume**: Added `pause_download` (`downloader.rs` / `lib.rs`) preserving `.part` / `.ytdl` files with `--continue`, `paused` task status, and **Pause** / **Resume** controls on downloading, waiting, and paused rows in `QueueView`.
+- **Queue priority reordering**: Added **Move to top**, **Move up**, and **Move down** actions on waiting tasks (`src/utils/queueOrder.ts` + `QueueView`).
+
+### Fixed
+- **Thumbnail embedding toggle (`embedThumbnails`)**: Decoupled `embedThumbnails` from `embedMetadata` end-to-end across `PlatformService`, `downloader.rs`, `bin/server.rs`, and `devApiMiddleware.ts`.
+
+---
+
 ## `[1.7.0]` — `chang_dev` Branch
 
 ### Added
