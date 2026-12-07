@@ -2964,7 +2964,16 @@ export function ytDownloaderApiPlugin(): Plugin {
               args.push('--cookies-from-browser', validCookiesBrowser);
             }
 
-            const validSponsorBlock = validateSponsorBlockMode(sponsorBlock);
+            const hasClipRange =
+              !splitChapters &&
+              typeof clipStart === 'number' &&
+              typeof clipEnd === 'number' &&
+              Number.isFinite(clipStart) &&
+              Number.isFinite(clipEnd) &&
+              clipStart >= 0 &&
+              clipEnd > clipStart;
+
+            const validSponsorBlock = hasClipRange ? null : validateSponsorBlockMode(sponsorBlock);
             if (validSponsorBlock) {
               args.push('--sponsorblock-remove', validSponsorBlock);
             }
@@ -2972,14 +2981,7 @@ export function ytDownloaderApiPlugin(): Plugin {
             if (splitChapters) {
               const chapterTpl = path.join(targetDir, '%(section_number)02d - %(section_title)s.%(ext)s');
               args.push('--split-chapters', '-o', `chapter:${chapterTpl}`);
-            } else if (
-              typeof clipStart === 'number' &&
-              typeof clipEnd === 'number' &&
-              Number.isFinite(clipStart) &&
-              Number.isFinite(clipEnd) &&
-              clipStart >= 0 &&
-              clipEnd > clipStart
-            ) {
+            } else if (hasClipRange) {
               const fmt = (n: number) => Number(n.toFixed(3)).toString();
               args.push('--download-sections', `*${fmt(clipStart)}-${fmt(clipEnd)}`, '--force-keyframes-at-cuts');
             }

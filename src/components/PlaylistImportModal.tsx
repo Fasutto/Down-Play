@@ -22,6 +22,7 @@ import { sanitizeFolderName } from '../utils/playlist';
 import { useLanguage } from '../i18n/LanguageContext';
 import { TitleTooltip } from './TitleTooltip';
 import { SubtitlePicker } from './SubtitlePicker';
+import { extractRawErrorMessage, localizeImportError } from '../utils/importErrors';
 
 interface PlaylistImportModalProps {
   isOpen: boolean;
@@ -59,7 +60,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   spotifyClientId,
   spotifyClientSecret,
   defaultQuality = 'best',
-  defaultCodec = 'H264',
+  defaultCodec = 'VP9',
   onClose,
   onConfirmDownload
 }) => {
@@ -85,6 +86,8 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const activeSessionRef = useRef<string>('');
   const abortRef = useRef<AbortController | null>(null);
   const userCancelledRef = useRef<boolean>(false);
+  const loadRequestIdRef = useRef(0);
+  const inFlightUrlRef = useRef<string | null>(null);
 
   const stopActiveMatching = useCallback((byUser = true) => {
     if (byUser) {
@@ -180,7 +183,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         }
       } catch (err: any) {
         if (err?.name !== 'AbortError') {
-          setSourceError(err?.message || 'Error matching tracks');
+          setSourceError(extractRawErrorMessage(err, 'ERR_GENERIC_MATCH'));
         }
       } finally {
         if (activeSessionRef.current === sessionId) {
@@ -197,6 +200,9 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     async (targetUrl: string) => {
       const clean = targetUrl.trim();
       if (!clean) return;
+      if (inFlightUrlRef.current === clean) return;
+      const reqId = ++loadRequestIdRef.current;
+      inFlightUrlRef.current = clean;
       setLoadingSource(true);
       setSourceError(null);
       try {
@@ -204,13 +210,18 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           clientId: spotifyClientId,
           clientSecret: spotifyClientSecret
         });
+        if (loadRequestIdRef.current !== reqId) return;
         setPlaylist(loaded);
         setFolderName(sanitizeFolderName(loaded.title));
         runMatching(loaded, matchMode);
       } catch (err: any) {
-        setSourceError(err?.message || 'Error importing playlist');
+        if (loadRequestIdRef.current !== reqId) return;
+        setSourceError(extractRawErrorMessage(err, 'ERR_GENERIC_IMPORT'));
       } finally {
-        setLoadingSource(false);
+        if (loadRequestIdRef.current === reqId) {
+          inFlightUrlRef.current = null;
+          setLoadingSource(false);
+        }
       }
     },
     [matchMode, runMatching, spotifyClientId, spotifyClientSecret]
@@ -218,6 +229,8 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      loadRequestIdRef.current++;
+      inFlightUrlRef.current = null;
       stopActiveMatching(true);
       return;
     }
@@ -259,7 +272,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       setFolderName(sanitizeFolderName(loaded.title));
       runMatching(loaded, matchMode);
     } catch (err: any) {
-      setSourceError(err?.message || 'Error parsing tracks');
+      setSourceError(extractRawErrorMessage(err, 'ERR_GENERIC_PARSE'));
     } finally {
       setLoadingSource(false);
     }
@@ -495,7 +508,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               {sourceError && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                  <span>{sourceError}</span>
+                  <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericImport)}</span>
                 </div>
               )}
             </div>
@@ -590,7 +603,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
               {sourceError && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
-                  <span>{sourceError}</span>
+                  <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericMatch)}</span>
                   <button
                     type="button"
                     onClick={() => runMatching(playlist, matchMode)}
@@ -606,7 +619,11 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div className="flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
-                    <span>{t.importModal.truncatedBanner}</span>
+                    <span>
+                      {playlist.source !== 'spotify' && playlist.totalTracksHint
+                        ? t.importModal.truncatedBannerPartial(playlist.tracks.length, playlist.totalTracksHint)
+                        : t.importModal.truncatedBanner}
+                    </span>
                   </div>
                   <button
                     type="button"

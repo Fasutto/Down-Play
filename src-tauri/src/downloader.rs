@@ -853,6 +853,10 @@ pub fn format_download_section(start: f64, end: f64) -> Option<String> {
     ))
 }
 
+pub fn should_apply_sponsorblock(clip_section: Option<&str>) -> bool {
+    clip_section.is_none()
+}
+
 /// Validates a SponsorBlock preset against a strict allowlist.
 pub fn validate_sponsorblock_mode(mode: &str) -> Option<&'static str> {
     match mode.trim().to_ascii_lowercase().as_str() {
@@ -1621,13 +1625,23 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         ];
         append_cookie_args(&mut args, valid_cookies_file.as_deref(), valid_cookies_browser);
         append_js_runtime_args(&mut args);
-        if let Some(sb_cats) = options
-            .sponsor_block
-            .as_deref()
-            .and_then(validate_sponsorblock_mode)
-        {
-            args.push("--sponsorblock-remove".into());
-            args.push(sb_cats.into());
+        let clip_section = if !options.split_chapters.unwrap_or(false) {
+            match (options.clip_start, options.clip_end) {
+                (Some(cs), Some(ce)) => format_download_section(cs, ce),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if should_apply_sponsorblock(clip_section.as_deref()) {
+            if let Some(sb_cats) = options
+                .sponsor_block
+                .as_deref()
+                .and_then(validate_sponsorblock_mode)
+            {
+                args.push("--sponsorblock-remove".into());
+                args.push(sb_cats.into());
+            }
         }
         args.extend([
             "--trim-filenames".into(),
@@ -1644,12 +1658,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             args.push("--split-chapters".into());
             args.push("-o".into());
             args.push(format!("chapter:{chapter_tpl}"));
-        } else if let (Some(cs), Some(ce)) = (options.clip_start, options.clip_end) {
-            if let Some(section) = format_download_section(cs, ce) {
-                args.push("--download-sections".into());
-                args.push(section);
-                args.push("--force-keyframes-at-cuts".into());
-            }
+        } else if let Some(section) = clip_section {
+            args.push("--download-sections".into());
+            args.push(section);
+            args.push("--force-keyframes-at-cuts".into());
         }
 
         if let Some(ffmpeg_path) = ffmpeg {
@@ -2333,6 +2345,8 @@ mod tests {
         assert_eq!(format_download_section(12.5, 45.25), Some("*12.5-45.25".to_string()));
         assert_eq!(format_download_section(90.0, 90.0), None);
         assert_eq!(format_download_section(-5.0, 20.0), None);
+        assert!(should_apply_sponsorblock(None));
+        assert!(!should_apply_sponsorblock(Some("*30-60")));
     }
 
     #[test]

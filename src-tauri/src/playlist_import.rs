@@ -97,6 +97,11 @@ pub struct MatchProgressPayload {
     pub item: MatchedTrack,
 }
 
+pub fn is_amazon_music_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    AMAZON_MUSIC_HOSTS.contains(&lower.as_str())
+}
+
 pub fn is_allowed_import_host(host: &str) -> bool {
     let lower = host.trim().to_ascii_lowercase();
     lower == "open.spotify.com"
@@ -104,33 +109,30 @@ pub fn is_allowed_import_host(host: &str) -> bool {
         || lower == "deezer.com"
         || lower == "www.deezer.com"
         || lower == "api.deezer.com"
-        || AMAZON_MUSIC_HOSTS.contains(&lower.as_str())
+        || is_amazon_music_host(&lower)
 }
 
 pub fn validate_external_playlist_url(raw: &str) -> Result<(&'static str, Url), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("La URL de la lista no puede estar vacía.".to_string());
+        return Err("ERR_IMPORT_URL_EMPTY".to_string());
     }
-    let parsed = Url::parse(trimmed).map_err(|_| "URL inválida.".to_string())?;
+    let parsed = Url::parse(trimmed).map_err(|_| "ERR_IMPORT_URL_INVALID".to_string())?;
     if parsed.scheme() != "https" {
-        return Err("Solo se permiten enlaces HTTPS seguros.".to_string());
+        return Err("ERR_IMPORT_URL_HTTPS_ONLY".to_string());
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("La URL no puede incluir credenciales.".to_string());
+        return Err("ERR_IMPORT_URL_CREDENTIALS".to_string());
     }
     let host = parsed
         .host_str()
-        .ok_or_else(|| "Host faltante en la URL.".to_string())?
+        .ok_or_else(|| "ERR_IMPORT_URL_INVALID".to_string())?
         .to_ascii_lowercase();
     if host.parse::<IpAddr>().is_ok() || host == "localhost" {
-        return Err("No se permiten direcciones IP ni hosts locales.".to_string());
+        return Err("ERR_IMPORT_URL_LOCAL_BLOCKED".to_string());
     }
     if !is_allowed_import_host(&host) {
-        return Err(
-            "Fuente no soportada. Usa enlaces públicos de Spotify, Amazon Music, Apple Music o Deezer."
-                .to_string(),
-        );
+        return Err("ERR_IMPORT_UNSUPPORTED_SOURCE".to_string());
     }
 
     let path = parsed.path().to_ascii_lowercase();
@@ -138,28 +140,28 @@ pub fn validate_external_playlist_url(raw: &str) -> Result<(&'static str, Url), 
         if path.contains("/playlist/") || path.contains("/album/") {
             return Ok(("spotify", parsed));
         }
-        return Err("El enlace de Spotify debe apuntar a una playlist o álbum público.".to_string());
+        return Err("ERR_IMPORT_SPOTIFY_PATH".to_string());
     }
     if AMAZON_MUSIC_HOSTS.contains(&host.as_str()) {
         if path.contains("/playlists/") || path.contains("/user-playlists/") || path.contains("/albums/") {
             return Ok(("amazon", parsed));
         }
-        return Err("El enlace de Amazon Music debe apuntar a una playlist o álbum público.".to_string());
+        return Err("ERR_IMPORT_AMAZON_PATH".to_string());
     }
     if host == "music.apple.com" {
         if path.contains("/playlist/") || path.contains("/album/") {
             return Ok(("apple", parsed));
         }
-        return Err("El enlace de Apple Music debe apuntar a una playlist o álbum público.".to_string());
+        return Err("ERR_IMPORT_APPLE_PATH".to_string());
     }
     if host == "deezer.com" || host == "www.deezer.com" || host == "api.deezer.com" {
         if path.contains("/playlist/") || path.contains("/album/") {
             return Ok(("deezer", parsed));
         }
-        return Err("El enlace de Deezer debe apuntar a una playlist o álbum público.".to_string());
+        return Err("ERR_IMPORT_DEEZER_PATH".to_string());
     }
 
-    Err("Fuente no soportada.".to_string())
+    Err("ERR_IMPORT_UNSUPPORTED_SOURCE".to_string())
 }
 
 fn ssrf_safe_client() -> Result<Client, String> {
@@ -204,7 +206,7 @@ fn extract_kind_and_id(path: &str, allowed_kinds: &[&str]) -> Option<(String, St
     None
 }
 
-fn decode_html_entities_basic(raw: &str) -> String {
+pub(crate) fn decode_html_entities_basic(raw: &str) -> String {
     raw.replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
@@ -228,7 +230,7 @@ fn parse_iso8601_duration(raw: &str) -> Option<f64> {
     if total > 0.0 { Some(total) } else { None }
 }
 
-fn parse_clock_duration(raw: &str) -> Option<f64> {
+pub(crate) fn parse_clock_duration(raw: &str) -> Option<f64> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -298,7 +300,7 @@ pub fn parse_spotify_embed_html(html: &str) -> Result<ExternalPlaylist, String> 
     let next_data = blocks
         .into_iter()
         .next()
-        .ok_or_else(|| "No se pudo leer los datos públicos de la lista de Spotify.".to_string())?;
+        .ok_or_else(|| "ERR_SPOTIFY_PRIVATE_OR_EMPTY".to_string())?;
 
     let entity = &next_data["props"]["pageProps"]["state"]["data"]["entity"];
     let title = entity["name"]
@@ -318,7 +320,7 @@ pub fn parse_spotify_embed_html(html: &str) -> Result<ExternalPlaylist, String> 
 
     let track_list = entity["trackList"]
         .as_array()
-        .ok_or_else(|| "La lista de Spotify no contiene pistas visibles (puede ser privada).".to_string())?;
+        .ok_or_else(|| "ERR_SPOTIFY_PRIVATE_OR_EMPTY".to_string())?;
 
     let tracks: Vec<ImportedTrack> = track_list
         .iter()
@@ -347,7 +349,7 @@ pub fn parse_spotify_embed_html(html: &str) -> Result<ExternalPlaylist, String> 
         .collect();
 
     if tracks.is_empty() {
-        return Err("La lista de Spotify está vacía o requiere iniciar sesión.".to_string());
+        return Err("ERR_SPOTIFY_PRIVATE_OR_EMPTY".to_string());
     }
 
     let truncated = if tracks.len() >= 100 {
@@ -445,7 +447,7 @@ pub fn parse_deezer_playlist_json(raw: &serde_json::Value) -> Result<ExternalPla
 
     let data_arr = raw["tracks"]["data"]
         .as_array()
-        .ok_or_else(|| "La lista pública de Deezer no contiene pistas visibles.".to_string())?;
+        .ok_or_else(|| "ERR_DEEZER_EMPTY".to_string())?;
 
     let tracks: Vec<ImportedTrack> = data_arr
         .iter()
@@ -479,7 +481,7 @@ pub fn parse_deezer_playlist_json(raw: &serde_json::Value) -> Result<ExternalPla
         .collect();
 
     if tracks.is_empty() {
-        return Err("La lista de Deezer está vacía.".to_string());
+        return Err("ERR_DEEZER_EMPTY".to_string());
     }
 
     Ok(ExternalPlaylist {
@@ -687,7 +689,7 @@ pub fn parse_apple_music_html(html: &str) -> Result<ExternalPlaylist, String> {
             });
         }
     }
-    Err("No se encontraron pistas públicas en la página de Apple Music.".to_string())
+    Err("ERR_APPLE_EMPTY".to_string())
 }
 
 pub fn parse_amazon_music_html(html: &str) -> Result<ExternalPlaylist, String> {
@@ -744,10 +746,7 @@ pub fn parse_amazon_music_html(html: &str) -> Result<ExternalPlaylist, String> {
         }
     }
 
-    Err(
-        "Amazon Music bloqueó o ocultó los metadatos de esta lista (requiere sesión o verificación). Como alternativa rápida, exporta la lista a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto."
-            .to_string(),
-    )
+    Err("ERR_AMAZON_EMPTY_PLAYLIST".to_string())
 }
 
 fn parse_csv_row(line: &str, delim: char) -> Vec<String> {
@@ -787,7 +786,7 @@ pub fn parse_playlist_text(
 ) -> Result<ExternalPlaylist, String> {
     let clean = content.trim_start_matches('\u{feff}');
     if clean.trim().is_empty() {
-        return Err("El archivo o texto de la lista está vacío.".to_string());
+        return Err("ERR_TEXT_EMPTY".to_string());
     }
 
     let hint_lower = filename_hint.unwrap_or_default().to_ascii_lowercase();
@@ -970,7 +969,7 @@ pub fn parse_playlist_text(
     }
 
     if tracks.is_empty() {
-        return Err("No se pudieron extraer canciones del texto proporcionado.".to_string());
+        return Err("ERR_TEXT_NO_TRACKS".to_string());
     }
 
     Ok(ExternalPlaylist {

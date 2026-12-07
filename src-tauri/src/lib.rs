@@ -1,3 +1,4 @@
+pub mod amazon_webview;
 pub mod downloader;
 pub mod lyrics;
 pub mod media_protocol;
@@ -639,10 +640,15 @@ async fn fetch_lyrics_for_file(
 
 #[tauri::command]
 async fn import_external_playlist(
+    app: AppHandle,
     url: String,
     spotify_client_id: Option<String>,
     spotify_client_secret: Option<String>,
 ) -> Result<playlist_import::ExternalPlaylist, String> {
+    let (source, parsed) = playlist_import::validate_external_playlist_url(&url)?;
+    if source == "amazon" {
+        return amazon_webview::import_amazon_playlist_via_webview(&app, &parsed).await;
+    }
     playlist_import::import_external_playlist_url(
         &url,
         spotify_client_id.as_deref(),

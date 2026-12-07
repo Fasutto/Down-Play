@@ -361,6 +361,15 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             template.to_string_lossy().to_string(),
         ]);
 
+        let clip_section = if !req.split_chapters.unwrap_or(false) {
+            match (req.clip_start, req.clip_end) {
+                (Some(cs), Some(ce)) => format_download_section(cs, ce),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
         if req.split_chapters.unwrap_or(false) {
             let chapter_tpl = Path::new(&target_dir)
                 .join("%(section_number)02d - %(section_title)s.%(ext)s")
@@ -369,12 +378,10 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
             args.push("--split-chapters".to_string());
             args.push("-o".to_string());
             args.push(format!("chapter:{chapter_tpl}"));
-        } else if let (Some(cs), Some(ce)) = (req.clip_start, req.clip_end) {
-            if let Some(section) = format_download_section(cs, ce) {
-                args.push("--download-sections".to_string());
-                args.push(section);
-                args.push("--force-keyframes-at-cuts".to_string());
-            }
+        } else if let Some(ref section) = clip_section {
+            args.push("--download-sections".to_string());
+            args.push(section.clone());
+            args.push("--force-keyframes-at-cuts".to_string());
         }
 
         if let Some(ffmpeg_path) = ffmpeg {
@@ -391,13 +398,15 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
         append_cookie_args(&mut args, valid_cookies_file.as_deref(), req.cookies_browser.as_deref());
         append_js_runtime_args(&mut args);
 
-        if let Some(sb_cats) = req
-            .sponsor_block
-            .as_deref()
-            .and_then(validate_sponsorblock_mode)
-        {
-            args.push("--sponsorblock-remove".to_string());
-            args.push(sb_cats.to_string());
+        if app_lib::downloader::should_apply_sponsorblock(clip_section.as_deref()) {
+            if let Some(sb_cats) = req
+                .sponsor_block
+                .as_deref()
+                .and_then(validate_sponsorblock_mode)
+            {
+                args.push("--sponsorblock-remove".to_string());
+                args.push(sb_cats.to_string());
+            }
         }
 
         if req.embed_metadata.unwrap_or(false) {

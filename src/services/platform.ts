@@ -269,7 +269,7 @@ export class PlatformService {
           outputDir,
           format: task.format,
           quality: task.quality,
-          codec: task.codec || 'H264',
+          codec: task.codec || 'VP9',
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
@@ -300,7 +300,7 @@ export class PlatformService {
           url: task.url,
           format: task.format,
           quality: task.quality,
-          codec: task.codec || 'H264',
+          codec: task.codec || 'VP9',
           outputDir,
           speedLimit: settings?.speedLimit,
           embedMetadata: settings?.embedMetadata,
@@ -612,11 +612,15 @@ export class PlatformService {
     const spotifyClientId = spotifyCredentials?.clientId?.trim() || undefined;
     const spotifyClientSecret = spotifyCredentials?.clientSecret?.trim() || undefined;
     if (this.getPlatform() === 'tauri') {
-      return await invoke<ExternalPlaylist>('import_external_playlist', {
-        url,
-        spotifyClientId,
-        spotifyClientSecret
-      });
+      try {
+        return await invoke<ExternalPlaylist>('import_external_playlist', {
+          url,
+          spotifyClientId,
+          spotifyClientSecret
+        });
+      } catch (err) {
+        throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+      }
     }
     const res = await fetch('/api/import-playlist', {
       method: 'POST',
@@ -635,7 +639,11 @@ export class PlatformService {
     filename?: string
   ): Promise<ExternalPlaylist> {
     if (this.getPlatform() === 'tauri') {
-      return await invoke<ExternalPlaylist>('parse_playlist_text', { content, filename });
+      try {
+        return await invoke<ExternalPlaylist>('parse_playlist_text', { content, filename });
+      } catch (err) {
+        throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+      }
     }
     const res = await fetch('/api/parse-playlist-text', {
       method: 'POST',
@@ -670,6 +678,8 @@ export class PlatformService {
           cookiesBrowser: options?.cookiesBrowser,
           cookiesFile: options?.cookiesFile?.trim() || undefined
         });
+      } catch (err) {
+        throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
       } finally {
         unlisten();
       }

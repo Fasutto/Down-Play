@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlatformService } from '../services/platform';
 import { parseLrc, findActiveLrcIndex, LrcLine } from '../utils/lrcParser';
 
@@ -41,21 +41,30 @@ export function useSyncedLyrics({
   const format = task?.format;
   const title = task?.title ?? '';
   const taskDuration = task?.duration;
+  const prevFilePathRef = useRef<string | undefined>(filePath);
 
   // Track playback time
   useEffect(() => {
     if (!enabled) return;
     const el = videoRef.current;
+    const trackChanged = prevFilePathRef.current !== filePath;
+    prevFilePathRef.current = filePath;
+    if (trackChanged) {
+      setCurrentTime(0);
+    }
     if (!el) return;
     const sync = () => setCurrentTime(el.currentTime || 0);
-    sync();
+    const reset = () => setCurrentTime(0);
+    if (!trackChanged) sync();
     el.addEventListener('timeupdate', sync);
     el.addEventListener('seeked', sync);
     el.addEventListener('loadedmetadata', sync);
+    el.addEventListener('emptied', reset);
     return () => {
       el.removeEventListener('timeupdate', sync);
       el.removeEventListener('seeked', sync);
       el.removeEventListener('loadedmetadata', sync);
+      el.removeEventListener('emptied', reset);
     };
   }, [enabled, videoRef, filePath]);
 

@@ -318,10 +318,38 @@ export interface TranslationSchema {
     downloadSelected: (count: number) => string;
     backToInput: string;
     truncatedBanner: string;
+    truncatedBannerPartial: (loaded: number, total: number) => string;
     truncatedCsvBtn: string;
     officialMvBadge: string;
     fallbackAudioBadge: string;
     incompleteMatchError: (completed: number, total: number) => string;
+    errors: {
+      ERR_IMPORT_URL_EMPTY: string;
+      ERR_IMPORT_URL_INVALID: string;
+      ERR_IMPORT_URL_HTTPS_ONLY: string;
+      ERR_IMPORT_URL_CREDENTIALS: string;
+      ERR_IMPORT_URL_LOCAL_BLOCKED: string;
+      ERR_IMPORT_UNSUPPORTED_SOURCE: string;
+      ERR_IMPORT_SPOTIFY_PATH: string;
+      ERR_IMPORT_AMAZON_PATH: string;
+      ERR_IMPORT_APPLE_PATH: string;
+      ERR_IMPORT_DEEZER_PATH: string;
+      ERR_AMAZON_AUTH_REQUIRED: string;
+      ERR_AMAZON_EMPTY_PLAYLIST: string;
+      ERR_AMAZON_TIMEOUT: string;
+      ERR_AMAZON_WEBVIEW_CLOSED: string;
+      ERR_AMAZON_WEBVIEW_INIT: string;
+      ERR_AMAZON_INVALID_URL: string;
+      ERR_AMAZON_PARSE_FAILED: string;
+      ERR_SPOTIFY_PRIVATE_OR_EMPTY: string;
+      ERR_DEEZER_EMPTY: string;
+      ERR_APPLE_EMPTY: string;
+      ERR_TEXT_EMPTY: string;
+      ERR_TEXT_NO_TRACKS: string;
+      genericImport: string;
+      genericParse: string;
+      genericMatch: string;
+    };
   };
 }
 
@@ -648,11 +676,46 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadSelected: (count) => `Descargar seleccionados (${count})`,
       backToInput: 'Cambiar fuente',
       truncatedBanner: 'Spotify limita la vista pública previa a 100 canciones. Para cargar las 300+ canciones: importa un archivo CSV/TXT (Exportify / Tune My Music) o configura Spotify API en Ajustes.',
+      truncatedBannerPartial: (loaded, total) =>
+        `Se cargaron ${loaded} de ${total} canciones de la lista. Si faltan pistas, puedes importar el CSV/TXT completo desde Tune My Music o Soundiiz.`,
       truncatedCsvBtn: 'Importar CSV / TXT',
       officialMvBadge: 'MV Oficial',
       fallbackAudioBadge: 'YT Music',
       incompleteMatchError: (completed, total) =>
         `La búsqueda se detuvo en ${completed} de ${total} pistas. Pulsa "Re-buscar" para reintentar.`,
+      errors: {
+        ERR_IMPORT_URL_EMPTY: 'La URL de la lista no puede estar vacía.',
+        ERR_IMPORT_URL_INVALID: 'URL inválida.',
+        ERR_IMPORT_URL_HTTPS_ONLY: 'Solo se permiten enlaces HTTPS seguros.',
+        ERR_IMPORT_URL_CREDENTIALS: 'La URL no puede incluir credenciales.',
+        ERR_IMPORT_URL_LOCAL_BLOCKED: 'No se permiten direcciones IP ni hosts locales.',
+        ERR_IMPORT_UNSUPPORTED_SOURCE:
+          'Fuente no soportada. Usa enlaces públicos de Spotify, Amazon Music, Apple Music o Deezer.',
+        ERR_IMPORT_SPOTIFY_PATH: 'El enlace de Spotify debe apuntar a una playlist o álbum público.',
+        ERR_IMPORT_AMAZON_PATH: 'El enlace de Amazon Music debe apuntar a una playlist o álbum público.',
+        ERR_IMPORT_APPLE_PATH: 'El enlace de Apple Music debe apuntar a una playlist o álbum público.',
+        ERR_IMPORT_DEEZER_PATH: 'El enlace de Deezer debe apuntar a una playlist o álbum público.',
+        ERR_AMAZON_AUTH_REQUIRED:
+          'Amazon Music requiere iniciar sesión o verificar tu cuenta para abrir esta lista. Como alternativa rápida, expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
+        ERR_AMAZON_EMPTY_PLAYLIST:
+          'Amazon Music no mostró pistas públicas para este enlace (puede ser una playlist privada, restringida por región o requerir verificación). Como alternativa rápida, expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
+        ERR_AMAZON_TIMEOUT:
+          'Tiempo de espera agotado al cargar la lista de Amazon Music. Intenta de nuevo o impórtala como CSV/TXT desde Tune My Music o Soundiiz.',
+        ERR_AMAZON_WEBVIEW_CLOSED:
+          'El visor oculto de Amazon Music se cerró antes de completar la lectura.',
+        ERR_AMAZON_WEBVIEW_INIT: 'No se pudo abrir el visor oculto para Amazon Music.',
+        ERR_AMAZON_INVALID_URL: 'URL de Amazon Music inválida.',
+        ERR_AMAZON_PARSE_FAILED: 'No se pudo leer la respuesta extraída de Amazon Music.',
+        ERR_SPOTIFY_PRIVATE_OR_EMPTY:
+          'No se pudieron leer los datos públicos de la lista de Spotify (puede estar vacía o ser privada).',
+        ERR_DEEZER_EMPTY: 'La lista pública de Deezer no contiene pistas visibles.',
+        ERR_APPLE_EMPTY: 'No se encontraron pistas públicas en la página de Apple Music.',
+        ERR_TEXT_EMPTY: 'El archivo o texto de la lista está vacío.',
+        ERR_TEXT_NO_TRACKS: 'No se pudieron extraer canciones del texto proporcionado.',
+        genericImport: 'Error importando playlist',
+        genericParse: 'Error leyendo el texto o archivo de canciones',
+        genericMatch: 'Error buscando coincidencias',
+      },
     },
   },
   en: {
@@ -977,11 +1040,46 @@ export const translations: Record<Language, TranslationSchema> = {
       downloadSelected: (count) => `Download selected (${count})`,
       backToInput: 'Change source',
       truncatedBanner: 'Spotify caps its public embed preview at 100 tracks. To import all 300+ tracks: import a CSV/TXT file (Exportify / Tune My Music) or add your free Spotify API keys in Settings.',
+      truncatedBannerPartial: (loaded, total) =>
+        `Loaded ${loaded} of ${total} tracks from this playlist. If tracks are missing, you can import the full list via CSV/TXT from Tune My Music or Soundiiz.`,
       truncatedCsvBtn: 'Import CSV / TXT',
       officialMvBadge: 'Official MV',
       fallbackAudioBadge: 'YT Music',
       incompleteMatchError: (completed, total) =>
         `Matching stopped early at ${completed} of ${total} tracks. Click "Re-match" to retry.`,
+      errors: {
+        ERR_IMPORT_URL_EMPTY: 'The playlist URL cannot be empty.',
+        ERR_IMPORT_URL_INVALID: 'Invalid URL.',
+        ERR_IMPORT_URL_HTTPS_ONLY: 'Only secure HTTPS links are allowed.',
+        ERR_IMPORT_URL_CREDENTIALS: 'The URL must not contain credentials.',
+        ERR_IMPORT_URL_LOCAL_BLOCKED: 'IP addresses and local hosts are not allowed.',
+        ERR_IMPORT_UNSUPPORTED_SOURCE:
+          'Unsupported source. Use public links from Spotify, Amazon Music, Apple Music, or Deezer.',
+        ERR_IMPORT_SPOTIFY_PATH: 'The Spotify link must point to a public playlist or album.',
+        ERR_IMPORT_AMAZON_PATH: 'The Amazon Music link must point to a public playlist or album.',
+        ERR_IMPORT_APPLE_PATH: 'The Apple Music link must point to a public playlist or album.',
+        ERR_IMPORT_DEEZER_PATH: 'The Deezer link must point to a public playlist or album.',
+        ERR_AMAZON_AUTH_REQUIRED:
+          'Amazon Music requires signing in or account verification to view this playlist. As a quick workaround, export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
+        ERR_AMAZON_EMPTY_PLAYLIST:
+          'Amazon Music did not expose public tracks for this link (the playlist may be private, region-restricted, or require verification). As a quick workaround, export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
+        ERR_AMAZON_TIMEOUT:
+          'Timed out loading the Amazon Music playlist. Please try again, or import it as CSV/TXT via Tune My Music or Soundiiz.',
+        ERR_AMAZON_WEBVIEW_CLOSED:
+          'The hidden Amazon Music viewer closed before finishing.',
+        ERR_AMAZON_WEBVIEW_INIT: 'Could not open the hidden Amazon Music viewer.',
+        ERR_AMAZON_INVALID_URL: 'Invalid Amazon Music URL.',
+        ERR_AMAZON_PARSE_FAILED: 'Could not read the extracted Amazon Music playlist data.',
+        ERR_SPOTIFY_PRIVATE_OR_EMPTY:
+          'Could not read public tracks from this Spotify link (it may be empty or private).',
+        ERR_DEEZER_EMPTY: 'The public Deezer playlist contains no visible tracks.',
+        ERR_APPLE_EMPTY: 'No public tracks were found on the Apple Music page.',
+        ERR_TEXT_EMPTY: 'The playlist file or text is empty.',
+        ERR_TEXT_NO_TRACKS: 'Could not extract any tracks from the provided text.',
+        genericImport: 'Error importing playlist',
+        genericParse: 'Error parsing tracks',
+        genericMatch: 'Error matching tracks',
+      },
     },
   },
 };

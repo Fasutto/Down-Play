@@ -91,7 +91,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoOpenFolder: true,
   defaultFormat: 'video',
   defaultQuality: 'best',
-  defaultCodec: 'H264',
+  defaultCodec: 'VP9',
   defaultProfile: 'best',
   maxConcurrentDownloads: 5,
   speedLimit: 'unlimited',
@@ -115,7 +115,7 @@ export const App: React.FC = () => {
   // Persistent selections across tabs & editable title
   const [persistedFormat, setPersistedFormat] = useState<DownloadFormat | null>('video');
   const [persistedQuality, setPersistedQuality] = useState<VideoQuality | null>('best');
-  const [persistedCodec, setPersistedCodec] = useState<VideoCodec>('H264');
+  const [persistedCodec, setPersistedCodec] = useState<VideoCodec>('VP9');
   const [customTitle, setCustomTitle] = useState<string>('');
   const [playbackSession, setPlaybackSession] = useState<{
     task: DownloadTask;

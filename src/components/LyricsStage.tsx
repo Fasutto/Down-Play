@@ -166,28 +166,111 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
     // Shortcuts (standalone stage only)
     useEffect(() => {
       if (embedded) return;
+      const seekToTime = (target: number) => {
+        const el = videoRef.current;
+        const maxDur = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+        const clamped = maxDur > 0 ? Math.max(0, Math.min(target, maxDur)) : Math.max(0, target);
+        if (typeof lyrics.seekTo === 'function') {
+          lyrics.seekTo(clamped);
+        } else if (el) {
+          el.currentTime = clamped;
+        }
+      };
+      const seekRelative = (delta: number) => {
+        const el = videoRef.current;
+        if (!el) return;
+        seekToTime((el.currentTime || 0) + delta);
+      };
+      const adjustVolume = (delta: number) => {
+        const el = videoRef.current;
+        if (!el) return;
+        const nextVol = Math.max(0, Math.min(1, (el.muted ? 0 : el.volume) + delta));
+        el.volume = nextVol;
+        if (nextVol > 0 && el.muted) el.muted = false;
+      };
       const onKey = (e: KeyboardEvent) => {
         const tg = e.target as HTMLElement | null;
         if (tg && (tg.isContentEditable || tg.tagName === 'TEXTAREA' || (tg.tagName === 'INPUT' && (tg as HTMLInputElement).type !== 'range'))) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (!e.shiftKey && (e.code === 'KeyF' || e.key.toLowerCase() === 'f')) {
+        const lower = e.key.toLowerCase();
+        if (!e.shiftKey && (e.code === 'KeyF' || lower === 'f')) {
           e.preventDefault();
           toggleFullscreen();
-        } else if (e.key === 'Escape' && !document.fullscreenElement && resumePromptTime == null) {
+          return;
+        }
+        if (e.key === 'Escape' && !document.fullscreenElement && resumePromptTime == null) {
           e.preventDefault();
           onClose?.();
+          return;
+        }
+        if (resumePromptTime != null) return;
+        if (!e.shiftKey && /^[0-9]$/.test(e.key)) {
+          const el = videoRef.current;
+          const total = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+          if (total > 0) {
+            e.preventDefault();
+            seekToTime((Number(e.key) / 10) * total);
+          }
+          return;
+        }
+        switch (lower) {
+          case 'arrowleft':
+            e.preventDefault();
+            seekRelative(-5);
+            break;
+          case 'j':
+            e.preventDefault();
+            seekRelative(-10);
+            break;
+          case 'arrowright':
+            e.preventDefault();
+            seekRelative(5);
+            break;
+          case 'l':
+            e.preventDefault();
+            seekRelative(10);
+            break;
+          case 'k':
+            e.preventDefault();
+            {
+              const el = videoRef.current;
+              if (el) {
+                if (el.paused || el.ended) el.play().catch(() => {});
+                else el.pause();
+              }
+            }
+            break;
+          case 'arrowup':
+            e.preventDefault();
+            adjustVolume(0.05);
+            break;
+          case 'arrowdown':
+            e.preventDefault();
+            adjustVolume(-0.05);
+            break;
         }
       };
       window.addEventListener('keydown', onKey);
       return () => window.removeEventListener('keydown', onKey);
-    }, [embedded, toggleFullscreen, onClose, resumePromptTime]);
+    }, [embedded, toggleFullscreen, onClose, resumePromptTime, videoRef, duration, lyrics]);
+
+    // Reset scroll to top when switching tracks or loading a new track's lyrics
+    useEffect(() => {
+      userScrollUntilRef.current = 0;
+      lyricsScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    }, [track.title, track.thumbnail, lyrics.lines]);
 
     // Auto-scroll active line inside the lyrics container only
     useEffect(() => {
-      if (lyrics.activeIndex < 0 || Date.now() < userScrollUntilRef.current) return;
+      if (Date.now() < userScrollUntilRef.current) return;
       const scroller = lyricsScrollRef.current;
+      if (!scroller) return;
+      if (lyrics.activeIndex < 0) {
+        scroller.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
       const target = activeLineRef.current;
-      if (!scroller || !target) return;
+      if (!target) return;
       const scrollerRect = scroller.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
       const nextTop =

@@ -147,8 +147,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const availableSubtitles = metadata?.availableSubtitles || [];
 
   const codecOptions: { value: VideoCodec; label: string }[] = [
-    { value: 'H264', label: t.analyzer.codecH264 },
     { value: 'VP9', label: t.analyzer.codecVp9 },
+    { value: 'H264', label: t.analyzer.codecH264 },
     { value: 'AV1', label: t.analyzer.codecAv1 }
   ];
 
@@ -347,7 +347,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         format: format || 'video',
         quality: chosenQuality,
         qualityLabel,
-        codec: codec || 'H264',
+        codec: codec || 'VP9',
         subtitleLang: playlistSubLang,
         outputSubdir: subdir
       });
@@ -382,7 +382,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       format: format || 'video',
       quality: chosenQuality,
       qualityLabel,
-      codec: codec || 'H264',
+      codec: codec || 'VP9',
       clipStart,
       clipEnd,
       splitChapters: splitChapters && chapters.length > 1 ? true : undefined,
@@ -601,7 +601,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     urls: batchUrls,
                     format: activeFormat,
                     quality: activeQuality,
-                    codec: codec || 'H264'
+                    codec: codec || 'VP9'
                   });
                   setBatchUrls([]);
                 }}
