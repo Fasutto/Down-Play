@@ -337,11 +337,25 @@ pub async fn fetch_lrclib_synced_lyrics(
     pick_best_lrclib_record(candidates, &clean_track, &clean_artist, duration_secs)
 }
 
-/// Reads embedded `title` and `artist` tags from an audio file using `ffmpeg`.
-pub fn read_embedded_audio_tags(
+#[derive(Debug, Clone, Default)]
+pub struct EmbeddedAudioMetadata {
+    pub lyrics: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+fn unescape_ffmetadata(s: &str) -> String {
+    s.replace("\\=", "=")
+        .replace("\\;", ";")
+        .replace("\\#", "#")
+        .replace("\\\\", "\\")
+}
+
+/// Reads embedded `lyrics`, `title`, and `artist` tags from an audio file in a single `ffmpeg` pass.
+pub fn read_embedded_audio_ffmetadata(
     ffmpeg: &Path,
     media_path: &Path,
-) -> Option<(Option<String>, Option<String>)> {
+) -> Option<EmbeddedAudioMetadata> {
     let mut cmd = std::process::Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
     {
@@ -353,6 +367,8 @@ pub fn read_embedded_audio_tags(
         .arg(media_path)
         .args(["-f", "ffmetadata", "-"])
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
     if !out.status.success() {
@@ -362,18 +378,40 @@ pub fn read_embedded_audio_tags(
     let mut title: Option<String> = None;
     let mut artist: Option<String> = None;
     let mut album_artist: Option<String> = None;
-    let unescape = |s: &str| {
-        s.replace("\\=", "=")
-            .replace("\\;", ";")
-            .replace("\\#", "#")
-            .replace("\\\\", "\\")
-            .trim()
-            .to_string()
-    };
+    let mut collecting_lyrics = false;
+    let mut lyrics_buf = String::new();
+
     for line in text.lines() {
+        if collecting_lyrics {
+            if let Some(stripped) = line.strip_suffix('\\') {
+                lyrics_buf.push_str(stripped);
+                lyrics_buf.push('\n');
+            } else {
+                lyrics_buf.push_str(line);
+                collecting_lyrics = false;
+            }
+            continue;
+        }
+
+        let lower = line.to_ascii_lowercase();
+        if lyrics_buf.is_empty()
+            && (lower.starts_with("lyrics=") || lower.starts_with("lyrics-"))
+        {
+            if let Some((_, rest)) = line.split_once('=') {
+                if let Some(stripped) = rest.strip_suffix('\\') {
+                    lyrics_buf.push_str(stripped);
+                    lyrics_buf.push('\n');
+                    collecting_lyrics = true;
+                } else {
+                    lyrics_buf.push_str(rest);
+                }
+                continue;
+            }
+        }
+
         if let Some((k, v)) = line.split_once('=') {
             let key = k.trim().to_ascii_lowercase();
-            let val = unescape(v);
+            let val = unescape_ffmetadata(v).trim().to_string();
             if val.is_empty() {
                 continue;
             }
@@ -385,7 +423,32 @@ pub fn read_embedded_audio_tags(
             }
         }
     }
-    Some((title, artist.or(album_artist)))
+
+    let lyrics = if lyrics_buf.trim().is_empty() {
+        None
+    } else {
+        let unescaped = unescape_ffmetadata(&lyrics_buf);
+        if unescaped.contains('[') && unescaped.contains(':') && unescaped.contains(']') {
+            Some(unescaped)
+        } else {
+            None
+        }
+    };
+
+    Some(EmbeddedAudioMetadata {
+        lyrics,
+        title,
+        artist: artist.or(album_artist),
+    })
+}
+
+/// Reads embedded `title` and `artist` tags from an audio file using `ffmpeg`.
+pub fn read_embedded_audio_tags(
+    ffmpeg: &Path,
+    media_path: &Path,
+) -> Option<(Option<String>, Option<String>)> {
+    let meta = read_embedded_audio_ffmetadata(ffmpeg, media_path)?;
+    Some((meta.title, meta.artist))
 }
 
 #[derive(Debug, Clone)]
@@ -1098,72 +1161,7 @@ pub fn write_cached_lrc(cache_dir: &Path, media_path: &Path, lrc_text: &str) -> 
 }
 
 pub fn read_embedded_audio_lyrics(ffmpeg: Option<&Path>, audio_path: &Path) -> Option<String> {
-    let ff = ffmpeg?;
-    let mut cmd = std::process::Command::new(ff);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let output = cmd
-        .args(["-v", "error", "-i"])
-        .arg(audio_path)
-        .args(["-f", "ffmetadata", "-"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    let mut collecting = false;
-    let mut buf = String::new();
-    for line in raw.lines() {
-        if !collecting {
-            let lower = line.to_ascii_lowercase();
-            if let Some(rest) = lower
-                .strip_prefix("lyrics=")
-                .map(|_| &line["lyrics=".len()..])
-                .or_else(|| {
-                    if lower.starts_with("lyrics-") {
-                        line.split_once('=').map(|(_, v)| v)
-                    } else {
-                        None
-                    }
-                })
-            {
-                collecting = true;
-                if let Some(stripped) = rest.strip_suffix('\\') {
-                    buf.push_str(stripped);
-                    buf.push('\n');
-                } else {
-                    buf.push_str(rest);
-                    break;
-                }
-            }
-        } else if let Some(stripped) = line.strip_suffix('\\') {
-            buf.push_str(stripped);
-            buf.push('\n');
-        } else {
-            buf.push_str(line);
-            break;
-        }
-    }
-    if buf.trim().is_empty() {
-        return None;
-    }
-    let unescaped = buf
-        .replace("\\=", "=")
-        .replace("\\;", ";")
-        .replace("\\#", "#")
-        .replace("\\\\", "\\");
-    if unescaped.contains('[') && unescaped.contains(':') && unescaped.contains(']') {
-        Some(unescaped)
-    } else {
-        None
-    }
+    read_embedded_audio_ffmetadata(ffmpeg?, audio_path)?.lyrics
 }
 
 fn clean_artist_tag(raw: &str) -> Option<String> {

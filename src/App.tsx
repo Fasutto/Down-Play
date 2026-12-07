@@ -363,7 +363,9 @@ export const App: React.FC = () => {
     setPlatform(currentPlat);
 
     refreshEngineStatus();
-    const postUpdateTimer = setTimeout(refreshEngineStatus, 12000);
+    const unsubEngine = PlatformService.subscribeEngineStatus(() => {
+      refreshEngineStatus();
+    });
 
     // Initialize default folder if empty
     PlatformService.getDefaultPath().then((dir) => {
@@ -448,7 +450,7 @@ export const App: React.FC = () => {
     });
 
     return () => {
-      clearTimeout(postUpdateTimer);
+      unsubEngine();
       unsub();
     };
   }, [applyTaskProgress, refreshEngineStatus, showToast]);

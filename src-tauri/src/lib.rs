@@ -102,6 +102,10 @@ fn collect_media_from_dir(
         return;
     };
 
+    let mut image_stems: std::collections::HashMap<String, (u8, PathBuf)> =
+        std::collections::HashMap::new();
+    let mut media_entries: Vec<(PathBuf, std::fs::DirEntry, bool, String)> = Vec::new();
+
     for entry in entries.flatten() {
         let Ok(file_type) = entry.file_type() else {
             continue;
@@ -135,6 +139,23 @@ fn collect_media_from_dir(
             .map(|e| e.to_lowercase())
             .unwrap_or_default();
 
+        if let Some(rank) = match ext_lower.as_str() {
+            "jpg" => Some(0u8),
+            "jpeg" => Some(1),
+            "png" => Some(2),
+            "webp" => Some(3),
+            _ => None,
+        } {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                let key = stem.to_string();
+                let replace = image_stems.get(&key).map(|(r, _)| rank < *r).unwrap_or(true);
+                if replace {
+                    image_stems.insert(key, (rank, path));
+                }
+            }
+            continue;
+        }
+
         let is_video = matches!(ext_lower.as_str(), "mp4" | "mkv" | "webm" | "avi" | "mov");
         let is_audio = matches!(
             ext_lower.as_str(),
@@ -143,7 +164,10 @@ fn collect_media_from_dir(
         if !is_video && !is_audio {
             continue;
         }
+        media_entries.push((path, entry, is_video, ext_lower));
+    }
 
+    for (path, entry, is_video, ext_lower) in media_entries {
         let Ok(meta) = entry.metadata() else {
             continue;
         };
@@ -165,20 +189,16 @@ fn collect_media_from_dir(
             .unwrap_or_default()
             .to_string();
 
-        let mut thumb_url = String::new();
-        for img_ext in ["jpg", "jpeg", "png", "webp"] {
-            let candidate = dir.join(format!("{clean_title}.{img_ext}"));
-            if candidate.is_file() {
-                thumb_url = media_protocol::to_local_media_url(&candidate);
-                break;
-            }
-        }
+        let thumb_url = image_stems
+            .get(&clean_title)
+            .map(|(_, img_path)| media_protocol::to_local_media_url(img_path))
+            .unwrap_or_default();
 
         let needs_thumb = thumb_url.is_empty();
         let item_idx = items.len();
 
         let ext_upper = ext_lower.to_uppercase();
-        let artist = if is_audio {
+        let artist = if !is_video {
             lyrics::read_mp3_id3_artist(&path)
                 .or_else(|| lyrics::infer_artist_from_stem(&clean_title))
         } else {
@@ -438,72 +458,8 @@ async fn prepare_audio_pip_video(app: AppHandle, file_path: String) -> Result<Op
     Ok(out.map(|p| media_protocol::to_local_media_url(&p)))
 }
 
-fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let raw_str = path.to_string_lossy();
-        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
-        let status = std::process::Command::new("powershell.exe")
-            .creation_flags(0x0800_0000)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
-            ])
-            .env("DOWNPLAY_TRASH_PATH", clean_str)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| format!("No se pudo mover a la papelera: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("No se pudo mover el archivo a la papelera.".to_string())
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::fs::remove_file(path).map_err(|e| format!("No se pudo eliminar el archivo: {e}"))
-    }
-}
-
-fn move_dir_to_recycle_bin(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let raw_str = path.to_string_lossy();
-        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
-        let status = std::process::Command::new("powershell.exe")
-            .creation_flags(0x0800_0000)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
-            ])
-            .env("DOWNPLAY_TRASH_PATH", clean_str)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| format!("No se pudo mover la carpeta a la papelera: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("No se pudo mover la carpeta a la papelera.".to_string())
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::fs::remove_dir_all(path).map_err(|e| format!("No se pudo eliminar la carpeta: {e}"))
-    }
-}
-
 #[tauri::command]
-fn delete_media_file(file_path: String) -> Result<(), String> {
+async fn delete_media_file(file_path: String) -> Result<(), String> {
     let raw = Path::new(&file_path);
     if !media_protocol::is_allowed_media_ext(raw) {
         return Err("Tipo de archivo no permitido.".to_string());
@@ -514,16 +470,21 @@ fn delete_media_file(file_path: String) -> Result<(), String> {
     if !canonical.is_file() {
         return Err("El archivo no existe.".to_string());
     }
-    move_to_recycle_bin(&canonical)?;
-    let lrc = canonical.with_extension("lrc");
-    if lrc.is_file() {
-        let _ = move_to_recycle_bin(&lrc);
-    }
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let mut to_trash = vec![canonical.clone()];
+        let lrc = canonical.with_extension("lrc");
+        if lrc.is_file() {
+            to_trash.push(lrc);
+        }
+        trash::delete_all(&to_trash)
+            .map_err(|e| format!("No se pudo mover a la papelera: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Error eliminando archivo: {e}"))?
 }
 
 #[tauri::command]
-fn delete_media_folder(folder_path: String) -> Result<(), String> {
+async fn delete_media_folder(folder_path: String) -> Result<(), String> {
     let raw = Path::new(&folder_path);
     let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(raw) else {
         return Err("La carpeta está fuera de las rutas multimedia autorizadas o no existe.".to_string());
@@ -539,7 +500,12 @@ fn delete_media_folder(folder_path: String) -> Result<(), String> {
     if !has_allowed_parent {
         return Err("No se puede eliminar la carpeta raíz de descargas.".to_string());
     }
-    move_dir_to_recycle_bin(&canonical)
+    tokio::task::spawn_blocking(move || {
+        trash::delete(&canonical)
+            .map_err(|e| format!("No se pudo mover la carpeta a la papelera: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Error eliminando carpeta: {e}"))?
 }
 
 #[tauri::command]
@@ -648,6 +614,7 @@ async fn fetch_lyrics_for_file(
 
     let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
     let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    let mut embedded_meta: Option<lyrics::EmbeddedAudioMetadata> = None;
     if let Some(ref cache_dir) = lyrics_cache_dir {
         if let Some(cached) = lyrics::read_cached_lrc_path(cache_dir, &canonical) {
             return Ok(Some(media_protocol::to_local_media_url(&cached)));
@@ -655,12 +622,14 @@ async fn fetch_lyrics_for_file(
         if let Some(ref ff) = ffmpeg {
             let ff_clone = ff.clone();
             let can_clone = canonical.clone();
-            if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
-                lyrics::read_embedded_audio_lyrics(Some(&ff_clone), &can_clone)
+            embedded_meta = tokio::task::spawn_blocking(move || {
+                lyrics::read_embedded_audio_ffmetadata(&ff_clone, &can_clone)
             })
             .await
-            {
-                if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, &lrc_text) {
+            .ok()
+            .flatten();
+            if let Some(ref lrc_text) = embedded_meta.as_ref().and_then(|m| m.lyrics.as_ref()) {
+                if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, lrc_text) {
                     return Ok(Some(media_protocol::to_local_media_url(&cached)));
                 }
             }
@@ -683,14 +652,24 @@ async fn fetch_lyrics_for_file(
         .unwrap_or(fallback_artist);
 
     if resolved_artist.is_empty() {
-        if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
-            if let Some((tag_title, tag_artist)) = lyrics::read_embedded_audio_tags(&ffmpeg, &canonical) {
-                if let Some(a) = tag_artist {
-                    resolved_artist = a;
-                }
-                if let Some(t) = tag_title {
-                    resolved_track = t;
-                }
+        if embedded_meta.is_none() {
+            if let Some(ref ff) = ffmpeg {
+                let ff_clone = ff.clone();
+                let can_clone = canonical.clone();
+                embedded_meta = tokio::task::spawn_blocking(move || {
+                    lyrics::read_embedded_audio_ffmetadata(&ff_clone, &can_clone)
+                })
+                .await
+                .ok()
+                .flatten();
+            }
+        }
+        if let Some(meta) = embedded_meta {
+            if let Some(a) = meta.artist {
+                resolved_artist = a;
+            }
+            if let Some(t) = meta.title {
+                resolved_track = t;
             }
         }
     }
@@ -877,6 +856,7 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = downloader::update_yt_dlp(&handle).await;
+                let _ = handle.emit("engine-status-updated", ());
             });
             Ok(())
         })

@@ -166,7 +166,11 @@ pub fn validate_external_playlist_url(raw: &str) -> Result<(&'static str, Url), 
     Err("ERR_IMPORT_UNSUPPORTED_SOURCE".to_string())
 }
 
-fn ssrf_safe_client() -> Result<Client, String> {
+fn ssrf_safe_client() -> Result<&'static Client, String> {
+    static SSRF_CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(c) = SSRF_CLIENT.get() {
+        return Ok(c);
+    }
     let policy = Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             return attempt.error("Demasiadas redirecciones.");
@@ -184,12 +188,14 @@ fn ssrf_safe_client() -> Result<Client, String> {
         }
     });
 
-    Client::builder()
+    let client = Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(policy)
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .build()
-        .map_err(|e| format!("Error creando cliente HTTP: {e}"))
+        .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+    let _ = SSRF_CLIENT.set(client);
+    Ok(SSRF_CLIENT.get().expect("ssrf client initialized"))
 }
 
 fn extract_kind_and_id(path: &str, allowed_kinds: &[&str]) -> Option<(String, String)> {
@@ -1533,65 +1539,105 @@ fn is_topic_upload(cand: &MatchCandidate) -> bool {
         || desc_lower.contains("provided to youtube")
 }
 
-fn compute_title_match_ratio(track_title: &str, cand_title: &str) -> (f64, bool) {
-    let full_tokens = normalized_tokens(track_title);
-    let core_title = strip_parenthetical_metadata(track_title);
-    let core_tokens = normalized_tokens(&core_title);
+struct PreparedTrackQuery<'a> {
+    track: &'a ImportedTrack,
+    source_title_lower: String,
+    full_tokens: Vec<String>,
+    core_tokens: Vec<String>,
+    full_comp: String,
+    core_comp: String,
+    artist_tokens: Vec<String>,
+    has_title: bool,
+    title_has_live: bool,
+}
+
+impl<'a> PreparedTrackQuery<'a> {
+    fn new(track: &'a ImportedTrack) -> Self {
+        static LIVE_WORD_YTM_RE: OnceLock<Regex> = OnceLock::new();
+        let live_re = LIVE_WORD_YTM_RE.get_or_init(|| {
+            Regex::new(r"(?i)\blive\b").expect("valid live regex")
+        });
+        let full_tokens = normalized_tokens(&track.title);
+        let core_title = strip_parenthetical_metadata(&track.title);
+        let core_tokens = normalized_tokens(&core_title);
+        let full_comp = compact_alnum(&track.title);
+        let core_comp = compact_alnum(if core_title.is_empty() {
+            &track.title
+        } else {
+            &core_title
+        });
+        let has_title = !full_tokens.is_empty() || !full_comp.is_empty();
+        Self {
+            track,
+            source_title_lower: track.title.to_lowercase(),
+            full_tokens,
+            core_tokens,
+            full_comp,
+            core_comp,
+            artist_tokens: normalized_tokens(&track.artist),
+            has_title,
+            title_has_live: live_re.is_match(&track.title),
+        }
+    }
+}
+
+fn compute_title_match_ratio_prepared(
+    prepared: &PreparedTrackQuery<'_>,
+    cand_title: &str,
+) -> (f64, bool) {
     let cand_title_tokens: HashSet<String> = normalized_tokens(cand_title).into_iter().collect();
 
-    let full_ratio = if !full_tokens.is_empty() {
-        full_tokens
+    let full_ratio = if !prepared.full_tokens.is_empty() {
+        prepared
+            .full_tokens
             .iter()
             .filter(|t| cand_title_tokens.contains(*t))
             .count() as f64
-            / full_tokens.len() as f64
+            / prepared.full_tokens.len() as f64
     } else {
         0.0
     };
-    let core_ratio = if !core_tokens.is_empty() {
-        core_tokens
+    let core_ratio = if !prepared.core_tokens.is_empty() {
+        prepared
+            .core_tokens
             .iter()
             .filter(|t| cand_title_tokens.contains(*t))
             .count() as f64
-            / core_tokens.len() as f64
+            / prepared.core_tokens.len() as f64
     } else {
         0.0
     };
     let mut best_ratio = full_ratio.max(core_ratio);
 
-    let full_comp = compact_alnum(track_title);
-    let core_comp = compact_alnum(if core_title.is_empty() {
-        track_title
-    } else {
-        &core_title
-    });
     let cand_comp = compact_alnum(cand_title);
     let mut exact_title_match = false;
-    if !core_comp.is_empty()
-        && (cand_comp == core_comp || (!full_comp.is_empty() && cand_comp == full_comp))
+    if !prepared.core_comp.is_empty()
+        && (cand_comp == prepared.core_comp
+            || (!prepared.full_comp.is_empty() && cand_comp == prepared.full_comp))
     {
         best_ratio = 1.0;
         exact_title_match = true;
-    } else if core_comp.len() >= 4 && cand_comp.contains(&core_comp) {
-        best_ratio = best_ratio.max(core_comp.len() as f64 / cand_comp.len().max(1) as f64);
+    } else if prepared.core_comp.len() >= 4 && cand_comp.contains(&prepared.core_comp) {
+        best_ratio = best_ratio.max(prepared.core_comp.len() as f64 / cand_comp.len().max(1) as f64);
     }
     (best_ratio, exact_title_match)
 }
 
-/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Song catalog / Topic / OAC
-/// studio tracks; "video" prefers Official Music Videos / official labels & artist channels).
-pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mode: &str) -> f64 {
+fn score_youtube_candidate_prepared(
+    prepared: &PreparedTrackQuery<'_>,
+    cand: &MatchCandidate,
+    mode: &str,
+) -> f64 {
+    let track = prepared.track;
     let cand_title_lower = cand.title.to_lowercase();
     let uploader_lower = cand.uploader.trim().to_lowercase();
-    let source_title_lower = track.title.to_lowercase();
     let is_ytm_song = cand.url.starts_with("https://music.youtube.com/");
 
-    let (best_ratio, exact_title_match) = compute_title_match_ratio(&track.title, &cand.title);
-    let has_title = !normalized_tokens(&track.title).is_empty() || !compact_alnum(&track.title).is_empty();
+    let (best_ratio, exact_title_match) = compute_title_match_ratio_prepared(prepared, &cand.title);
 
     let mut score = 0.0_f64;
 
-    if has_title {
+    if prepared.has_title {
         score += best_ratio * 50.0;
         if exact_title_match {
             score += 15.0;
@@ -1601,15 +1647,15 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
         }
     }
 
-    let artist_tokens = normalized_tokens(&track.artist);
-    if !artist_tokens.is_empty() {
+    if !prepared.artist_tokens.is_empty() {
         let combined = format!("{cand_title_lower} {uploader_lower}");
-        let artist_hits = artist_tokens
+        let artist_hits = prepared
+            .artist_tokens
             .iter()
             .filter(|t| combined.contains(t.as_str()))
             .count();
         if artist_hits > 0 {
-            score += 20.0 * (artist_hits as f64 / artist_tokens.len() as f64);
+            score += 20.0 * (artist_hits as f64 / prepared.artist_tokens.len() as f64);
         }
     }
 
@@ -1621,7 +1667,7 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
         let live_re = LIVE_WORD_YTM_RE.get_or_init(|| {
             Regex::new(r"(?i)\blive\b").expect("valid live regex")
         });
-        if live_re.is_match(&cand.title) && !live_re.is_match(&track.title) {
+        if live_re.is_match(&cand.title) && !prepared.title_has_live {
             score -= 45.0;
         }
     } else {
@@ -1678,7 +1724,7 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
             }
         }
 
-        if (mv_tag || cand_title_lower.contains("track video")) && !source_title_lower.contains("video") {
+        if (mv_tag || cand_title_lower.contains("track video")) && !prepared.source_title_lower.contains("video") {
             score -= 30.0;
         }
     }
@@ -1686,7 +1732,18 @@ pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mod
     score
 }
 
-pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> bool {
+/// Scores a YouTube search result according to `mode` ("audio" prefers YouTube Music Song catalog / Topic / OAC
+/// studio tracks; "video" prefers Official Music Videos / official labels & artist channels).
+pub fn score_youtube_candidate(track: &ImportedTrack, cand: &MatchCandidate, mode: &str) -> f64 {
+    let prepared = PreparedTrackQuery::new(track);
+    score_youtube_candidate_prepared(&prepared, cand, mode)
+}
+
+fn is_credible_official_mv_prepared(
+    prepared: &PreparedTrackQuery<'_>,
+    cand: &MatchCandidate,
+) -> bool {
+    let track = prepared.track;
     if cand.url.starts_with("https://music.youtube.com/") {
         return false;
     }
@@ -1702,17 +1759,15 @@ pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> 
     if !has_official_mv_tag(&cand.title) {
         return false;
     }
-    let has_title = !normalized_tokens(&track.title).is_empty() || !compact_alnum(&track.title).is_empty();
-    if has_title {
-        let (title_ratio, _) = compute_title_match_ratio(&track.title, &cand.title);
+    if prepared.has_title {
+        let (title_ratio, _) = compute_title_match_ratio_prepared(prepared, &cand.title);
         if title_ratio < 0.6 {
             return false;
         }
     }
-    let artist_tokens = normalized_tokens(&track.artist);
-    if !artist_tokens.is_empty() {
+    if !prepared.artist_tokens.is_empty() {
         let combined = format!("{} {}", cand.title.to_lowercase(), cand.uploader.to_lowercase());
-        if !artist_tokens.iter().any(|t| combined.contains(t.as_str())) {
+        if !prepared.artist_tokens.iter().any(|t| combined.contains(t.as_str())) {
             return false;
         }
     }
@@ -1722,7 +1777,12 @@ pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> 
     if !trusted_channel {
         return false;
     }
-    score_youtube_candidate(track, cand, "video") >= 45.0
+    score_youtube_candidate_prepared(prepared, cand, "video") >= 45.0
+}
+
+pub fn is_credible_official_mv(track: &ImportedTrack, cand: &MatchCandidate) -> bool {
+    let prepared = PreparedTrackQuery::new(track);
+    is_credible_official_mv_prepared(&prepared, cand)
 }
 
 fn youtube_search_client() -> Result<&'static Client, String> {
@@ -2235,13 +2295,17 @@ async fn rank_audio_candidates(
     include_audio_retry: bool,
     limit: usize,
 ) -> Vec<(f64, MatchCandidate)> {
+    let prepared = PreparedTrackQuery::new(track);
     let mut ytm_cands = search_yt_music_songs(base_query).await;
     let mut scored_ytm: Vec<(f64, MatchCandidate)> = ytm_cands
         .iter()
         .enumerate()
         .map(|(rank, cand)| {
             let rank_bonus = (12.0 - (rank as f64 * 4.0)).max(0.0);
-            (score_youtube_candidate(track, cand, "audio") + rank_bonus, cand.clone())
+            (
+                score_youtube_candidate_prepared(&prepared, cand, "audio") + rank_bonus,
+                cand.clone(),
+            )
         })
         .collect();
     let mut best_score = scored_ytm.iter().map(|(s, _)| *s).fold(f64::NEG_INFINITY, f64::max);
@@ -2261,7 +2325,10 @@ async fn rank_audio_candidates(
                 .enumerate()
                 .map(|(rank, cand)| {
                     let rank_bonus = (12.0 - (rank as f64 * 4.0)).max(0.0);
-                    (score_youtube_candidate(track, cand, "audio") + rank_bonus, cand.clone())
+                    (
+                        score_youtube_candidate_prepared(&prepared, cand, "audio") + rank_bonus,
+                        cand.clone(),
+                    )
                 })
                 .collect();
             best_score = scored_ytm.iter().map(|(s, _)| *s).fold(f64::NEG_INFINITY, f64::max);
@@ -2282,7 +2349,7 @@ async fn rank_audio_candidates(
             if include_audio_retry && !cancel_flag.load(Ordering::SeqCst) {
                 let top_topic = fb_pool
                     .iter()
-                    .map(|c| score_youtube_candidate(track, c, "audio"))
+                    .map(|c| score_youtube_candidate_prepared(&prepared, c, "audio"))
                     .fold(f64::NEG_INFINITY, f64::max);
                 let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
                 if fb_pool.is_empty() || top_topic < fallback_threshold {
@@ -2301,7 +2368,7 @@ async fn rank_audio_candidates(
         let fb_scored: Vec<(f64, MatchCandidate)> = fb_pool
             .into_iter()
             .filter_map(|cand| {
-                let s = score_youtube_candidate(track, &cand, "audio");
+                let s = score_youtube_candidate_prepared(&prepared, &cand, "audio");
                 if s > -1000.0 { Some((s, cand)) } else { None }
             })
             .collect();
@@ -2383,10 +2450,11 @@ where
                 )
                 .await;
 
+                let prepared = PreparedTrackQuery::new(&track);
                 let credible_mvs: Vec<(f64, MatchCandidate)> = candidates
                     .iter()
-                    .filter(|cand| is_credible_official_mv(&track, cand))
-                    .map(|cand| (score_youtube_candidate(&track, cand, "video"), cand.clone()))
+                    .filter(|cand| is_credible_official_mv_prepared(&prepared, cand))
+                    .map(|cand| (score_youtube_candidate_prepared(&prepared, cand, "video"), cand.clone()))
                     .collect();
 
                 if !credible_mvs.is_empty() {

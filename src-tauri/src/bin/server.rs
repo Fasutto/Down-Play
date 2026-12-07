@@ -31,14 +31,15 @@ use axum::{
 };
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     convert::Infallible,
-    fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::SeekFrom,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{OnceLock, RwLock},
     time::UNIX_EPOCH,
 };
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -123,6 +124,22 @@ fn default_downloads_dir() -> PathBuf {
 }
 
 fn resolve_bin(name: &str) -> Option<PathBuf> {
+    static BIN_CACHE: OnceLock<RwLock<HashMap<String, Option<PathBuf>>>> = OnceLock::new();
+    let cache = BIN_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read() {
+        if let Some(cached) = guard.get(name) {
+            return cached.clone();
+        }
+    }
+
+    let resolved = resolve_bin_uncached(name);
+    if let Ok(mut guard) = cache.write() {
+        guard.insert(name.to_string(), resolved.clone());
+    }
+    resolved
+}
+
+fn resolve_bin_uncached(name: &str) -> Option<PathBuf> {
     let exe = if cfg!(target_os = "windows") {
         format!("{name}.exe")
     } else {
@@ -749,70 +766,6 @@ struct DeleteFileRequest {
     path: String,
 }
 
-fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let raw_str = path.to_string_lossy();
-        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
-        let status = std::process::Command::new("powershell.exe")
-            .creation_flags(0x0800_0000)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
-            ])
-            .env("DOWNPLAY_TRASH_PATH", clean_str)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| format!("Recycle failed: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("Recycle failed".to_string())
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::fs::remove_file(path).map_err(|e| format!("Delete failed: {e}"))
-    }
-}
-
-fn move_dir_to_recycle_bin(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let raw_str = path.to_string_lossy();
-        let clean_str = raw_str.strip_prefix(r"\\?\").unwrap_or(&raw_str);
-        let status = std::process::Command::new("powershell.exe")
-            .creation_flags(0x0800_0000)
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:DOWNPLAY_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')",
-            ])
-            .env("DOWNPLAY_TRASH_PATH", clean_str)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| format!("Recycle failed: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("Recycle failed".to_string())
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::fs::remove_dir_all(path).map_err(|e| format!("Delete failed: {e}"))
-    }
-}
-
 async fn delete_folder_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoResponse {
     let raw = Path::new(&req.path);
     let Some(canonical) = canonicalize_within_allowed_roots(raw) else {
@@ -828,10 +781,15 @@ async fn delete_folder_endpoint(Json(req): Json<DeleteFileRequest>) -> impl Into
     if !has_allowed_parent {
         return (StatusCode::FORBIDDEN, "Cannot delete root folder").into_response();
     }
-    if let Err(e) = move_dir_to_recycle_bin(&canonical) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    let res = tokio::task::spawn_blocking(move || {
+        trash::delete(&canonical).map_err(|e| format!("Recycle failed: {e}"))
+    })
+    .await;
+    match res {
+        Ok(Ok(())) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Delete task failed: {e}")).into_response(),
     }
-    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoResponse {
@@ -845,15 +803,22 @@ async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoRe
     if !canonical.is_file() {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     }
-    if let Err(e) = move_to_recycle_bin(&canonical) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut to_trash = vec![canonical.clone()];
+        let lrc = canonical.with_extension("lrc");
+        if lrc.is_file() {
+            to_trash.push(lrc);
+        }
+        trash::delete_all(&to_trash).map_err(|e| format!("Recycle failed: {e}"))
+    })
+    .await;
+    match res {
+        Ok(Ok(())) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Delete task failed: {e}")).into_response(),
     }
-    let lrc = canonical.with_extension("lrc");
-    if lrc.is_file() {
-        let _ = move_to_recycle_bin(&lrc);
-    }
-    Json(serde_json::json!({ "ok": true })).into_response()
 }
+
 async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
     let dir_path = q
         .dir
@@ -864,8 +829,13 @@ async fn library(Query(q): Query<LibraryQuery>) -> impl IntoResponse {
         return Json(Vec::<serde_json::Value>::new());
     };
 
-    let mut items = Vec::new();
-    scan_server_dir(&canonical_dir, &mut items, true, None);
+    let items = tokio::task::spawn_blocking(move || {
+        let mut items = Vec::new();
+        scan_server_dir(&canonical_dir, &mut items, true, None);
+        items
+    })
+    .await
+    .unwrap_or_default();
     Json(items)
 }
 
@@ -884,10 +854,10 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
     let content_type = mime_type_for(&path);
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
-        let Ok(mut file) = File::open(&path) else {
+        let Ok(mut file) = tokio::fs::File::open(&path).await else {
             return (StatusCode::NOT_FOUND, "Not found").into_response();
         };
-        let Ok(meta) = file.metadata() else {
+        let Ok(meta) = file.metadata().await else {
             return (StatusCode::NOT_FOUND, "Not found").into_response();
         };
         if !meta.is_file() {
@@ -908,8 +878,8 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
                 if start < total && start <= end {
                     let len = (end - start + 1) as usize;
                     let mut buf = vec![0u8; len];
-                    if file.seek(SeekFrom::Start(start)).is_ok()
-                        && file.read_exact(&mut buf).is_ok()
+                    if file.seek(SeekFrom::Start(start)).await.is_ok()
+                        && file.read_exact(&mut buf).await.is_ok()
                     {
                         return Response::builder()
                             .status(StatusCode::PARTIAL_CONTENT)
@@ -993,7 +963,12 @@ async fn sidecars(Query(q): Query<SidecarQuery>) -> impl IntoResponse {
     let Some(canonical) = canonicalize_within_allowed_roots(Path::new(&q.path)) else {
         return Json(serde_json::json!({ "subtitles": [], "lrcUrl": null }));
     };
-    let discovered = discover_sidecars(&canonical);
+    let discovered = tokio::task::spawn_blocking(move || discover_sidecars(&canonical))
+        .await
+        .ok();
+    let Some(discovered) = discovered else {
+        return Json(serde_json::json!({ "subtitles": [], "lrcUrl": null }));
+    };
     let subtitles: Vec<serde_json::Value> = discovered
         .subtitles
         .into_iter()

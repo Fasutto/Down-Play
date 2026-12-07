@@ -157,6 +157,14 @@ export class PlatformService {
     return () => {};
   }
 
+  public static subscribeEngineStatus(onUpdated: () => void): () => void {
+    if (!isTauri()) return () => {};
+    const unlistenPromise = listen('engine-status-updated', () => onUpdated());
+    return () => {
+      unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }
+
   public static async getEngineStatus(): Promise<EngineStatusInfo> {
     if (isTauri()) {
       try {

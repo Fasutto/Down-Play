@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader as StdBufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock as StdRwLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command;
 use tokio::sync::RwLock as AsyncRwLock;
@@ -133,8 +133,10 @@ pub struct EngineStatus {
 
 static YT_DLP_LOCK: OnceLock<Arc<AsyncRwLock<()>>> = OnceLock::new();
 static ACTIVE_PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+static ACTIVE_DOWNLOAD_IDS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static CANCELLED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static PAUSED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static YT_DLP_VERSION_CACHE: OnceLock<StdRwLock<Option<String>>> = OnceLock::new();
 
 pub fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
     YT_DLP_LOCK.get_or_init(|| Arc::new(AsyncRwLock::new(())))
@@ -144,12 +146,20 @@ fn active_pids() -> &'static Mutex<HashMap<String, u32>> {
     ACTIVE_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn active_download_ids() -> &'static Mutex<HashSet<String>> {
+    ACTIVE_DOWNLOAD_IDS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 fn cancelled_tasks() -> &'static Mutex<HashSet<String>> {
     CANCELLED_TASKS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 fn paused_tasks() -> &'static Mutex<HashSet<String>> {
     PAUSED_TASKS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn yt_dlp_version_cache() -> &'static StdRwLock<Option<String>> {
+    YT_DLP_VERSION_CACHE.get_or_init(|| StdRwLock::new(None))
 }
 
 pub fn sanitize_filename(name: &str) -> Option<String> {
@@ -198,13 +208,19 @@ pub fn cancel_download_task(task_id: &str) -> bool {
     if let Ok(mut paused) = paused_tasks().lock() {
         paused.remove(task_id);
     }
-    if let Ok(mut set) = cancelled_tasks().lock() {
-        set.insert(task_id.to_string());
-    }
     let pid_opt = active_pids()
         .lock()
         .ok()
         .and_then(|mut map| map.remove(task_id));
+    let is_registered = active_download_ids()
+        .lock()
+        .map(|set| set.contains(task_id))
+        .unwrap_or(false);
+    if pid_opt.is_some() || is_registered {
+        if let Ok(mut set) = cancelled_tasks().lock() {
+            set.insert(task_id.to_string());
+        }
+    }
     if let Some(pid) = pid_opt {
         kill_process_tree(pid);
         true
@@ -214,13 +230,19 @@ pub fn cancel_download_task(task_id: &str) -> bool {
 }
 
 pub fn pause_download_task(task_id: &str) -> bool {
-    if let Ok(mut set) = paused_tasks().lock() {
-        set.insert(task_id.to_string());
-    }
     let pid_opt = active_pids()
         .lock()
         .ok()
         .and_then(|mut map| map.remove(task_id));
+    let is_registered = active_download_ids()
+        .lock()
+        .map(|set| set.contains(task_id))
+        .unwrap_or(false);
+    if pid_opt.is_some() || is_registered {
+        if let Ok(mut set) = paused_tasks().lock() {
+            set.insert(task_id.to_string());
+        }
+    }
     if let Some(pid) = pid_opt {
         kill_process_tree(pid);
         true
@@ -231,15 +253,27 @@ pub fn pause_download_task(task_id: &str) -> bool {
 
 pub async fn get_engine_status(app: &AppHandle) -> EngineStatus {
     let ffmpeg_ready = resolve_binary_path(app, "ffmpeg").is_some();
-    let yt_dlp_version = if let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") {
-        new_command(&yt_dlp)
+    let cached_version = yt_dlp_version_cache()
+        .read()
+        .ok()
+        .and_then(|g| g.clone());
+    let yt_dlp_version = if cached_version.is_some() {
+        cached_version
+    } else if let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") {
+        let fetched = new_command(&yt_dlp)
             .args(["--version"])
             .output()
             .await
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        if let Some(ref ver) = fetched {
+            if let Ok(mut g) = yt_dlp_version_cache().write() {
+                *g = Some(ver.clone());
+            }
+        }
+        fetched
     } else {
         None
     };
@@ -330,8 +364,17 @@ pub fn prepare_or_get_cached_audio_pip_video(
         }
     }
 
-    static PIP_BUILD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let _guard = PIP_BUILD_LOCK.get_or_init(|| Mutex::new(())).lock().ok();
+    static PIP_KEY_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key_lock = PIP_KEY_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()
+        .map(|mut map| {
+            map.entry(key.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        });
+    let _guard = key_lock.as_ref().and_then(|m| m.lock().ok());
     if mp4_path.is_file() {
         if let Ok(meta) = mp4_path.metadata() {
             if meta.len() > 0 {
@@ -563,8 +606,8 @@ pub async fn update_yt_dlp(app: &AppHandle) -> Result<String, String> {
         let bin_dir = local_data.join("bin");
         let dest = bin_dir.join(exe_name);
         if current_yt_dlp != dest {
-            if std::fs::create_dir_all(&bin_dir).is_ok() {
-                let _ = std::fs::copy(&current_yt_dlp, &dest);
+            if tokio::fs::create_dir_all(&bin_dir).await.is_ok() {
+                let _ = tokio::fs::copy(&current_yt_dlp, &dest).await;
             }
         }
         if dest.is_file() {
@@ -598,6 +641,9 @@ pub async fn update_yt_dlp(app: &AppHandle) -> Result<String, String> {
 
     if let Ok(mut guard) = binary_path_cache().write() {
         guard.remove("yt-dlp");
+    }
+    if let Ok(mut guard) = yt_dlp_version_cache().write() {
+        *guard = None;
     }
 
     if stdout.contains("is up to date") {
@@ -900,8 +946,12 @@ pub fn validate_sponsorblock_mode(mode: &str) -> Option<&'static str> {
 
 /// Enables Node.js as a `yt-dlp` JS runtime when `node` is installed in PATH.
 pub fn append_js_runtime_args(args: &mut Vec<String>) {
-    let exe = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
-    if let Some(node_path) = find_in_system_path(exe) {
+    static NODE_BIN_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let node_opt = NODE_BIN_CACHE.get_or_init(|| {
+        let exe = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
+        find_in_system_path(exe)
+    });
+    if let Some(node_path) = node_opt {
         args.push("--js-runtimes".into());
         args.push(format!("node:{}", node_path.to_string_lossy()));
     }
@@ -1790,6 +1840,10 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         let app_done = app.clone();
         let output_dir_clone = output_dir.clone();
 
+        if let Ok(mut set) = active_download_ids().lock() {
+            set.insert(task_id.clone());
+        }
+
         let done = tokio::task::spawn_blocking(move || -> Option<(String, Option<ParsedTrackMeta>, bool, bool)> {
             let _hold_lock = read_guard;
 
@@ -1907,72 +1961,82 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 let mut stream_pass: u32 = 0;
                 let mut max_progress: f64 = 0.0;
                 let mut parsed_meta: Option<ParsedTrackMeta> = None;
+                let mut last_emitted_merging = false;
+                let mut last_emitted_pct_x10: i64 = -1;
                 if let Some(so) = stdout {
                     let mut reader = StdBufReader::new(so);
                     let mut raw_line = Vec::new();
                     while reader.read_until(b'\n', &mut raw_line).unwrap_or(0) > 0 {
-                        let line_cow = String::from_utf8_lossy(&raw_line);
-                        let line = line_cow.trim_end_matches(&['\r', '\n'][..]).to_string();
-                        raw_line.clear();
-                        if let Some(meta) = parse_track_meta_line(&line) {
-                            parsed_meta = Some(meta);
-                            continue;
-                        }
-                        if let Some(fp) = parse_final_filepath_line(&line) {
-                            printed_file_path = fp;
-                            continue;
-                        }
-                        if line.starts_with("[download] Destination: ") {
-                            stream_pass = stream_pass.saturating_add(1);
-                        }
-                        if line.starts_with("[Merger]")
-                            || line.starts_with("[ExtractAudio]")
-                            || line.starts_with("[EmbedThumbnail]")
-                            || line.starts_with("[Metadata]")
-                            || line.starts_with("[ModifyChapters]")
-                            || line.starts_with("[SplitChapters]")
                         {
-                            max_progress = max_progress.max(99.0);
-                            let _ = app_clone.emit(
-                                "download-progress",
-                                DownloadProgressPayload {
-                                    task_id: task_id.clone(),
-                                    progress: max_progress,
-                                    speed: String::new(),
-                                    eta: String::new(),
-                                    downloaded_bytes: None,
-                                    total_bytes: None,
-                                    speed_bytes: None,
-                                    stage: Some("merging".to_string()),
-                                },
-                            );
-                        }
-                        if let Some(parsed) = parse_progress_line(&line) {
-                            let scaled = if is_audio {
-                                parsed.progress * 0.98
-                            } else if stream_pass <= 1 {
-                                parsed.progress * 0.90
+                            let line_cow = String::from_utf8_lossy(&raw_line);
+                            let line = line_cow.trim_end_matches(&['\r', '\n'][..]);
+                            if let Some(meta) = parse_track_meta_line(line) {
+                                parsed_meta = Some(meta);
+                            } else if let Some(fp) = parse_final_filepath_line(line) {
+                                printed_file_path = fp;
                             } else {
-                                90.0 + parsed.progress * 0.09
-                            };
-                            max_progress = max_progress.max(scaled.min(99.0));
-                            let _ = app_clone.emit(
-                                "download-progress",
-                                DownloadProgressPayload {
-                                    task_id: task_id.clone(),
-                                    progress: max_progress,
-                                    speed: parsed.speed,
-                                    eta: parsed.eta,
-                                    downloaded_bytes: parsed.downloaded_bytes,
-                                    total_bytes: parsed.total_bytes,
-                                    speed_bytes: parsed.speed_bytes,
-                                    stage: Some("downloading".to_string()),
-                                },
-                            );
+                                if line.starts_with("[download] Destination: ") {
+                                    stream_pass = stream_pass.saturating_add(1);
+                                    last_emitted_merging = false;
+                                }
+                                if line.starts_with("[Merger]")
+                                    || line.starts_with("[ExtractAudio]")
+                                    || line.starts_with("[EmbedThumbnail]")
+                                    || line.starts_with("[Metadata]")
+                                    || line.starts_with("[ModifyChapters]")
+                                    || line.starts_with("[SplitChapters]")
+                                {
+                                    max_progress = max_progress.max(99.0);
+                                    let pct_x10 = (max_progress * 10.0).round() as i64;
+                                    if !last_emitted_merging || pct_x10 != last_emitted_pct_x10 {
+                                        last_emitted_merging = true;
+                                        last_emitted_pct_x10 = pct_x10;
+                                        let _ = app_clone.emit(
+                                            "download-progress",
+                                            DownloadProgressPayload {
+                                                task_id: task_id.clone(),
+                                                progress: max_progress,
+                                                speed: String::new(),
+                                                eta: String::new(),
+                                                downloaded_bytes: None,
+                                                total_bytes: None,
+                                                speed_bytes: None,
+                                                stage: Some("merging".to_string()),
+                                            },
+                                        );
+                                    }
+                                }
+                                if let Some(parsed) = parse_progress_line(line) {
+                                    let scaled = if is_audio {
+                                        parsed.progress * 0.98
+                                    } else if stream_pass <= 1 {
+                                        parsed.progress * 0.90
+                                    } else {
+                                        90.0 + parsed.progress * 0.09
+                                    };
+                                    max_progress = max_progress.max(scaled.min(99.0));
+                                    last_emitted_merging = false;
+                                    last_emitted_pct_x10 = (max_progress * 10.0).round() as i64;
+                                    let _ = app_clone.emit(
+                                        "download-progress",
+                                        DownloadProgressPayload {
+                                            task_id: task_id.clone(),
+                                            progress: max_progress,
+                                            speed: parsed.speed,
+                                            eta: parsed.eta,
+                                            downloaded_bytes: parsed.downloaded_bytes,
+                                            total_bytes: parsed.total_bytes,
+                                            speed_bytes: parsed.speed_bytes,
+                                            stage: Some("downloading".to_string()),
+                                        },
+                                    );
+                                }
+                                if let Some(dest) = parse_destination_path(line) {
+                                    last_file_path = dest;
+                                }
+                            }
                         }
-                        if let Some(dest) = parse_destination_path(&line) {
-                            last_file_path = dest;
-                        }
+                        raw_line.clear();
                     }
                 }
 
@@ -2061,6 +2125,16 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         })
         .await;
 
+        if let Ok(mut set) = active_download_ids().lock() {
+            set.remove(&task_id_done);
+        }
+        if let Ok(mut set) = cancelled_tasks().lock() {
+            set.remove(&task_id_done);
+        }
+        if let Ok(mut set) = paused_tasks().lock() {
+            set.remove(&task_id_done);
+        }
+
         if let Ok(Some((final_path, track_meta, is_music, used_cookies))) = done {
             let ffmpeg_for_post = resolve_binary_path(&app_done, "ffmpeg");
             let lyrics_cache_dir = app_done
@@ -2070,22 +2144,23 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 .map(|d| d.join("lyrics"));
 
             if !is_audio {
-                if let Some(ref ff) = ffmpeg_for_post {
-                    let media_p = Path::new(&final_path);
-                    let sidecars = crate::lyrics::discover_sidecars(media_p);
-                    if !sidecars.subtitles.is_empty() {
-                        let mut streams = crate::lyrics::probe_embedded_subtitle_streams(ff, media_p);
-                        if streams.is_empty()
-                            && crate::lyrics::embed_vtt_subtitles_in_video(ff, media_p, &sidecars.subtitles)
-                        {
-                            streams = crate::lyrics::probe_embedded_subtitle_streams(ff, media_p);
-                        }
-                        if !streams.is_empty() {
-                            for (_lang, vtt_p) in sidecars.subtitles {
-                                let _ = std::fs::remove_file(vtt_p);
+                if let Some(ff) = ffmpeg_for_post.clone() {
+                    let final_path_sub = final_path.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let media_p = Path::new(&final_path_sub);
+                        let sidecars = crate::lyrics::discover_sidecars(media_p);
+                        if !sidecars.subtitles.is_empty() {
+                            let streams = crate::lyrics::probe_embedded_subtitle_streams(&ff, media_p);
+                            let embedded_ok = !streams.is_empty()
+                                || crate::lyrics::embed_vtt_subtitles_in_video(&ff, media_p, &sidecars.subtitles);
+                            if embedded_ok {
+                                for (_lang, vtt_p) in sidecars.subtitles {
+                                    let _ = std::fs::remove_file(vtt_p);
+                                }
                             }
                         }
-                    }
+                    })
+                    .await;
                 }
             }
 
