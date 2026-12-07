@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Url as TauriUrl, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Url as TauriUrl, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::{Semaphore, oneshot};
 
 const BRIDGE_HOST: &str = "downplay-bridge.invalid";
@@ -70,6 +70,41 @@ fn classify_navigation(url: &TauriUrl) -> NavAction {
         return NavAction::Allow;
     }
     NavAction::Deny
+}
+
+fn classify_apple_navigation(url: &TauriUrl) -> NavAction {
+    if url.as_str() == "about:blank" {
+        return NavAction::Allow;
+    }
+    if url.scheme() != "https" {
+        return NavAction::Deny;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return NavAction::Deny;
+    };
+    if host == BRIDGE_HOST {
+        return NavAction::Bridge;
+    }
+    if host == "music.apple.com" || host == "embed.music.apple.com" {
+        return NavAction::Allow;
+    }
+    NavAction::Deny
+}
+
+fn is_amazon_login_allowed(url: &TauriUrl) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    host == "www.amazon.com"
+        || host.ends_with(".amazon.com")
+        || host.contains(".amazon.")
+        || playlist_import::is_amazon_music_host(&host)
 }
 
 struct ChunkAssembler {
@@ -172,7 +207,7 @@ struct ScrapedPayload {
     error: Option<String>,
 }
 
-fn clean_playlist_title(raw: Option<&str>) -> String {
+fn clean_playlist_title(raw: Option<&str>, source: &str) -> String {
     let mut title = raw
         .map(decode_html_entities_basic)
         .unwrap_or_default()
@@ -188,6 +223,9 @@ fn clean_playlist_title(raw: Option<&str>) -> String {
         " auf amazon music",
         " su amazon music",
         " no amazon music",
+        " - apple music",
+        " on apple music",
+        " en apple music",
     ] {
         if lower.ends_with(suffix) {
             let cut = title.len().saturating_sub(suffix.len());
@@ -196,7 +234,13 @@ fn clean_playlist_title(raw: Option<&str>) -> String {
             break;
         }
     }
-    if title.is_empty() || title.eq_ignore_ascii_case("amazon music") {
+    if source == "apple" {
+        if title.is_empty() || title.eq_ignore_ascii_case("apple music") {
+            "Apple Music Playlist".to_string()
+        } else {
+            title
+        }
+    } else if title.is_empty() || title.eq_ignore_ascii_case("amazon music") {
         "Amazon Music Playlist".to_string()
     } else {
         title
@@ -265,7 +309,10 @@ fn normalize_scraped_tracks(
             .unwrap_or_default();
         let duration_secs = parse_scraped_duration(item.duration.as_ref());
 
-        if artist.is_empty() && duration_secs.is_none() && is_ui_chrome_title(&title.to_ascii_lowercase()) {
+        if artist.is_empty()
+            && duration_secs.is_none()
+            && is_ui_chrome_title(&title.to_ascii_lowercase())
+        {
             continue;
         }
 
@@ -283,7 +330,11 @@ fn normalize_scraped_tracks(
         let cover_url = clean_https_url(item.cover_url.as_deref())
             .or_else(|| fallback_cover.map(|s| s.to_string()));
 
-        let key = format!("{}|{}", artist.to_ascii_lowercase(), title.to_ascii_lowercase());
+        let key = format!(
+            "{}|{}",
+            artist.to_ascii_lowercase(),
+            title.to_ascii_lowercase()
+        );
         if seen.insert(key) {
             out.push(ImportedTrack {
                 title,
@@ -333,11 +384,14 @@ fn enrich_tracks(primary: &mut [ImportedTrack], secondary: &[ImportedTrack]) {
     }
 }
 
-pub(crate) fn parse_amazon_webview_payload(raw_json: &str) -> Result<ExternalPlaylist, String> {
-    let payload: ScrapedPayload = serde_json::from_str(raw_json)
-        .map_err(|e| format!("ERR_AMAZON_PARSE_FAILED: {e}"))?;
+pub(crate) fn parse_webview_payload(
+    raw_json: &str,
+    source: &str,
+) -> Result<ExternalPlaylist, String> {
+    let payload: ScrapedPayload =
+        serde_json::from_str(raw_json).map_err(|e| format!("ERR_AMAZON_PARSE_FAILED: {e}"))?;
 
-    let title = clean_playlist_title(payload.title.as_deref());
+    let title = clean_playlist_title(payload.title.as_deref(), source);
     let cover_url = clean_https_url(payload.cover_url.as_deref());
     let header_artist = payload
         .header_artist
@@ -369,6 +423,9 @@ pub(crate) fn parse_amazon_webview_payload(raw_json: &str) -> Result<ExternalPla
     };
 
     if tracks.is_empty() {
+        if source == "apple" {
+            return Err("ERR_APPLE_EMPTY".to_string());
+        }
         if payload.error.as_deref() == Some("AUTH_REQUIRED") {
             return Err("ERR_AMAZON_AUTH_REQUIRED".to_string());
         }
@@ -380,13 +437,18 @@ pub(crate) fn parse_amazon_webview_payload(raw_json: &str) -> Result<ExternalPla
         .and_then(|hint| (hint > tracks.len().saturating_add(2)).then_some(true));
 
     Ok(ExternalPlaylist {
-        source: "amazon".to_string(),
+        source: source.to_string(),
         title,
         cover_url,
         tracks,
         truncated,
         total_tracks_hint: payload.total_tracks_hint,
     })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn parse_amazon_webview_payload(raw_json: &str) -> Result<ExternalPlaylist, String> {
+    parse_webview_payload(raw_json, "amazon")
 }
 
 struct WindowCleanupGuard(Option<WebviewWindow>);
@@ -1345,21 +1407,116 @@ fn split_sender(
     }
 }
 
-pub async fn import_amazon_playlist_via_webview(
+const APPLE_SCRAPER_INIT_SCRIPT: &str = r##"(function() {
+  if (window.top !== window) return;
+  if (window.__dpAppleScraperStarted) return;
+  window.__dpAppleScraperStarted = true;
+  const NONCE = "__DOWNPLAY_NONCE__";
+  let sent = false;
+
+  function chunkUtf16Safe(str, maxChars) {
+    const chunks = [];
+    let start = 0;
+    while (start < str.length) {
+      let end = Math.min(start + maxChars, str.length);
+      if (end < str.length) {
+        const code = str.charCodeAt(end - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) end--;
+      }
+      chunks.push(str.slice(start, end));
+      start = end;
+    }
+    return chunks.length ? chunks : ["{}"];
+  }
+
+  function scanApple() {
+    const titleEl = document.querySelector('[data-testid="non-editable-product-title"], h1');
+    const title = (titleEl?.textContent || document.querySelector('meta[property="og:title"]')?.getAttribute("content") || document.title || "").trim();
+    const coverEl = document.querySelector('[data-testid="artwork-component"] img[src], picture source[srcset]');
+    const rawCover = coverEl?.getAttribute("src") || (coverEl?.getAttribute("srcset") || "").split(" ")[0] || "";
+    const coverUrl = rawCover.startsWith("https://") ? rawCover : null;
+
+    const rows = document.querySelectorAll('.songs-list-row, [data-testid="track-list-item"]');
+    const domTracks = [];
+    const seen = new Set();
+    for (const row of rows) {
+      const tEl = row.querySelector('.songs-list-row__song-name, [data-testid="track-title"]');
+      const songTitle = (tEl?.textContent || "").trim();
+      if (!songTitle) continue;
+      const artistLinks = Array.from(row.querySelectorAll('.songs-list-row__by-line a, [data-testid="track-column-secondary"] a'));
+      const artist = artistLinks.map((a) => (a.textContent || "").trim()).filter(Boolean).join(", ");
+      const albumEl = row.querySelector('.songs-list-row__column--album a, [data-testid="track-column-tertiary"] a');
+      const album = (albumEl?.textContent || "").trim() || null;
+      const durEl = row.querySelector('.songs-list-row__length, time');
+      const duration = (durEl?.textContent || "").trim() || null;
+      const key = artist.toLowerCase() + "|" + songTitle.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      domTracks.push({ title: songTitle, artist: artist || null, album, duration });
+    }
+    return { title, coverUrl, domTracks };
+  }
+
+  function send(payload) {
+    if (sent) return;
+    sent = true;
+    const chunks = chunkUtf16Safe(JSON.stringify(payload), 2200);
+    for (let i = 0; i < chunks.length; i++) {
+      const url = "https://downplay-bridge.invalid/chunk?t=" + encodeURIComponent(NONCE)
+        + "&i=" + i + "&n=" + chunks.length + "&d=" + encodeURIComponent(chunks[i]);
+      setTimeout(() => { window.location.href = url; }, i * 25);
+    }
+  }
+
+  const startedAt = Date.now();
+  let lastCount = 0;
+  let stable = 0;
+  const timer = setInterval(() => {
+    const elapsed = Date.now() - startedAt;
+    const data = scanApple();
+    if (data.domTracks.length > 0) {
+      if (data.domTracks.length > lastCount) {
+        lastCount = data.domTracks.length;
+        stable = 0;
+      } else {
+        stable++;
+      }
+      if (stable >= 4 || elapsed > 18000) {
+        clearInterval(timer);
+        send({ title: data.title, coverUrl: data.coverUrl, domTracks: data.domTracks, apiTracks: [] });
+      }
+      return;
+    }
+    if (elapsed > 20000) {
+      clearInterval(timer);
+      send({ title: data.title, coverUrl: data.coverUrl, domTracks: [], apiTracks: [] });
+    }
+  }, 400);
+})();
+"##;
+
+async fn run_hidden_scraper_webview<F>(
     app: &AppHandle,
     parsed_url: &ReqwestUrl,
-) -> Result<ExternalPlaylist, String> {
+    label_prefix: &str,
+    template_script: &str,
+    timeout_secs: u64,
+    classifier: F,
+) -> Result<String, String>
+where
+    F: Fn(&TauriUrl) -> NavAction + Send + 'static,
+{
     let _permit = scrape_semaphore()
         .acquire()
         .await
         .map_err(|_| "ERR_AMAZON_WEBVIEW_INIT".to_string())?;
 
-    let target_url = TauriUrl::parse(parsed_url.as_str())
-        .map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
+    let target_url =
+        TauriUrl::parse(parsed_url.as_str()).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
     let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
-    let label = format!("amazon-import-{seq}");
+    let label = format!("{label_prefix}-{seq}");
     let nonce = next_nonce(seq);
-    let init_script = AMAZON_SCRAPER_INIT_SCRIPT.replace("__DOWNPLAY_NONCE__", &nonce);
+    let init_script = template_script.replace("__DOWNPLAY_NONCE__", &nonce);
 
     let (tx, rx) = oneshot::channel::<Result<String, String>>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
@@ -1378,7 +1535,7 @@ pub async fn import_amazon_playlist_via_webview(
         .initialization_script(&init_script)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
-        .on_navigation(move |url| match classify_navigation(url) {
+        .on_navigation(move |url| match classifier(url) {
             NavAction::Bridge => {
                 if let Ok(mut asm) = nav_assembler.lock() {
                     if let Some(raw_json) = asm.ingest_url(url) {
@@ -1399,13 +1556,69 @@ pub async fn import_amazon_playlist_via_webview(
 
     let guard = WindowCleanupGuard(Some(window));
 
-    let raw_json = tokio::time::timeout(Duration::from_secs(SCRAPE_TIMEOUT_SECS), rx)
+    let raw_json = tokio::time::timeout(Duration::from_secs(timeout_secs), rx)
         .await
         .map_err(|_| "ERR_AMAZON_TIMEOUT".to_string())?
         .map_err(|_| "ERR_AMAZON_WEBVIEW_CLOSED".to_string())??;
 
     drop(guard);
-    parse_amazon_webview_payload(&raw_json)
+    Ok(raw_json)
+}
+
+pub async fn import_amazon_playlist_via_webview(
+    app: &AppHandle,
+    parsed_url: &ReqwestUrl,
+) -> Result<ExternalPlaylist, String> {
+    let raw_json = run_hidden_scraper_webview(
+        app,
+        parsed_url,
+        "amazon-import",
+        AMAZON_SCRAPER_INIT_SCRIPT,
+        SCRAPE_TIMEOUT_SECS,
+        classify_navigation,
+    )
+    .await?;
+    parse_webview_payload(&raw_json, "amazon")
+}
+
+pub async fn import_apple_music_via_webview(
+    app: &AppHandle,
+    parsed_url: &ReqwestUrl,
+) -> Result<ExternalPlaylist, String> {
+    let raw_json = run_hidden_scraper_webview(
+        app,
+        parsed_url,
+        "apple-import",
+        APPLE_SCRAPER_INIT_SCRIPT,
+        28,
+        classify_apple_navigation,
+    )
+    .await?;
+    parse_webview_payload(&raw_json, "apple")
+}
+
+pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<(), String> {
+    let (source, parsed) = playlist_import::validate_external_playlist_url(raw_url)?;
+    if source != "amazon" {
+        return Err("ERR_IMPORT_AMAZON_PATH".to_string());
+    }
+    if let Some(existing) = app.get_webview_window("amazon-login") {
+        let _ = existing.destroy();
+    }
+    let target_url =
+        TauriUrl::parse(parsed.as_str()).map_err(|_| "ERR_AMAZON_INVALID_URL".to_string())?;
+    WebviewWindowBuilder::new(app, "amazon-login", WebviewUrl::External(target_url))
+        .title("Amazon Music Sign In — Down-Play")
+        .visible(true)
+        .focused(true)
+        .inner_size(1024.0, 760.0)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_navigation(is_amazon_login_allowed)
+        .build()
+        .map_err(|e| format!("ERR_AMAZON_WEBVIEW_INIT: {e}"))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1414,7 +1627,9 @@ mod tests {
 
     #[test]
     fn classify_navigation_enforces_strict_allowlist() {
-        let bridge = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=abc&i=0&n=1&d=%7B%7D").unwrap();
+        let bridge =
+            TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=abc&i=0&n=1&d=%7B%7D")
+                .unwrap();
         assert_eq!(classify_navigation(&bridge), NavAction::Bridge);
 
         let mx = TauriUrl::parse("https://music.amazon.com.mx/user-playlists/123").unwrap();
@@ -1442,7 +1657,8 @@ mod tests {
     #[test]
     fn chunk_assembler_reassembles_out_of_order_and_validates_nonce() {
         let mut asm = ChunkAssembler::new("nonce123".to_string());
-        let bad_nonce = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=wrong&i=0&n=2&d=abc").unwrap();
+        let bad_nonce =
+            TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=wrong&i=0&n=2&d=abc").unwrap();
         assert_eq!(asm.ingest_url(&bad_nonce), None);
 
         let chunk1 = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=nonce123&i=1&n=2&d=%2C%22k%22%3A%22%E6%97%A5%E6%9C%AC%E8%AA%9E%20M%C3%BAsica%22%7D").unwrap();
@@ -1451,21 +1667,29 @@ mod tests {
         // Duplicate chunk does not complete early
         assert_eq!(asm.ingest_url(&chunk1), None);
 
-        let chunk0 = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=nonce123&i=0&n=2&d=%7B%22a%22%3A1").unwrap();
-        let assembled = asm.ingest_url(&chunk0).expect("should assemble on final chunk");
+        let chunk0 = TauriUrl::parse(
+            "https://downplay-bridge.invalid/chunk?t=nonce123&i=0&n=2&d=%7B%22a%22%3A1",
+        )
+        .unwrap();
+        let assembled = asm
+            .ingest_url(&chunk0)
+            .expect("should assemble on final chunk");
         assert_eq!(assembled, r#"{"a":1,"k":"日本語 Música"}"#);
     }
 
     #[test]
     fn chunk_assembler_rejects_oversized_or_invalid_counts() {
         let mut asm = ChunkAssembler::new("n1".to_string());
-        let zero_count = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=n1&i=0&n=0&d=x").unwrap();
+        let zero_count =
+            TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=n1&i=0&n=0&d=x").unwrap();
         assert_eq!(asm.ingest_url(&zero_count), None);
 
-        let too_many = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=n1&i=0&n=300&d=x").unwrap();
+        let too_many =
+            TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=n1&i=0&n=300&d=x").unwrap();
         assert_eq!(asm.ingest_url(&too_many), None);
 
-        let oob_idx = TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=n1&i=2&n=2&d=x").unwrap();
+        let oob_idx =
+            TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=n1&i=2&n=2&d=x").unwrap();
         assert_eq!(asm.ingest_url(&oob_idx), None);
 
         let oversized_chunk = format!(
@@ -1643,5 +1867,26 @@ mod tests {
         assert_eq!(pl.tracks[0].title, "Track 1");
         assert_eq!(pl.tracks[314].title, "Track 315");
         assert_eq!(pl.tracks[314].duration_secs, Some(200.0));
+    }
+
+    #[test]
+    fn apple_navigation_and_payload_parsing_work_cleanly() {
+        let bridge =
+            TauriUrl::parse("https://downplay-bridge.invalid/chunk?t=x&i=0&n=1&d=x").unwrap();
+        assert_eq!(classify_apple_navigation(&bridge), NavAction::Bridge);
+        let apple = TauriUrl::parse("https://music.apple.com/us/playlist/hits/pl.123").unwrap();
+        assert_eq!(classify_apple_navigation(&apple), NavAction::Allow);
+        let evil = TauriUrl::parse("https://evil.example.com/").unwrap();
+        assert_eq!(classify_apple_navigation(&evil), NavAction::Deny);
+
+        let pl = parse_webview_payload(
+            r#"{ "title": "Summer Hits on Apple Music", "domTracks": [{ "title": "Cruel Summer", "artist": "Taylor Swift", "duration": "2:58" }], "apiTracks": [] }"#,
+            "apple",
+        )
+        .expect("apple payload");
+        assert_eq!(pl.source, "apple");
+        assert_eq!(pl.title, "Summer Hits");
+        assert_eq!(pl.tracks[0].title, "Cruel Summer");
+        assert_eq!(pl.tracks[0].duration_secs, Some(178.0));
     }
 }

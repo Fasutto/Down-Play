@@ -1041,6 +1041,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           <PlaylistImportModal
             isOpen={showImportModal}
             initialUrl={importInitialUrl}
+            downloadPath={downloadPath}
             cookiesBrowser={cookiesBrowser}
             cookiesFile={cookiesFile}
             spotifyClientId={spotifyClientId}

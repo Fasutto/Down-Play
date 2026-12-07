@@ -4,6 +4,16 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.6.0]` — `chang_dev` Branch
+
+### Added
+- **Top-5 match alternatives picker**: Returns up to 5 ranked YouTube/YT Music candidates per track in `MatchedTrack.alternatives` (`src-tauri/src/playlist_import.rs`) with an inline swap/pick selector per row in `PlaylistImportModal`.
+- **Duplicate detection in Playlist Import**: Scans the destination download folder to flag already-downloaded tracks (`In library`) with a **Skip/Include existing** toggle (`src/utils/importDuplicates.ts`).
+- **Apple Music hidden WebView fallback**: Refactored the hidden scraper WebView lifecycle (`src-tauri/src/amazon_webview.rs`) to fall back on Apple Music when static HTML returns `ERR_APPLE_EMPTY`.
+- **Interactive Amazon Music sign-in window**: Added `open_amazon_login_webview` and an inline **Sign in to Amazon Music** + **Retry** recovery bar when `ERR_AMAZON_AUTH_REQUIRED` occurs.
+
+---
+
 ## `[1.5.0]` — `chang_dev` Branch
 
 ### Added

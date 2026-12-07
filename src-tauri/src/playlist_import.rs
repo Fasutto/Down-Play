@@ -84,6 +84,8 @@ pub struct MatchedTrack {
     pub index: usize,
     pub source: ImportedTrack,
     pub matched: Option<PlaylistEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<PlaylistEntry>,
     pub confidence: f64,
     pub match_mode: String,
 }
@@ -2190,22 +2192,39 @@ fn merge_dedupe_candidates(base: &mut Vec<MatchCandidate>, extra: Vec<MatchCandi
     }
 }
 
-fn best_ytm_scored_candidate(
-    track: &ImportedTrack,
-    ytm_cands: &[MatchCandidate],
-) -> Option<(f64, MatchCandidate)> {
-    let mut best: Option<(f64, MatchCandidate)> = None;
-    for (rank, cand) in ytm_cands.iter().enumerate() {
-        let rank_bonus = (12.0 - (rank as f64 * 4.0)).max(0.0);
-        let s = score_youtube_candidate(track, cand, "audio") + rank_bonus;
-        if best.as_ref().map_or(true, |(bs, _)| s > *bs) {
-            best = Some((s, cand.clone()));
-        }
+fn candidate_to_playlist_entry(cand: &MatchCandidate) -> PlaylistEntry {
+    PlaylistEntry {
+        id: cand.id.clone(),
+        title: cand.title.clone(),
+        url: cand.url.clone(),
+        duration: cand.duration_secs,
+        thumbnail: cand.thumbnail.clone(),
+        uploader: if cand.uploader.is_empty() {
+            None
+        } else {
+            Some(cand.uploader.clone())
+        },
     }
-    best
 }
 
-async fn find_best_audio_candidate(
+fn push_ranked_candidates(
+    out: &mut Vec<(f64, MatchCandidate)>,
+    candidates: Vec<(f64, MatchCandidate)>,
+    limit: usize,
+) {
+    let mut combined = std::mem::take(out);
+    let mut seen: HashSet<String> = combined.iter().map(|(_, c)| c.id.clone()).collect();
+    for (score, cand) in candidates {
+        if seen.insert(cand.id.clone()) {
+            combined.push((score, cand));
+        }
+    }
+    combined.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    combined.truncate(limit);
+    *out = combined;
+}
+
+async fn rank_audio_candidates(
     track: &ImportedTrack,
     base_query: &str,
     yt_dlp: &Path,
@@ -2214,11 +2233,20 @@ async fn find_best_audio_candidate(
     cancel_flag: &AtomicBool,
     extra_pool: Vec<MatchCandidate>,
     include_audio_retry: bool,
-) -> Option<(f64, MatchCandidate)> {
+    limit: usize,
+) -> Vec<(f64, MatchCandidate)> {
     let mut ytm_cands = search_yt_music_songs(base_query).await;
-    let mut best = best_ytm_scored_candidate(track, &ytm_cands);
+    let mut scored_ytm: Vec<(f64, MatchCandidate)> = ytm_cands
+        .iter()
+        .enumerate()
+        .map(|(rank, cand)| {
+            let rank_bonus = (12.0 - (rank as f64 * 4.0)).max(0.0);
+            (score_youtube_candidate(track, cand, "audio") + rank_bonus, cand.clone())
+        })
+        .collect();
+    let mut best_score = scored_ytm.iter().map(|(s, _)| *s).fold(f64::NEG_INFINITY, f64::max);
 
-    if best.as_ref().map_or(true, |(s, _)| *s < 45.0) && !cancel_flag.load(Ordering::SeqCst) {
+    if best_score < 45.0 && !cancel_flag.load(Ordering::SeqCst) {
         let clean_title = strip_parenthetical_metadata(&track.title);
         if !clean_title.is_empty() && clean_title != track.title.trim() {
             let clean_query = if track.artist.trim().is_empty() {
@@ -2228,39 +2256,59 @@ async fn find_best_audio_candidate(
             };
             let retry_cands = search_yt_music_songs(&clean_query).await;
             merge_dedupe_candidates(&mut ytm_cands, retry_cands);
-            best = best_ytm_scored_candidate(track, &ytm_cands);
-        }
-    }
-
-    if best.as_ref().map_or(true, |(s, _)| *s < 30.0) && !cancel_flag.load(Ordering::SeqCst) {
-        let mut fb_pool = extra_pool;
-        let topic_cands =
-            search_youtube_candidates(yt_dlp, &format!("{base_query} topic"), cookies, cookies_file).await;
-        merge_dedupe_candidates(&mut fb_pool, topic_cands);
-
-        if include_audio_retry && !cancel_flag.load(Ordering::SeqCst) {
-            let top_topic = fb_pool
+            scored_ytm = ytm_cands
                 .iter()
-                .map(|c| score_youtube_candidate(track, c, "audio"))
-                .fold(f64::NEG_INFINITY, f64::max);
-            let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
-            if fb_pool.is_empty() || top_topic < fallback_threshold {
-                let audio_cands =
-                    search_youtube_candidates(yt_dlp, &format!("{base_query} audio"), cookies, cookies_file)
-                        .await;
-                merge_dedupe_candidates(&mut fb_pool, audio_cands);
-            }
-        }
-
-        for cand in fb_pool {
-            let s = score_youtube_candidate(track, &cand, "audio");
-            if best.as_ref().map_or(true, |(bs, _)| s > *bs) {
-                best = Some((s, cand));
-            }
+                .enumerate()
+                .map(|(rank, cand)| {
+                    let rank_bonus = (12.0 - (rank as f64 * 4.0)).max(0.0);
+                    (score_youtube_candidate(track, cand, "audio") + rank_bonus, cand.clone())
+                })
+                .collect();
+            best_score = scored_ytm.iter().map(|(s, _)| *s).fold(f64::NEG_INFINITY, f64::max);
         }
     }
 
-    best
+    let mut ranked = Vec::new();
+    push_ranked_candidates(&mut ranked, scored_ytm, limit);
+
+    if (best_score < 30.0 || ranked.len() < limit) && !cancel_flag.load(Ordering::SeqCst) {
+        let mut fb_pool = extra_pool;
+        if best_score < 30.0 {
+            let topic_cands =
+                search_youtube_candidates(yt_dlp, &format!("{base_query} topic"), cookies, cookies_file)
+                    .await;
+            merge_dedupe_candidates(&mut fb_pool, topic_cands);
+
+            if include_audio_retry && !cancel_flag.load(Ordering::SeqCst) {
+                let top_topic = fb_pool
+                    .iter()
+                    .map(|c| score_youtube_candidate(track, c, "audio"))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let fallback_threshold = if track.duration_secs.is_some() { 65.0 } else { 45.0 };
+                if fb_pool.is_empty() || top_topic < fallback_threshold {
+                    let audio_cands = search_youtube_candidates(
+                        yt_dlp,
+                        &format!("{base_query} audio"),
+                        cookies,
+                        cookies_file,
+                    )
+                    .await;
+                    merge_dedupe_candidates(&mut fb_pool, audio_cands);
+                }
+            }
+        }
+
+        let fb_scored: Vec<(f64, MatchCandidate)> = fb_pool
+            .into_iter()
+            .filter_map(|cand| {
+                let s = score_youtube_candidate(track, &cand, "audio");
+                if s > -1000.0 { Some((s, cand)) } else { None }
+            })
+            .collect();
+        push_ranked_candidates(&mut ranked, fb_scored, limit);
+    }
+
+    ranked
 }
 
 pub async fn match_tracks_with_yt_dlp<F>(
@@ -2311,6 +2359,7 @@ where
                     index: idx,
                     source: track,
                     matched: None,
+                    alternatives: Vec::new(),
                     confidence: 0.0,
                     match_mode: mode_str,
                 };
@@ -2323,7 +2372,7 @@ where
             };
 
             let mut resolved_mode = mode_str.clone();
-            let mut best: Option<(f64, MatchCandidate)> = None;
+            let mut ranked: Vec<(f64, MatchCandidate)> = Vec::new();
 
             if mode_str == "video" {
                 let candidates = search_youtube_candidates(
@@ -2334,22 +2383,17 @@ where
                 )
                 .await;
 
-                let mut best_mv: Option<(f64, MatchCandidate)> = None;
-                for cand in &candidates {
-                    if !is_credible_official_mv(&track, cand) {
-                        continue;
-                    }
-                    let s = score_youtube_candidate(&track, cand, "video");
-                    if best_mv.as_ref().map_or(true, |(bs, _)| s > *bs) {
-                        best_mv = Some((s, cand.clone()));
-                    }
-                }
+                let credible_mvs: Vec<(f64, MatchCandidate)> = candidates
+                    .iter()
+                    .filter(|cand| is_credible_official_mv(&track, cand))
+                    .map(|cand| (score_youtube_candidate(&track, cand, "video"), cand.clone()))
+                    .collect();
 
-                if let Some(found_mv) = best_mv {
-                    best = Some(found_mv);
+                if !credible_mvs.is_empty() {
+                    push_ranked_candidates(&mut ranked, credible_mvs, 5);
                 } else if !flag.load(Ordering::SeqCst) {
                     // Stage 2 fallback: no credible Official MV -> fetch clean YouTube Music studio track
-                    let best_audio = find_best_audio_candidate(
+                    let audio_ranked = rank_audio_candidates(
                         &track,
                         &base_query,
                         &bin,
@@ -2358,15 +2402,16 @@ where
                         &flag,
                         candidates,
                         false,
+                        5,
                     )
                     .await;
-                    if let Some((s, cand)) = best_audio.filter(|(score, _)| *score >= 10.0) {
+                    if audio_ranked.first().is_some_and(|(score, _)| *score >= 10.0) {
                         resolved_mode = "audio-fallback".to_string();
-                        best = Some((s, cand));
                     }
+                    ranked = audio_ranked;
                 }
             } else {
-                best = find_best_audio_candidate(
+                ranked = rank_audio_candidates(
                     &track,
                     &base_query,
                     &bin,
@@ -2375,33 +2420,37 @@ where
                     &flag,
                     Vec::new(),
                     true,
+                    5,
                 )
                 .await;
             }
 
-            let (confidence, matched) = match best {
-                Some((score, cand)) if score >= 10.0 => (
-                    score,
-                    Some(PlaylistEntry {
-                        id: cand.id,
-                        title: cand.title,
-                        url: cand.url,
-                        duration: cand.duration_secs,
-                        thumbnail: cand.thumbnail,
-                        uploader: if cand.uploader.is_empty() {
-                            None
-                        } else {
-                            Some(cand.uploader)
-                        },
-                    }),
-                ),
-                _ => (0.0, None),
+            let (confidence, matched, alternatives) = match ranked.first() {
+                Some((score, _cand)) if *score >= 10.0 => {
+                    let top = candidate_to_playlist_entry(&ranked[0].1);
+                    let alts = ranked[1..]
+                        .iter()
+                        .take(4)
+                        .map(|(_, c)| candidate_to_playlist_entry(c))
+                        .collect();
+                    (*score, Some(top), alts)
+                }
+                _ => {
+                    let alts = ranked
+                        .iter()
+                        .take(5)
+                        .filter(|(s, _)| *s > -1000.0)
+                        .map(|(_, c)| candidate_to_playlist_entry(c))
+                        .collect();
+                    (0.0, None, alts)
+                }
             };
 
             let item = MatchedTrack {
                 index: idx,
                 source: track,
                 matched,
+                alternatives,
                 confidence,
                 match_mode: resolved_mode,
             };

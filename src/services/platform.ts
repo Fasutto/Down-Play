@@ -27,6 +27,7 @@ export interface MatchedTrack {
   index: number;
   source: ImportedTrack;
   matched?: PlaylistEntry;
+  alternatives?: PlaylistEntry[];
   confidence: number;
   matchMode: 'audio' | 'video' | string;
 }
@@ -612,6 +613,15 @@ export class PlatformService {
       // ignore
     }
     return null;
+  }
+
+  public static async openAmazonLoginWebview(url: string): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      await invoke('open_amazon_login_webview', { url });
+    } catch (err) {
+      throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+    }
   }
 
   public static async importExternalPlaylist(

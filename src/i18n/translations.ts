@@ -331,6 +331,14 @@ export interface TranslationSchema {
     truncatedCsvBtn: string;
     officialMvBadge: string;
     fallbackAudioBadge: string;
+    alreadyInLibraryBadge: string;
+    skipExistingLabel: (count: number) => string;
+    includeExistingLabel: (count: number) => string;
+    swapMatchBtn: string;
+    pickMatchBtn: string;
+    alternativesTitle: string;
+    signInAmazonBtn: string;
+    retryLoadBtn: string;
     incompleteMatchError: (completed: number, total: number) => string;
     errors: {
       ERR_IMPORT_URL_EMPTY: string;
@@ -700,6 +708,14 @@ export const translations: Record<Language, TranslationSchema> = {
       truncatedCsvBtn: 'Importar CSV / TXT',
       officialMvBadge: 'MV Oficial',
       fallbackAudioBadge: 'YT Music',
+      alreadyInLibraryBadge: 'En biblioteca',
+      skipExistingLabel: (count) => `Omitir existentes (${count})`,
+      includeExistingLabel: (count) => `Incluir existentes (${count})`,
+      swapMatchBtn: 'Cambiar',
+      pickMatchBtn: 'Elegir',
+      alternativesTitle: 'Resultados alternativos en YouTube',
+      signInAmazonBtn: 'Iniciar sesión en Amazon Music',
+      retryLoadBtn: 'Reintentar',
       incompleteMatchError: (completed, total) =>
         `La búsqueda se detuvo en ${completed} de ${total} pistas. Pulsa "Re-buscar" para reintentar.`,
       errors: {
@@ -1074,6 +1090,14 @@ export const translations: Record<Language, TranslationSchema> = {
       truncatedCsvBtn: 'Import CSV / TXT',
       officialMvBadge: 'Official MV',
       fallbackAudioBadge: 'YT Music',
+      alreadyInLibraryBadge: 'In library',
+      skipExistingLabel: (count) => `Skip existing (${count})`,
+      includeExistingLabel: (count) => `Include existing (${count})`,
+      swapMatchBtn: 'Swap',
+      pickMatchBtn: 'Pick',
+      alternativesTitle: 'Alternate YouTube matches',
+      signInAmazonBtn: 'Sign in to Amazon Music',
+      retryLoadBtn: 'Retry',
       incompleteMatchError: (completed, total) =>
         `Matching stopped early at ${completed} of ${total} tracks. Click "Re-match" to retry.`,
       errors: {
