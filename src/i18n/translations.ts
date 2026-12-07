@@ -155,6 +155,11 @@ export interface TranslationSchema {
     customRemoveFromPlaylist: string;
     customEmptyPlaylists: string;
     customEmptyTracks: string;
+    sortLabel: string;
+    sortNewest: string;
+    sortOldest: string;
+    sortName: string;
+    sortSize: string;
   };
   mediaModal: {
     closeTitle: string;
@@ -201,6 +206,14 @@ export interface TranslationSchema {
     lyricsClickToSeek: string;
     lyricsFullscreenTitle: string;
     lyricsExitFullscreenTitle: string;
+    lyricsOffsetMinusTitle: string;
+    lyricsOffsetPlusTitle: string;
+    lyricsOffsetResetTitle: string;
+    lyricsManualSearchTitle: string;
+    lyricsSearchPlaceholder: string;
+    lyricsSearchBtn: string;
+    lyricsSearchEmpty: string;
+    lyricsApplyBtn: string;
     settingsTitle: string;
     subtitlesMenuLabel: string;
     speedMenuLabel: string;
@@ -527,6 +540,11 @@ export const translations: Record<Language, TranslationSchema> = {
       customRemoveFromPlaylist: 'Quitar de la lista',
       customEmptyPlaylists: 'Aún no tienes listas personalizadas. Crea una arriba o usa el botón + en cualquier archivo.',
       customEmptyTracks: 'Esta lista aún no tiene archivos disponibles.',
+      sortLabel: 'Ordenar',
+      sortNewest: 'Más recientes',
+      sortOldest: 'Más antiguos',
+      sortName: 'Nombre',
+      sortSize: 'Tamaño',
     },
     mediaModal: {
       closeTitle: 'Cerrar (Esc)',
@@ -574,6 +592,14 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsClickToSeek: 'Haz clic en un verso para saltar',
       lyricsFullscreenTitle: 'Letra en pantalla completa (F)',
       lyricsExitFullscreenTitle: 'Salir de pantalla completa (Esc)',
+      lyricsOffsetMinusTitle: 'Atrasar letra 0.5 s',
+      lyricsOffsetPlusTitle: 'Adelantar letra 0.5 s',
+      lyricsOffsetResetTitle: 'Restablecer desfase de letra',
+      lyricsManualSearchTitle: 'Buscar otra letra en LRCLIB',
+      lyricsSearchPlaceholder: 'Título o artista...',
+      lyricsSearchBtn: 'Buscar',
+      lyricsSearchEmpty: 'No se encontraron letras sincronizadas.',
+      lyricsApplyBtn: 'Usar',
       settingsTitle: 'Configuración',
       subtitlesMenuLabel: 'Subtítulos',
       speedMenuLabel: 'Velocidad de reproducción',
@@ -909,6 +935,11 @@ export const translations: Record<Language, TranslationSchema> = {
       customRemoveFromPlaylist: 'Remove from playlist',
       customEmptyPlaylists: 'You have no custom playlists yet. Create one above or click + on any item.',
       customEmptyTracks: 'This playlist has no available tracks yet.',
+      sortLabel: 'Sort',
+      sortNewest: 'Newest',
+      sortOldest: 'Oldest',
+      sortName: 'Name',
+      sortSize: 'Size',
     },
     mediaModal: {
       closeTitle: 'Close (Esc)',
@@ -956,6 +987,14 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsClickToSeek: 'Click any line to seek',
       lyricsFullscreenTitle: 'Fullscreen lyrics (F)',
       lyricsExitFullscreenTitle: 'Exit fullscreen (Esc)',
+      lyricsOffsetMinusTitle: 'Delay lyrics by 0.5s',
+      lyricsOffsetPlusTitle: 'Advance lyrics by 0.5s',
+      lyricsOffsetResetTitle: 'Reset lyrics offset',
+      lyricsManualSearchTitle: 'Search other lyrics on LRCLIB',
+      lyricsSearchPlaceholder: 'Track title or artist...',
+      lyricsSearchBtn: 'Search',
+      lyricsSearchEmpty: 'No synced lyrics found.',
+      lyricsApplyBtn: 'Use',
       settingsTitle: 'Settings',
       subtitlesMenuLabel: 'Subtitles/CC',
       speedMenuLabel: 'Playback speed',

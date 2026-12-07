@@ -1,7 +1,9 @@
 import React, { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Maximize, Minimize, Mic2, Music, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
+import { Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, X } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { SyncedLyricsState } from '../hooks/useSyncedLyrics';
+import { PlatformService, LyricsSearchCandidate } from '../services/platform';
+import { formatLyricsOffset, LYRICS_OFFSET_STEP_SECS } from '../utils/lyricsOffset';
 
 export interface LyricsStageTrack {
   title: string;
@@ -95,6 +97,12 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
     const [rgb, setRgb] = useState<Rgb>(() => (track.thumbnail && paletteCache.get(track.thumbnail)) || DEFAULT_RGB);
     const [isPlaying, setIsPlaying] = useState(false);
     const [duration, setDuration] = useState(0);
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [searching, setSearching] = useState(false);
+    const [searchError, setSearchError] = useState<string | null>(null);
+    const [searchResults, setSearchResults] = useState<LyricsSearchCandidate[] | null>(null);
+    const [applyingCandidateId, setApplyingCandidateId] = useState<number | null>(null);
 
     const setRefs = useCallback(
       (el: HTMLDivElement | null) => {
@@ -254,11 +262,61 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       return () => window.removeEventListener('keydown', onKey);
     }, [embedded, toggleFullscreen, onClose, resumePromptTime, videoRef, duration, lyrics]);
 
-    // Reset scroll to top when switching tracks or loading a new track's lyrics
+    // Reset scroll & manual search state when switching tracks or loading lyrics
     useEffect(() => {
       userScrollUntilRef.current = 0;
       lyricsScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
     }, [track.title, track.thumbnail, lyrics.lines]);
+
+    useEffect(() => {
+      setSearchOpen(false);
+      setSearchResults(null);
+      setSearchError(null);
+      setSearchQuery(track.title || '');
+    }, [track.title]);
+
+    const handleRunManualSearch = useCallback(async (queryText?: string) => {
+      const q = (queryText ?? searchQuery).trim();
+      if (!q) return;
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const candidates = await PlatformService.searchLyricsCandidates(q, track.channel);
+        setSearchResults(candidates);
+      } catch (err) {
+        setSearchError(err instanceof Error ? err.message : String(err));
+        setSearchResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, [searchQuery, track.channel]);
+
+    const openManualSearch = useCallback(() => {
+      const { song: cleanSong, artist: cleanArtist } = splitTitleArtist(track);
+      const initialQuery = cleanArtist ? `${cleanSong} ${cleanArtist}` : cleanSong || track.title;
+      setSearchOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          setSearchQuery(initialQuery);
+          if (!searchResults && initialQuery.trim()) {
+            void handleRunManualSearch(initialQuery);
+          }
+        }
+        return next;
+      });
+    }, [track, searchResults, handleRunManualSearch]);
+
+    const handleApplyCandidate = useCallback(async (cand: LyricsSearchCandidate) => {
+      setApplyingCandidateId(cand.id);
+      try {
+        const ok = await lyrics.applyManualLyrics(cand.syncedLyrics);
+        if (ok) {
+          setSearchOpen(false);
+        }
+      } finally {
+        setApplyingCandidateId(null);
+      }
+    }, [lyrics]);
 
     // Auto-scroll active line inside the lyrics container only
     useEffect(() => {
@@ -320,28 +378,159 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         )}
         <div className="absolute inset-0 bg-black/25 pointer-events-none" />
 
-        {/* Top-right actions */}
-        {!embedded && (
-          <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5">
+        {/* Top-right actions: offset ±0.5s, manual LRCLIB search, and standalone fullscreen/close */}
+        <div
+          className={`absolute ${embedded ? 'top-12 right-3' : 'top-3 right-3'} z-40 flex items-center gap-1.5`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center rounded-lg bg-black/30 border border-white/10 backdrop-blur-sm overflow-hidden">
             <button
               type="button"
-              onClick={toggleFullscreen}
-              title={isOwnFullscreen ? t.player.lyricsExitFullscreenTitle : t.player.lyricsFullscreenTitle}
-              className="w-8 h-8 rounded-lg bg-black/25 hover:bg-black/45 text-white/80 hover:text-white flex items-center justify-center transition-colors"
+              onClick={() => lyrics.nudgeOffset(-LYRICS_OFFSET_STEP_SECS)}
+              title={t.player.lyricsOffsetMinusTitle}
+              aria-label={t.player.lyricsOffsetMinusTitle}
+              className="px-2 h-8 text-white/80 hover:text-white hover:bg-white/10 flex items-center gap-0.5 text-[11px] font-medium transition-colors"
             >
-              {isOwnFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+              <Minus className="w-3 h-3" />
+              <span>0.5s</span>
             </button>
-            {!isOwnFullscreen && onClose && (
+            <button
+              type="button"
+              onClick={lyrics.resetOffset}
+              title={t.player.lyricsOffsetResetTitle}
+              className={`px-2 h-8 text-[11px] font-mono tabular-nums transition-colors ${
+                lyrics.offsetSecs !== 0 ? 'text-rose-300 font-semibold' : 'text-white/75'
+              } hover:bg-white/10`}
+            >
+              {formatLyricsOffset(lyrics.offsetSecs)}
+            </button>
+            <button
+              type="button"
+              onClick={() => lyrics.nudgeOffset(LYRICS_OFFSET_STEP_SECS)}
+              title={t.player.lyricsOffsetPlusTitle}
+              aria-label={t.player.lyricsOffsetPlusTitle}
+              className="px-2 h-8 text-white/80 hover:text-white hover:bg-white/10 flex items-center gap-0.5 text-[11px] font-medium transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <span>0.5s</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={openManualSearch}
+            title={t.player.lyricsManualSearchTitle}
+            aria-label={t.player.lyricsManualSearchTitle}
+            className={`w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center transition-colors ${
+              searchOpen ? 'bg-rose-500/80 text-white' : 'bg-black/30 hover:bg-black/45 text-white/80 hover:text-white'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {!embedded && (
+            <>
               <button
                 type="button"
-                onClick={onClose}
-                title={t.common.close}
-                aria-label={t.common.close}
-                className="w-8 h-8 rounded-lg bg-black/25 hover:bg-black/45 text-white/80 hover:text-white flex items-center justify-center transition-colors"
+                onClick={toggleFullscreen}
+                title={isOwnFullscreen ? t.player.lyricsExitFullscreenTitle : t.player.lyricsFullscreenTitle}
+                className="w-8 h-8 rounded-lg bg-black/30 hover:bg-black/45 border border-white/10 text-white/80 hover:text-white flex items-center justify-center transition-colors"
               >
-                <X className="w-4 h-4" />
+                {isOwnFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
               </button>
+              {!isOwnFullscreen && onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title={t.common.close}
+                  aria-label={t.common.close}
+                  className="w-8 h-8 rounded-lg bg-black/30 hover:bg-black/45 border border-white/10 text-white/80 hover:text-white flex items-center justify-center transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Manual LRCLIB search popover */}
+        {searchOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            className={`absolute ${embedded ? 'top-[5.5rem] right-3' : 'top-14 right-3'} z-40 w-[min(24rem,calc(100%-1.5rem))] rounded-2xl bg-slate-950/92 backdrop-blur-xl border border-white/15 shadow-2xl p-3 space-y-2.5 text-white`}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleRunManualSearch();
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder={t.player.lyricsSearchPlaceholder}
+                autoFocus
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/45 focus:outline-none focus:border-rose-400"
+              />
+              <button
+                type="submit"
+                disabled={searching || !searchQuery.trim()}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-xs font-semibold transition-colors flex-shrink-0"
+              >
+                {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t.player.lyricsSearchBtn}
+              </button>
+            </form>
+
+            {searchError && (
+              <p className="text-[11px] text-rose-300 px-1">{searchError}</p>
             )}
+
+            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
+              {searching && !searchResults?.length ? (
+                <div className="py-5 flex items-center justify-center text-white/60 text-xs gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{t.player.lyricsLoading}</span>
+                </div>
+              ) : searchResults && searchResults.length === 0 ? (
+                <p className="py-4 text-center text-xs text-white/60">{t.player.lyricsSearchEmpty}</p>
+              ) : (
+                (searchResults || []).map((cand) => (
+                  <div
+                    key={cand.id}
+                    className="p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {cand.trackName}
+                        {cand.artistName ? ` — ${cand.artistName}` : ''}
+                      </p>
+                      <p className="text-[11px] text-white/60 truncate">
+                        {cand.duration ? `${Math.floor(cand.duration / 60)}:${String(Math.round(cand.duration % 60)).padStart(2, '0')} · ` : ''}
+                        {cand.preview}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={applyingCandidateId !== null}
+                      onClick={() => void handleApplyCandidate(cand)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-[11px] font-semibold flex-shrink-0 transition-colors"
+                    >
+                      {applyingCandidateId === cand.id ? <Loader2 className="w-3 h-3 animate-spin" /> : t.player.lyricsApplyBtn}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
 
@@ -371,7 +560,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                       onClick={(e) => {
                         e.stopPropagation();
                         userScrollUntilRef.current = 0;
-                        lyrics.seekTo(line.time);
+                        lyrics.seekTo(Math.max(0, line.time - lyrics.offsetSecs));
                       }}
                       className={`block w-full text-left font-bold leading-snug tracking-tight transition-all duration-300 origin-left ${
                         isActive
@@ -388,16 +577,29 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                   <Mic2 className="w-10 h-10 text-white/60" />
                   <p className="text-lg text-white/75">{t.player.lyricsNotFound}</p>
                   {lyrics.missing && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        lyrics.retryFetch();
-                      }}
-                      className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-sm font-semibold transition-colors"
-                    >
-                      {t.player.lyricsFetchBtn}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          lyrics.retryFetch();
+                        }}
+                        className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-sm font-semibold transition-colors"
+                      >
+                        {t.player.lyricsFetchBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openManualSearch();
+                        }}
+                        className="px-4 py-2 rounded-xl bg-rose-500/80 hover:bg-rose-500 border border-rose-300/30 text-white text-sm font-semibold transition-colors flex items-center gap-1.5"
+                      >
+                        <Search className="w-4 h-4" />
+                        <span>{t.player.lyricsManualSearchTitle}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlatformService } from '../services/platform';
 import { parseLrc, findActiveLrcIndex, LrcLine } from '../utils/lrcParser';
+import { clampLyricsOffset, loadLyricsOffset, saveLyricsOffset } from '../utils/lyricsOffset';
 
 export interface SyncedLyricsState {
   lines: LrcLine[];
   activeIndex: number;
   currentTime: number;
+  offsetSecs: number;
   loading: boolean;
   missing: boolean;
   seekTo: (time: number) => void;
+  nudgeOffset: (deltaSecs: number) => void;
+  resetOffset: () => void;
   retryFetch: () => void;
+  applyManualLyrics: (lrcContent: string) => Promise<boolean>;
 }
 
 export interface LyricsTaskLike {
@@ -35,6 +40,7 @@ export function useSyncedLyrics({
   const [loading, setLoading] = useState(false);
   const [missing, setMissing] = useState(false);
   const [currentTime, setCurrentTime] = useState<number>(() => videoRef.current?.currentTime ?? 0);
+  const [offsetSecs, setOffsetSecs] = useState<number>(() => loadLyricsOffset(task?.filePath));
   const [retryNonce, setRetryNonce] = useState(0);
 
   const filePath = task?.filePath;
@@ -134,7 +140,44 @@ export function useSyncedLyrics({
     setRetryNonce(0);
   }, [filePath]);
 
-  const activeIndex = useMemo(() => findActiveLrcIndex(lines, currentTime), [lines, currentTime]);
+  useEffect(() => {
+    setOffsetSecs(loadLyricsOffset(filePath));
+  }, [filePath]);
+
+  const activeIndex = useMemo(
+    () => findActiveLrcIndex(lines, Math.max(0, currentTime + offsetSecs)),
+    [lines, currentTime, offsetSecs]
+  );
+
+  const nudgeOffset = useCallback(
+    (deltaSecs: number) => {
+      setOffsetSecs((prev) => saveLyricsOffset(filePath, clampLyricsOffset(prev + deltaSecs)));
+    },
+    [filePath]
+  );
+
+  const resetOffset = useCallback(() => {
+    setOffsetSecs(saveLyricsOffset(filePath, 0));
+  }, [filePath]);
+
+  const applyManualLyrics = useCallback(
+    async (lrcContent: string): Promise<boolean> => {
+      const parsed = parseLrc(lrcContent);
+      if (parsed.length === 0) return false;
+      if (filePath) {
+        try {
+          await PlatformService.saveManualLyricsForFile(filePath, lrcContent);
+        } catch {
+          // Keep in-memory state even if file write fails in web mode
+        }
+        lyricsCache.set(filePath, parsed);
+      }
+      setLines(parsed);
+      setMissing(false);
+      return true;
+    },
+    [filePath]
+  );
 
   const seekTo = useCallback(
     (time: number) => {
@@ -147,5 +190,17 @@ export function useSyncedLyrics({
 
   const retryFetch = useCallback(() => setRetryNonce((n) => n + 1), []);
 
-  return { lines, activeIndex, currentTime, loading, missing, seekTo, retryFetch };
+  return {
+    lines,
+    activeIndex,
+    currentTime,
+    offsetSecs,
+    loading,
+    missing,
+    seekTo,
+    nudgeOffset,
+    resetOffset,
+    retryFetch,
+    applyManualLyrics,
+  };
 }

@@ -74,6 +74,16 @@ export interface SidecarMediaInfo {
   lrcUrl: string | null;
 }
 
+export interface LyricsSearchCandidate {
+  id: number;
+  trackName: string;
+  artistName: string;
+  albumName?: string;
+  duration?: number;
+  syncedLyrics: string;
+  preview: string;
+}
+
 export interface LibraryScanItem {
   id: string;
   title: string;
@@ -613,6 +623,53 @@ export class PlatformService {
       // ignore
     }
     return null;
+  }
+
+  public static async searchLyricsCandidates(
+    query: string,
+    artist?: string
+  ): Promise<LyricsSearchCandidate[]> {
+    if (!query.trim()) return [];
+    if (this.getPlatform() === 'tauri') {
+      return await invoke<LyricsSearchCandidate[]>('search_lyrics_candidates', {
+        query,
+        artist: artist || undefined
+      });
+    }
+    return [];
+  }
+
+  public static async saveManualLyricsForFile(
+    filePath: string,
+    lrcContent: string
+  ): Promise<string | null> {
+    if (!filePath || !lrcContent.trim()) return null;
+    if (this.getPlatform() === 'tauri') {
+      return await invoke<string | null>('save_manual_lyrics_for_file', {
+        filePath,
+        lrcContent
+      });
+    }
+    return null;
+  }
+
+  public static async setMediaNavShortcutsEnabled(enabled: boolean): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('set_media_nav_shortcuts_enabled', { enabled });
+  }
+
+  public static listenGlobalMediaNav(handlers: {
+    onPrevious: () => void;
+    onNext: () => void;
+  }): () => void {
+    if (!isTauri()) return () => {};
+    const unlistenPromises = [
+      listen('global-media-prev', () => handlers.onPrevious()),
+      listen('global-media-next', () => handlers.onNext()),
+    ];
+    return () => {
+      unlistenPromises.forEach((p) => p.then((unlisten) => unlisten()).catch(() => {}));
+    };
   }
 
   public static async openAmazonLoginWebview(url: string): Promise<void> {

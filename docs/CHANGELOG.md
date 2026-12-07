@@ -4,6 +4,15 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.7.0]` — `chang_dev` Branch
+
+### Added
+- **Library sorting**: Added `Newest`, `Oldest`, `Name`, and `Size` sort modes persisted across Flatten, Playlist folders, and Custom playlists (`src/utils/librarySort.ts`).
+- **Synced lyrics offset & manual LRCLIB search**: Added per-track `±0.5s` lyric offset controls (`src/utils/lyricsOffset.ts`), live LRCLIB candidate search/apply (`search_lrclib_candidates`, `save_manual_lyrics_for_file`), and fixed top overlay clickability in embedded player mode.
+- **Global Previous/Next media keys**: Registered hardware `MediaTrackPrevious` and `MediaTrackNext` shortcuts via `tauri-plugin-global-shortcut` strictly while a playback session is open.
+
+---
+
 ## `[1.6.0]` — `chang_dev` Branch
 
 ### Added

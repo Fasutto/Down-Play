@@ -17,11 +17,19 @@ import {
   Pencil,
   Trash2,
   X,
-  Check
+  Check,
+  ArrowUpDown
 } from 'lucide-react';
 import { DownloadTask } from '../types';
 import { PlatformService, LibraryScanItem } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+import {
+  LibrarySortMode,
+  loadLibrarySortMode,
+  saveLibrarySortMode,
+  sortLibraryItems,
+  sortPlaylistGroups
+} from '../utils/librarySort';
 import {
   CustomPlaylist,
   loadCustomPlaylists,
@@ -126,6 +134,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const { t } = useLanguage();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'audio'>('all');
+  const [sortMode, setSortMode] = useState<LibrarySortMode>(() => loadLibrarySortMode());
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [groupMode, setGroupMode] = useState<LibraryGroupMode>(() => {
     try {
@@ -320,15 +329,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         status: 'completed',
         progress: 100,
         filePath: f.filePath,
+        totalBytes: f.sizeBytes,
         totalSize: formatFileSize(f.sizeBytes),
         createdAt: f.createdAt || Date.now()
       };
     });
   }, [localFiles, completedTasks]);
 
+  const handleSetSortMode = (mode: LibrarySortMode) => {
+    setSortMode(mode);
+    saveLibrarySortMode(mode);
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter((item) => {
+    const list = items.filter((item) => {
       if (typeFilter !== 'all' && item.format !== typeFilter) return false;
       if (
         q &&
@@ -340,7 +355,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
       return true;
     });
-  }, [items, typeFilter, search]);
+    return sortLibraryItems(list, sortMode);
+  }, [items, typeFilter, search, sortMode]);
 
   const playlistGroups: PlaylistGroup[] = useMemo(() => {
     const map = new Map<string, DownloadTask[]>();
@@ -354,13 +370,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
     }
 
-    const groups: PlaylistGroup[] = [];
+    const groups: (PlaylistGroup & { name: string })[] = [];
     for (const [key, groupItems] of map.entries()) {
       const isSingle = key === SINGLE_GROUP_KEY;
+      const label = isSingle ? t.library.singleDownloadsFolder : key;
       const coverItem = groupItems.find((i) => i.thumbnail) || groupItems[0];
       groups.push({
         key,
-        label: isSingle ? t.library.singleDownloadsFolder : key,
+        label,
+        name: label,
         isSingle,
         items: groupItems,
         coverItem,
@@ -368,15 +386,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       });
     }
 
-    groups.sort((a, b) => {
-      if (a.isSingle !== b.isSingle) return a.isSingle ? 1 : -1;
-      const latestA = Math.max(...a.items.map((i) => i.createdAt || 0));
-      const latestB = Math.max(...b.items.map((i) => i.createdAt || 0));
-      return latestB - latestA;
-    });
-
-    return groups;
-  }, [filtered, t.library.singleDownloadsFolder]);
+    return sortPlaylistGroups(groups, sortMode).map(({ name: _name, ...group }) => ({
+      ...group,
+      coverItem: group.items.find((i) => i.thumbnail) || group.items[0]
+    }));
+  }, [filtered, t.library.singleDownloadsFolder, sortMode]);
 
   const activeGroup = useMemo(
     () => (selectedPlaylistFolder ? playlistGroups.find((g) => g.key === selectedPlaylistFolder) || null : null),
@@ -439,16 +453,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const q = search.trim().toLowerCase();
     return customPlaylists
       .map((pl) => {
-        const tracks = pl.filePaths
-          .map((fp) => itemsByPathKey.get(normalizeMediaPathKey(fp)))
-          .filter((item): item is DownloadTask => {
-            if (!item) return false;
-            if (typeFilter !== 'all' && item.format !== typeFilter) return false;
-            if (q && !item.title.toLowerCase().includes(q) && !pl.name.toLowerCase().includes(q)) {
-              return false;
-            }
-            return true;
-          });
+        const tracks = sortLibraryItems(
+          pl.filePaths
+            .map((fp) => itemsByPathKey.get(normalizeMediaPathKey(fp)))
+            .filter((item): item is DownloadTask => {
+              if (!item) return false;
+              if (typeFilter !== 'all' && item.format !== typeFilter) return false;
+              if (q && !item.title.toLowerCase().includes(q) && !pl.name.toLowerCase().includes(q)) {
+                return false;
+              }
+              return true;
+            }),
+          sortMode,
+        );
         return {
           ...pl,
           tracks,
@@ -456,7 +473,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         };
       })
       .filter((pl) => !q || pl.name.toLowerCase().includes(q) || pl.tracks.length > 0);
-  }, [customPlaylists, itemsByPathKey, search, typeFilter]);
+  }, [customPlaylists, itemsByPathKey, search, typeFilter, sortMode]);
 
   const activeCustomPlaylist = useMemo(
     () =>
@@ -837,6 +854,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <List className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <label className="flex items-center gap-1.5 bg-white/[0.04] border border-white/[0.06] rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+            <select
+              aria-label={t.library.sortLabel}
+              value={sortMode}
+              onChange={(e) => handleSetSortMode(e.target.value as LibrarySortMode)}
+              className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer pr-1"
+            >
+              <option value="newest" className="bg-slate-900 text-slate-100">{t.library.sortNewest}</option>
+              <option value="oldest" className="bg-slate-900 text-slate-100">{t.library.sortOldest}</option>
+              <option value="name" className="bg-slate-900 text-slate-100">{t.library.sortName}</option>
+              <option value="size" className="bg-slate-900 text-slate-100">{t.library.sortSize}</option>
+            </select>
+          </label>
 
           <button
             type="button"

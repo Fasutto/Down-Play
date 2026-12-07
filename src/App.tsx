@@ -763,6 +763,52 @@ export const App: React.FC = () => {
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
   }, []);
 
+  const isShuffleRef = useRef(isShuffle);
+  isShuffleRef.current = isShuffle;
+
+  const navigatePlaybackTrack = useCallback((delta: -1 | 1) => {
+    setPlaybackSession((prev) => {
+      if (!prev || prev.playlist.length <= 1) return prev;
+      let target: DownloadTask | null = null;
+      if (delta === 1 && isShuffleRef.current) {
+        const currentIdx = prev.playlist.findIndex(
+          (item) =>
+            item.id === prev.task.id ||
+            (prev.task.filePath && item.filePath === prev.task.filePath)
+        );
+        const candidates = prev.playlist.filter((_, idx) => idx !== currentIdx);
+        if (candidates.length > 0) {
+          target = candidates[Math.floor(Math.random() * candidates.length)];
+        }
+      }
+      if (!target) {
+        target = getAdjacentTask(prev.playlist, prev.task, delta);
+      }
+      if (!target) return prev;
+      return {
+        ...prev,
+        task: target,
+        skipResumePrompt: true
+      };
+    });
+  }, []);
+
+  const hasActivePlayback = Boolean(playbackSession);
+  useEffect(() => {
+    PlatformService.setMediaNavShortcutsEnabled(hasActivePlayback).catch(() => {});
+  }, [hasActivePlayback]);
+
+  useEffect(() => {
+    const unlisten = PlatformService.listenGlobalMediaNav({
+      onPrevious: () => navigatePlaybackTrack(-1),
+      onNext: () => navigatePlaybackTrack(1),
+    });
+    return () => {
+      unlisten();
+      PlatformService.setMediaNavShortcutsEnabled(false).catch(() => {});
+    };
+  }, [navigatePlaybackTrack]);
+
   const handleClearCompleted = () => {
     setTasks((prev) => prev.filter((t) => t.status !== 'completed'));
     const liveT = translations[settingsRef.current.language || 'es'];

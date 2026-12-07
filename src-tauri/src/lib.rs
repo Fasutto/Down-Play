@@ -9,6 +9,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Serialize)]
@@ -548,6 +549,79 @@ fn focus_main_window(app: AppHandle) {
 }
 
 #[tauri::command]
+async fn search_lyrics_candidates(
+    query: String,
+    artist: Option<String>,
+) -> Result<Vec<lyrics::LyricsSearchCandidate>, String> {
+    lyrics::search_lrclib_candidates(&query, artist.as_deref()).await
+}
+
+#[tauri::command]
+async fn save_manual_lyrics_for_file(
+    app: AppHandle,
+    file_path: String,
+    lrc_content: String,
+) -> Result<Option<String>, String> {
+    let p = Path::new(&file_path);
+    let Some(canonical) = media_protocol::canonicalize_within_allowed_roots(p) else {
+        return Err("El archivo está fuera de las carpetas multimedia autorizadas o no existe.".to_string());
+    };
+    if !canonical.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
+    let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    if let Some(ref cache_dir) = lyrics_cache_dir {
+        let _ = std::fs::create_dir_all(cache_dir);
+        let _ = media_protocol::register_trusted_internal_root(cache_dir);
+    }
+
+    let saved = tokio::task::spawn_blocking(move || {
+        lyrics::save_manual_lyrics_for_file(
+            &canonical,
+            &lrc_content,
+            ffmpeg.as_deref(),
+            lyrics_cache_dir.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(saved.map(|p| media_protocol::to_local_media_url(&p)))
+}
+
+#[tauri::command]
+fn set_media_nav_shortcuts_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let prev = Shortcut::new(None, Code::MediaTrackPrevious);
+    let next = Shortcut::new(None, Code::MediaTrackNext);
+    let manager = app.global_shortcut();
+    if enabled {
+        let mut errors = Vec::new();
+        if !manager.is_registered(prev) {
+            if let Err(err) = manager.register(prev) {
+                errors.push(format!("prev: {err}"));
+            }
+        }
+        if !manager.is_registered(next) {
+            if let Err(err) = manager.register(next) {
+                errors.push(format!("next: {err}"));
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("; "));
+        }
+    } else {
+        if manager.is_registered(prev) {
+            let _ = manager.unregister(prev);
+        }
+        if manager.is_registered(next) {
+            let _ = manager.unregister(next);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn fetch_lyrics_for_file(
     app: tauri::AppHandle,
     file_path: String,
@@ -725,6 +799,22 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    let prev = Shortcut::new(None, Code::MediaTrackPrevious);
+                    let next = Shortcut::new(None, Code::MediaTrackNext);
+                    if *shortcut == prev {
+                        let _ = app.emit("global-media-prev", ());
+                    } else if *shortcut == next {
+                        let _ = app.emit("global-media-next", ());
+                    }
+                })
+                .build(),
+        )
         .register_uri_scheme_protocol("local-media", media_protocol::handle_request)
         .invoke_handler(tauri::generate_handler![
             get_video_info,
@@ -737,6 +827,9 @@ pub fn run() {
             open_media_file,
             find_sidecar_media,
             fetch_lyrics_for_file,
+            search_lyrics_candidates,
+            save_manual_lyrics_for_file,
+            set_media_nav_shortcuts_enabled,
             delete_media_file,
             delete_media_folder,
             focus_main_window,

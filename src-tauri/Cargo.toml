@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.6.0"
+version = "1.7.0"
 description = "A Tauri App"
 license = ""
 repository = ""
@@ -27,6 +27,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+tauri-plugin-global-shortcut = "2"
 tokio = { version = "1", features = ["process", "io-util", "fs", "sync", "macros", "rt-multi-thread"] }
 regex = "1"
 percent-encoding = "2"

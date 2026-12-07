@@ -510,6 +510,150 @@ pub async fn save_auto_lyrics_for_file(
     None
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LrclibSearchRecord {
+    id: Option<u64>,
+    track_name: Option<String>,
+    artist_name: Option<String>,
+    album_name: Option<String>,
+    duration: Option<f64>,
+    synced_lyrics: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsSearchCandidate {
+    pub id: u64,
+    pub track_name: String,
+    pub artist_name: String,
+    pub album_name: Option<String>,
+    pub duration: Option<f64>,
+    pub synced_lyrics: String,
+    pub preview: String,
+}
+
+fn format_lrclib_candidates(records: Vec<LrclibSearchRecord>) -> Vec<LyricsSearchCandidate> {
+    let mut out = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut fallback_idx: u64 = 1;
+    for rec in records {
+        let Some(raw_lrc) = rec.synced_lyrics.as_deref() else {
+            continue;
+        };
+        let trimmed = raw_lrc.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let id = rec.id.unwrap_or_else(|| {
+            let next = fallback_idx;
+            fallback_idx += 1;
+            next
+        });
+        if !seen_ids.insert(id) {
+            continue;
+        }
+        let preview = trimmed
+            .lines()
+            .filter_map(|line| {
+                let text = line
+                    .split(']')
+                    .next_back()
+                    .unwrap_or(line)
+                    .trim();
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(text.to_string())
+                }
+            })
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" / ");
+        out.push(LyricsSearchCandidate {
+            id,
+            track_name: rec.track_name.unwrap_or_default(),
+            artist_name: rec.artist_name.unwrap_or_default(),
+            album_name: rec.album_name.filter(|s| !s.trim().is_empty()),
+            duration: rec.duration,
+            synced_lyrics: format!("{trimmed}\n"),
+            preview,
+        });
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
+}
+
+pub async fn search_lrclib_candidates(
+    query: &str,
+    artist: Option<&str>,
+) -> Result<Vec<LyricsSearchCandidate>, String> {
+    let client = lyrics_http_client()
+        .ok_or_else(|| "No HTTP client available for LRCLIB search".to_string())?;
+    let trimmed_query = query.trim();
+    if trimmed_query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let clean_query = clean_track_query(trimmed_query);
+    let q_val = if clean_query.is_empty() {
+        trimmed_query.to_string()
+    } else {
+        clean_query
+    };
+
+    let mut params: Vec<(&str, String)> = vec![("q", q_val)];
+    if let Some(a) = artist.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(("artist_name", clean_artist_for_match(a)));
+    }
+
+    let resp = client
+        .get("https://lrclib.net/api/search")
+        .query(&params)
+        .send()
+        .await
+        .map_err(|e| format!("LRCLIB request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("LRCLIB search failed ({})", resp.status()));
+    }
+
+    let records = resp
+        .json::<Vec<LrclibSearchRecord>>()
+        .await
+        .map_err(|e| format!("Failed to parse LRCLIB response: {e}"))?;
+
+    Ok(format_lrclib_candidates(records))
+}
+
+pub fn save_manual_lyrics_for_file(
+    media_path: &Path,
+    lrc_content: &str,
+    ffmpeg: Option<&Path>,
+    lyrics_cache_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let trimmed = lrc_content.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = format!("{trimmed}\n");
+    if let Some(ff) = ffmpeg {
+        embed_lyrics_in_audio(ff, media_path, &normalized);
+    }
+    let sidecar_lrc = media_path.with_extension("lrc");
+    if sidecar_lrc.is_file() {
+        let _ = std::fs::write(&sidecar_lrc, &normalized);
+        return Some(sidecar_lrc);
+    }
+    if let Some(cache_dir) = lyrics_cache_dir {
+        if let Some(cached) = write_cached_lrc(cache_dir, media_path, &normalized) {
+            return Some(cached);
+        }
+    }
+    None
+}
+
 /// Best-effort YouTube captions fallback when LRCLIB has no synced lyrics for an audio download.
 /// Downloads temporary `.vtt` files into `std::env::temp_dir()`, converts to LRC, and embeds
 /// directly into `media_path` without leaving `.vtt` or `.lrc` files in the download folder.
@@ -1349,5 +1493,42 @@ mod tests {
             escape_ffmetadata_value(raw),
             "[00:01.00] a\\=b\\; c\\#d\\\\e\\\n[00:02.00] next"
         );
+    }
+
+    #[test]
+    fn format_lrclib_candidates_filters_unsynced_and_builds_preview() {
+        let records = vec![
+            LrclibSearchRecord {
+                id: Some(10),
+                track_name: Some("No Sync".to_string()),
+                artist_name: Some("Artist".to_string()),
+                album_name: None,
+                duration: Some(120.0),
+                synced_lyrics: Some("   ".to_string()),
+            },
+            LrclibSearchRecord {
+                id: Some(22),
+                track_name: Some("Track One".to_string()),
+                artist_name: Some("Artist A".to_string()),
+                album_name: Some("Album X".to_string()),
+                duration: Some(205.0),
+                synced_lyrics: Some("[00:10.00] First line\n[00:14.00] Second line\n[00:18.00] Third".to_string()),
+            },
+            LrclibSearchRecord {
+                id: Some(22),
+                track_name: Some("Duplicate".to_string()),
+                artist_name: Some("Artist A".to_string()),
+                album_name: None,
+                duration: Some(205.0),
+                synced_lyrics: Some("[00:10.00] Dup".to_string()),
+            },
+        ];
+
+        let out = format_lrclib_candidates(records);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, 22);
+        assert_eq!(out[0].album_name.as_deref(), Some("Album X"));
+        assert_eq!(out[0].preview, "First line / Second line");
+        assert!(out[0].synced_lyrics.ends_with('\n'));
     }
 }
