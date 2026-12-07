@@ -1,3 +1,6 @@
+import type { ThemeMode } from '../utils/theme';
+export type { ThemeMode };
+
 export type PlatformType = 'tauri' | 'web';
 export type ActiveTab = 'analyzer' | 'queue' | 'library' | 'settings' | 'about';
 
@@ -23,13 +26,7 @@ export interface VideoMetadata {
   duration: number;
   uploader: string;
   channelAvatar?: string;
-  subscribers?: string;
   uploadDate?: string;
-  maxResolution?: string;
-  bitrate?: string;
-  audioInfo?: string;
-  contentId?: string;
-  tags?: string[];
   chapters?: VideoChapter[];
   availableSubtitles?: string[];
   isPlaylist?: boolean;
@@ -72,7 +69,6 @@ export interface DownloadTask {
   status: 'pending' | 'downloading' | 'paused' | 'completed' | 'error' | 'cancelled';
   progress: number;
   totalSize?: string;
-  downloadedSize?: string;
   speed?: string;
   eta?: string;
   emaSpeedBps?: number;
@@ -82,26 +78,9 @@ export interface DownloadTask {
   filePath?: string;
   error?: string;
   channel?: string;
-  details?: string;
   createdAt: number;
 }
 
-export interface LibraryItem {
-  id: string;
-  title: string;
-  thumbnail: string;
-  duration: string;
-  resolutionBadge: string;
-  codecBadge: string;
-  size: string;
-  channel: string;
-  date: string;
-  format: string;
-  filePath: string;
-  url?: string;
-}
-
-export type ThemeMode = 'light' | 'dark' | 'system';
 export type Language = 'es' | 'en';
 export type ResumePlaybackMode = 'off' | 'non-music' | 'on';
 export type SponsorBlockMode = 'off' | 'sponsor' | 'music' | 'all';
@@ -112,15 +91,9 @@ export interface AppSettings {
   language?: Language;
   downloadPath: string;
   serverUrl: string; // Used for Capacitor / mobile remote backend
-  autoOpenFolder: boolean;
-  defaultFormat: DownloadFormat;
-  defaultQuality: VideoQuality;
-  defaultCodec: VideoCodec;
-  defaultProfile?: 'ask' | 'best' | 'audio';
   maxConcurrentDownloads: number;
   speedLimit: string;
   embedMetadata: boolean;
-  embedThumbnails: boolean;
   resumePlayback?: ResumePlaybackMode;
   sponsorBlock?: SponsorBlockMode;
   cookiesBrowser?: CookiesBrowser;

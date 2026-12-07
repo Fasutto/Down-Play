@@ -22,8 +22,8 @@ export function parseTimestampToSeconds(raw: string): number | null {
   return nums[0] * 3600 + nums[1] * 60 + nums[2];
 }
 
-export function formatSecondsToTimestamp(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+export function formatDuration(seconds: number, padMinutes = false): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return padMinutes ? '00:00' : '0:00';
   const total = Math.floor(seconds);
   const hrs = Math.floor(total / 3600);
   const mins = Math.floor((total % 3600) / 60);
@@ -31,7 +31,12 @@ export function formatSecondsToTimestamp(seconds: number): string {
   if (hrs > 0) {
     return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
-  return `${mins}:${String(secs).padStart(2, '0')}`;
+  const minsStr = padMinutes ? String(mins).padStart(2, '0') : String(mins);
+  return `${minsStr}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatSecondsToTimestamp(seconds: number): string {
+  return formatDuration(seconds, false);
 }
 
 export type ClipRangeValidation =

@@ -1,4 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { isEditableShortcutTarget } from '../utils/keyboard';
+import { useTimelineScrubber } from '../hooks/useTimelineScrubber';
+import { formatDuration } from '../utils/timeRange';
 import {
   Play,
   Pause,
@@ -45,30 +48,7 @@ interface AudioPlayerBarProps {
   onToggleLyrics?: () => void;
 }
 
-function formatAudioTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  const total = Math.floor(seconds);
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) {
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
-function shouldIgnoreBarShortcut(el: HTMLElement | null): boolean {
-  if (!el) return false;
-  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
-    return true;
-  }
-  if (el.tagName === 'INPUT') {
-    const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
-    // Allow shortcuts when volume slider has focus; ignore text/search/number/checkbox inputs
-    return type !== 'range';
-  }
-  return false;
-}
+const formatAudioTime = (seconds: number) => formatDuration(seconds);
 
 export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   task,
@@ -272,7 +252,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (shouldIgnoreBarShortcut(e.target as HTMLElement | null)) return;
+      if (isEditableShortcutTarget(e.target as HTMLElement | null)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       if (e.code === 'Space' || e.key === ' ') {
@@ -315,33 +295,30 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [togglePlay, toggleMute, resumePromptTime, resumeBridge, hasMultiple, handlePrevious, handleNext]);
 
-  const calculateTimelineRatio = (e: React.MouseEvent<HTMLDivElement> | MouseEvent): number => {
-    if (!timelineRef.current || !duration) return 0;
-    const rect = timelineRef.current.getBoundingClientRect();
-    return Math.max(0, Math.min((e.clientX - rect.left) / rect.width, 1));
-  };
-
-  const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!duration) return;
-    isDraggingRef.current = true;
-    const el = videoRef.current;
-    const initialPos = calculateTimelineRatio(e) * duration;
-    setCurrentTime(initialPos);
-    if (el) el.currentTime = initialPos;
-
-    const onMove = (moveEvent: MouseEvent) => {
-      const nextTime = calculateTimelineRatio(moveEvent) * duration;
+  const seekFromScrubber = useCallback(
+    (nextTime: number) => {
       setCurrentTime(nextTime);
+      const el = videoRef.current;
       if (el) el.currentTime = nextTime;
-    };
-    const onUp = () => {
-      isDraggingRef.current = false;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
+    },
+    [videoRef]
+  );
+
+  const handleBarDragStart = useCallback(() => {
+    isDraggingRef.current = true;
+  }, []);
+
+  const handleBarDragEnd = useCallback(() => {
+    isDraggingRef.current = false;
+  }, []);
+
+  const { handleMouseDown: handleTimelineMouseDown } = useTimelineScrubber({
+    timelineRef,
+    duration,
+    onSeek: seekFromScrubber,
+    onDragStart: handleBarDragStart,
+    onDragEnd: handleBarDragEnd,
+  });
 
   const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const volumePercent = Math.round((isMuted ? 0 : volume) * 100);

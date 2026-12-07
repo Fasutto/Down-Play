@@ -4,6 +4,9 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
 import { PlatformService, LyricsSearchCandidate } from '../services/platform';
 import { formatLyricsOffset, LYRICS_OFFSET_STEP_SECS } from '../utils/lyricsOffset';
+import { formatDuration } from '../utils/timeRange';
+import { isEditableShortcutTarget } from '../utils/keyboard';
+import { savePlayerVolume } from '../utils/playerVolume';
 
 export interface LyricsStageTrack extends LyricsTaskLike {
   thumbnail?: string;
@@ -76,11 +79,7 @@ function shade([r, g, b]: Rgb, f: number): string {
   return `rgb(${Math.round(r * f)}, ${Math.round(g * f)}, ${Math.round(b * f)})`;
 }
 
-function formatTime(s: number): string {
-  if (!Number.isFinite(s) || s < 0) return '0:00';
-  const t = Math.floor(s);
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-}
+const formatTime = (s: number) => formatDuration(s);
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
   ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, className = '' }, ref) => {
@@ -193,10 +192,14 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         const nextVol = Math.max(0, Math.min(1, (el.muted ? 0 : el.volume) + delta));
         el.volume = nextVol;
         if (nextVol > 0 && el.muted) el.muted = false;
+        savePlayerVolume({
+          volume: nextVol,
+          muted: nextVol === 0,
+          lastVolume: nextVol > 0 ? nextVol : 0.8,
+        });
       };
       const onKey = (e: KeyboardEvent) => {
-        const tg = e.target as HTMLElement | null;
-        if (tg && (tg.isContentEditable || tg.tagName === 'TEXTAREA' || (tg.tagName === 'INPUT' && (tg as HTMLInputElement).type !== 'range'))) return;
+        if (isEditableShortcutTarget(e.target as HTMLElement | null)) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         const lower = e.key.toLowerCase();
         if (!e.shiftKey && (e.code === 'KeyF' || lower === 'f')) {
@@ -539,7 +542,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                         {cand.artistName ? ` — ${cand.artistName}` : ''}
                       </p>
                       <p className="text-[11px] text-white/60 truncate">
-                        {cand.duration ? `${Math.floor(cand.duration / 60)}:${String(Math.round(cand.duration % 60)).padStart(2, '0')} · ` : ''}
+                        {cand.duration ? `${formatDuration(cand.duration)} · ` : ''}
                         {cand.preview}
                       </p>
                     </div>

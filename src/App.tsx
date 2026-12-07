@@ -21,6 +21,8 @@ import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './serv
 import { DownloadEmaTracker } from './utils/downloadEma';
 import { saveMediaIsMusic } from './utils/playbackProgress';
 import { getAdjacentTask } from './utils/playerNavigation';
+import { normalizeMediaPathKey } from './utils/customPlaylists';
+import { extractRawErrorMessage } from './utils/importErrors';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { translations } from './i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
@@ -42,25 +44,11 @@ import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { STORAGE_KEYS } from './utils/storageKeys';
 import {
   DEFAULT_SERVER_URL,
-  DEFAULT_VIDEO_CODEC,
   MAX_PERSISTED_QUEUE_TASKS,
 } from './constants/app';
 
 const SETTINGS_STORAGE_KEY = STORAGE_KEYS.settings;
 const QUEUE_STORAGE_KEY = STORAGE_KEYS.queueTasks;
-
-function extractErrorMessage(err: unknown, fallback: string): string {
-  if (typeof err === 'string' && err.trim()) {
-    return err.trim();
-  }
-  if (err && typeof err === 'object' && 'message' in err) {
-    const msg = (err as { message?: unknown }).message;
-    if (typeof msg === 'string' && msg.trim()) {
-      return msg.trim();
-    }
-  }
-  return fallback;
-}
 
 function loadPersistedQueue(): DownloadTask[] {
   try {
@@ -94,15 +82,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   language: 'es',
   downloadPath: '',
   serverUrl: DEFAULT_SERVER_URL,
-  autoOpenFolder: true,
-  defaultFormat: 'video',
-  defaultQuality: 'best',
-  defaultCodec: DEFAULT_VIDEO_CODEC,
-  defaultProfile: 'best',
   maxConcurrentDownloads: 5,
   speedLimit: 'unlimited',
   embedMetadata: true,
-  embedThumbnails: true,
   resumePlayback: 'non-music',
   sponsorBlock: 'off',
   cookiesBrowser: 'none'
@@ -364,6 +346,65 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const finalizeTaskComplete = useCallback(
+    (taskId: string, filePath?: string, isMusic?: boolean, toastMessage?: string) => {
+      runningTaskIdsRef.current.delete(taskId);
+      emaTrackerRef.current.completeTask(taskId);
+      if (filePath && typeof isMusic === 'boolean') {
+        saveMediaIsMusic(filePath, isMusic);
+      }
+      const savedName = filePath
+        ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
+        : undefined;
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                progress: 100,
+                status: 'completed',
+                stage: undefined,
+                speed: undefined,
+                eta: undefined,
+                filePath,
+                title: savedName || t.title
+              }
+            : t
+        )
+      );
+      if (toastMessage) showToast(toastMessage, 'success');
+    },
+    [showToast]
+  );
+
+  const finalizeTaskError = useCallback(
+    (taskId: string, error: string, toastMessage?: string) => {
+      runningTaskIdsRef.current.delete(taskId);
+      emaTrackerRef.current.remove(taskId);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId && t.status !== 'cancelled' && t.status !== 'paused'
+            ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
+            : t
+        )
+      );
+      if (toastMessage) showToast(toastMessage, 'error');
+    },
+    [showToast]
+  );
+
+  const finalizeTaskStatus = useCallback((taskId: string, status: 'cancelled' | 'paused') => {
+    runningTaskIdsRef.current.delete(taskId);
+    emaTrackerRef.current.remove(taskId);
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        if (status === 'paused' && t.status === 'cancelled') return t;
+        return { ...t, status, stage: undefined, speed: undefined, eta: undefined };
+      })
+    );
+  }, []);
+
   useEffect(() => {
     const currentPlat = PlatformService.getPlatform();
     setPlatform(currentPlat);
@@ -391,75 +432,22 @@ export const App: React.FC = () => {
         applyTaskProgress(payload);
       },
       onComplete: ({ taskId, filePath, isMusic }) => {
-        runningTaskIdsRef.current.delete(taskId);
-        emaTrackerRef.current.completeTask(taskId);
-        if (filePath && typeof isMusic === 'boolean') {
-          saveMediaIsMusic(filePath, isMusic);
-        }
-        const savedName = filePath
-          ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
-          : undefined;
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId
-              ? {
-                  ...t,
-                  progress: 100,
-                  status: 'completed',
-                  stage: undefined,
-                  speed: undefined,
-                  eta: undefined,
-                  filePath,
-                  title: savedName || t.title
-                }
-              : t
-          )
-        );
         const liveT = translations[settingsRef.current.language || 'es'];
-        showToast(liveT.app.downloadComplete, 'success');
+        finalizeTaskComplete(taskId, filePath, isMusic, liveT.app.downloadComplete);
       },
       onError: ({ taskId, error }) => {
-        runningTaskIdsRef.current.delete(taskId);
-        emaTrackerRef.current.remove(taskId);
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId && t.status !== 'cancelled' && t.status !== 'paused'
-              ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
-              : t
-          )
-        );
         const liveT = translations[settingsRef.current.language || 'es'];
-        showToast(liveT.app.downloadError(error), 'error');
+        finalizeTaskError(taskId, error, liveT.app.downloadError(error));
       },
-      onCancelled: ({ taskId }) => {
-        runningTaskIdsRef.current.delete(taskId);
-        emaTrackerRef.current.remove(taskId);
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId
-              ? { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined }
-              : t
-          )
-        );
-      },
-      onPaused: ({ taskId }) => {
-        runningTaskIdsRef.current.delete(taskId);
-        emaTrackerRef.current.remove(taskId);
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId && t.status !== 'cancelled'
-              ? { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined }
-              : t
-          )
-        );
-      }
+      onCancelled: ({ taskId }) => finalizeTaskStatus(taskId, 'cancelled'),
+      onPaused: ({ taskId }) => finalizeTaskStatus(taskId, 'paused'),
     });
 
     return () => {
       unsubEngine();
       unsub();
     };
-  }, [applyTaskProgress, refreshEngineStatus, showToast]);
+  }, [applyTaskProgress, finalizeTaskComplete, finalizeTaskError, finalizeTaskStatus, refreshEngineStatus]);
 
   const handleSearch = async (url: string, options?: { noPlaylist?: boolean }) => {
     setIsLoading(true);
@@ -473,19 +461,8 @@ export const App: React.FC = () => {
       });
       setMetadata(data);
       setCustomTitle(data.title);
-
-      // Apply default profile preference
-      const profile = settings.defaultProfile || 'best';
-      if (profile === 'audio') {
-        setPersistedFormat('audio');
-        setPersistedQuality('best');
-      } else if (profile === 'best') {
-        setPersistedFormat('video');
-        setPersistedQuality('best');
-      } else {
-        setPersistedFormat(null);
-        setPersistedQuality(null);
-      }
+      setPersistedFormat('video');
+      setPersistedQuality('best');
 
       const liveT = translations[settingsRef.current.language || 'es'];
       if (data.isPlaylist && data.entries) {
@@ -495,7 +472,7 @@ export const App: React.FC = () => {
       }
     } catch (err: unknown) {
       const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(extractErrorMessage(err, liveT.app.analyzeError), 'error');
+      showToast(extractRawErrorMessage(err, liveT.app.analyzeError), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -512,69 +489,16 @@ export const App: React.FC = () => {
           applyTaskProgress({ taskId: task.id, ...data });
         },
         (filePath, isMusic) => {
-          runningTaskIdsRef.current.delete(task.id);
-          emaTrackerRef.current.completeTask(task.id);
-          if (filePath && typeof isMusic === 'boolean') {
-            saveMediaIsMusic(filePath, isMusic);
-          }
-          const savedName = filePath
-            ? filePath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '')
-            : undefined;
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id
-                ? {
-                    ...t,
-                    progress: 100,
-                    status: 'completed',
-                    stage: undefined,
-                    speed: undefined,
-                    eta: undefined,
-                    filePath,
-                    title: savedName || t.title
-                  }
-                : t
-            )
-          );
           const liveT = translations[settingsRef.current.language || 'es'];
-          showToast(liveT.app.downloadCompleteNamed(task.title), 'success');
+          finalizeTaskComplete(task.id, filePath, isMusic, liveT.app.downloadCompleteNamed(task.title));
         },
         (error) => {
-          runningTaskIdsRef.current.delete(task.id);
-          emaTrackerRef.current.remove(task.id);
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id && t.status !== 'cancelled' && t.status !== 'paused'
-                ? { ...t, status: 'error', error, stage: undefined, speed: undefined, eta: undefined }
-                : t
-            )
-          );
           const liveT = translations[settingsRef.current.language || 'es'];
-          showToast(liveT.app.downloadErrorNamed(task.title, error), 'error');
+          finalizeTaskError(task.id, error, liveT.app.downloadErrorNamed(task.title, error));
         },
         settingsRef.current,
-        () => {
-          runningTaskIdsRef.current.delete(task.id);
-          emaTrackerRef.current.remove(task.id);
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id
-                ? { ...t, status: 'cancelled', stage: undefined, speed: undefined, eta: undefined }
-                : t
-            )
-          );
-        },
-        () => {
-          runningTaskIdsRef.current.delete(task.id);
-          emaTrackerRef.current.remove(task.id);
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id && t.status !== 'cancelled'
-                ? { ...t, status: 'paused', stage: undefined, speed: undefined, eta: undefined }
-                : t
-            )
-          );
-        }
+        () => finalizeTaskStatus(task.id, 'cancelled'),
+        () => finalizeTaskStatus(task.id, 'paused')
       );
     } catch (err: unknown) {
       runningTaskIdsRef.current.delete(task.id);
@@ -582,7 +506,7 @@ export const App: React.FC = () => {
       const current = tasksRef.current.find((t) => t.id === task.id);
       if (current?.status === 'cancelled' || current?.status === 'paused') return;
       const liveT = translations[settingsRef.current.language || 'es'];
-      const msg = extractErrorMessage(err, liveT.app.downloadStartError);
+      const msg = extractRawErrorMessage(err, liveT.app.downloadStartError);
       setTasks((prev) =>
         prev.map((t) =>
           t.id === task.id && t.status !== 'cancelled'
@@ -592,7 +516,7 @@ export const App: React.FC = () => {
       );
       showToast(msg, 'error');
     }
-  }, [applyTaskProgress, showToast]);
+  }, [applyTaskProgress, finalizeTaskComplete, finalizeTaskError, finalizeTaskStatus, showToast]);
 
   const activeDownloadCount = useMemo(
     () => tasks.reduce((acc, t) => acc + (t.status === 'downloading' ? 1 : 0), 0),
@@ -941,7 +865,7 @@ export const App: React.FC = () => {
     const targetPath = filePath || settings.downloadPath;
     PlatformService.shareOrOpenFile(targetPath).catch((err) => {
       const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(extractErrorMessage(err, liveT.common.openFolder), 'error');
+      showToast(extractRawErrorMessage(err, liveT.common.openFolder), 'error');
     });
   };
 
@@ -1159,18 +1083,18 @@ export const App: React.FC = () => {
                   selectedCustomId={selectedLibraryCustomId}
                   onSelectCustomId={setSelectedLibraryCustomId}
                   onFileDeleted={(deletedPath) => {
-                    const norm = deletedPath.replace(/\\/g, '/').toLowerCase();
+                    const norm = normalizeMediaPathKey(deletedPath);
                     setTasks((prev) =>
-                      prev.filter((t) => !t.filePath || t.filePath.replace(/\\/g, '/').toLowerCase() !== norm)
+                      prev.filter((t) => !t.filePath || normalizeMediaPathKey(t.filePath) !== norm)
                     );
                     setPlaybackSession((prev) => {
                       if (!prev) return null;
-                      const isCurrent = prev.task.filePath?.replace(/\\/g, '/').toLowerCase() === norm;
+                      const isCurrent = prev.task.filePath && normalizeMediaPathKey(prev.task.filePath) === norm;
                       if (isCurrent) return null;
                       return {
                         ...prev,
                         playlist: prev.playlist.filter(
-                          (t) => !t.filePath || t.filePath.replace(/\\/g, '/').toLowerCase() !== norm
+                          (t) => !t.filePath || normalizeMediaPathKey(t.filePath) !== norm
                         )
                       };
                     });
@@ -1186,7 +1110,6 @@ export const App: React.FC = () => {
                     resolvedTheme={resolvedTheme}
                     onToggleTheme={handleToggleTheme}
                     onSave={handleSaveSettings}
-                    platform={platform}
                     onShowToast={showToast}
                     onEngineUpdated={refreshEngineStatus}
                   />
@@ -1209,18 +1132,12 @@ export const App: React.FC = () => {
                 resumePromptTime={resumeBridge?.promptTime ?? null}
                 onPrevious={
                   playbackSession.playlist.length > 1
-                    ? () => {
-                        const prev = getAdjacentTask(playbackSession.playlist, playbackSession.task, -1);
-                        if (prev) setPlaybackSession((p) => (p ? { ...p, task: prev, skipResumePrompt: false } : null));
-                      }
+                    ? () => navigatePlaybackTrack(-1)
                     : undefined
                 }
                 onNext={
                   playbackSession.playlist.length > 1
-                    ? () => {
-                        const next = getAdjacentTask(playbackSession.playlist, playbackSession.task, 1);
-                        if (next) setPlaybackSession((p) => (p ? { ...p, task: next, skipResumePrompt: false } : null));
-                      }
+                    ? () => navigatePlaybackTrack(1)
                     : undefined
                 }
                 onClose={closeLyrics}
@@ -1308,6 +1225,8 @@ export const App: React.FC = () => {
                   : null
               )
             }
+            onPrevious={() => navigatePlaybackTrack(-1)}
+            onNext={() => navigatePlaybackTrack(1)}
             onTrackEnded={handleTrackEnded}
             onMinimizeToBar={() =>
               setPlaybackSession((prev) =>
@@ -1327,7 +1246,7 @@ export const App: React.FC = () => {
               if (path) {
                 PlatformService.playFile(path).catch((err) => {
                   const liveT = translations[settingsRef.current.language || 'es'];
-                  showToast(extractErrorMessage(err, liveT.app.downloadStartError), 'error');
+                  showToast(extractRawErrorMessage(err, liveT.app.downloadStartError), 'error');
                 });
               }
             }}

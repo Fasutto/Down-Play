@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2 } from 'lucide-react';
-import { AppSettings, CookiesBrowser, Language, PlatformType, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
+import { AppSettings, CookiesBrowser, Language, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
 import { ResolvedTheme } from '../utils/theme';
@@ -13,7 +13,6 @@ interface SettingsViewProps {
   resolvedTheme: ResolvedTheme;
   onToggleTheme: () => void;
   onSave: (newSettings: AppSettings) => void;
-  platform: PlatformType;
   onShowToast: (message: string, type: 'success' | 'error') => void;
   onEngineUpdated?: () => void;
 }

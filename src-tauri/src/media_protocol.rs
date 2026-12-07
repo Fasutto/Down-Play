@@ -221,7 +221,7 @@ fn extract_file_path(uri: &tauri::http::Uri) -> Option<PathBuf> {
     Some(PathBuf::from(decoded.as_ref()))
 }
 
-fn parse_range(range_header: &str, total: u64) -> Option<(u64, u64)> {
+pub fn parse_range(range_header: &str, total: u64) -> Option<(u64, u64)> {
     let spec = range_header.strip_prefix("bytes=")?;
     let (start_str, end_str) = spec.split_once('-')?;
 

@@ -356,12 +356,7 @@ pub fn read_embedded_audio_ffmetadata(
     ffmpeg: &Path,
     media_path: &Path,
 ) -> Option<EmbeddedAudioMetadata> {
-    let mut cmd = std::process::Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    let mut cmd = crate::downloader::new_std_command(ffmpeg);
     let out = cmd
         .args(["-v", "error", "-i"])
         .arg(media_path)
@@ -861,12 +856,7 @@ pub fn parse_ffmpeg_subtitle_streams(stderr: &str) -> Vec<(usize, String)> {
 }
 
 pub fn probe_embedded_subtitle_streams(ffmpeg: &Path, video_path: &Path) -> Vec<(usize, String)> {
-    let mut cmd = std::process::Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    let mut cmd = crate::downloader::new_std_command(ffmpeg);
     let Ok(output) = cmd
         .args(["-hide_banner", "-i"])
         .arg(video_path)
@@ -915,12 +905,7 @@ pub fn extract_embedded_subtitles_to_cache(
         return Vec::new();
     }
 
-    let mut cmd = std::process::Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    let mut cmd = crate::downloader::new_std_command(ffmpeg);
     cmd.args(["-y", "-loglevel", "error", "-i"]).arg(video_path);
 
     let mut targets: Vec<(String, String, PathBuf)> = Vec::new();
@@ -1009,12 +994,7 @@ pub fn embed_vtt_subtitles_in_video(
     };
 
     let tmp_out = parent.join(format!(".{stem}.subs_tmp.{ext}"));
-    let mut cmd = std::process::Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    let mut cmd = crate::downloader::new_std_command(ffmpeg);
     cmd.args(["-y", "-loglevel", "error", "-i"]).arg(video_path);
     for (_lang, p) in subs {
         cmd.arg("-i").arg(p);
@@ -1098,12 +1078,7 @@ pub fn embed_lyrics_in_audio(ffmpeg: &Path, audio_path: &Path, lrc_text: &str) -
     }
 
     let tmp_out = parent.join(format!(".{stem}.lyrics_tmp.{ext}"));
-    let mut cmd = std::process::Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    let mut cmd = crate::downloader::new_std_command(ffmpeg);
     cmd.args(["-y", "-loglevel", "error", "-i"])
         .arg(audio_path)
         .arg("-i")

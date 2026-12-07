@@ -23,7 +23,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     watch: {
-      ignored: ['**/bin/**', '**/electron/dist/**', '**/.venv/**', '**/release/**', '**/src-tauri/**']
+      ignored: ['**/bin/**', '**/.venv/**', '**/release/**', '**/src-tauri/**']
     }
   },
   build: {

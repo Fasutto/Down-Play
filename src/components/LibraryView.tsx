@@ -39,7 +39,8 @@ import {
   deleteCustomPlaylist,
   addFileToPlaylist,
   removeFileFromPlaylist,
-  normalizeMediaPathKey
+  normalizeMediaPathKey,
+  pruneMissingFiles
 } from '../utils/customPlaylists';
 import { TitleTooltip } from './TitleTooltip';
 import { STORAGE_KEYS } from '../utils/storageKeys';
@@ -146,13 +147,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
     return 'flatten';
   });
-  const [internalPlaylistFolder, setInternalPlaylistFolder] = useState<string | null>(null);
-  const selectedPlaylistFolder = controlledPlaylistFolder !== undefined ? controlledPlaylistFolder : internalPlaylistFolder;
-  const setSelectedPlaylistFolder = onSelectPlaylistFolder ?? setInternalPlaylistFolder;
+  const selectedPlaylistFolder = controlledPlaylistFolder ?? null;
+  const setSelectedPlaylistFolder = onSelectPlaylistFolder ?? (() => {});
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() => loadCustomPlaylists());
-  const [internalCustomId, setInternalCustomId] = useState<string | null>(null);
-  const selectedCustomId = controlledCustomId !== undefined ? controlledCustomId : internalCustomId;
-  const setSelectedCustomId = onSelectCustomId ?? setInternalCustomId;
+  const selectedCustomId = controlledCustomId ?? null;
+  const setSelectedCustomId = onSelectCustomId ?? (() => {});
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -302,13 +301,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   const items: DownloadTask[] = useMemo(() => {
-    const normalizeKey = (p: string) => p.replace(/\\/g, '/').toLowerCase();
     const sessionThumbMap = new Map<string, string>();
     const sessionFolderMap = new Map<string, string>();
     const sessionChannelMap = new Map<string, string>();
     for (const task of completedTasks) {
       if (task.filePath) {
-        const key = normalizeKey(task.filePath);
+        const key = normalizeMediaPathKey(task.filePath);
         if (task.thumbnail) sessionThumbMap.set(key, task.thumbnail);
         const folder = task.folderName || task.outputSubdir;
         if (folder) sessionFolderMap.set(key, folder);
@@ -317,7 +315,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
 
     return localFiles.map((f) => {
-      const key = f.filePath ? normalizeKey(f.filePath) : '';
+      const key = f.filePath ? normalizeMediaPathKey(f.filePath) : '';
       return {
         id: f.id,
         url: '',
@@ -407,30 +405,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   // Auto-prune files inside the current scanned downloadPath that were deleted from disk
   useEffect(() => {
     if (!hasScannedRef.current || isScanning || !downloadPath) return;
-    const rootKey = normalizeMediaPathKey(downloadPath).replace(/\/+$/, '');
-    if (!rootKey) return;
-    const existingSet = new Set(
-      items
-        .map((it) => it.filePath)
-        .filter((fp): fp is string => Boolean(fp))
-        .map((fp) => normalizeMediaPathKey(fp))
-    );
-    setCustomPlaylists((prev) => {
-      let changed = false;
-      const next = prev.map((pl) => {
-        const filteredPaths = pl.filePaths.filter((fp) => {
-          const k = normalizeMediaPathKey(fp);
-          if (!k.startsWith(`${rootKey}/`)) return true;
-          return existingSet.has(k);
-        });
-        if (filteredPaths.length !== pl.filePaths.length) {
-          changed = true;
-          return { ...pl, filePaths: filteredPaths };
-        }
-        return pl;
-      });
-      return changed ? next : prev;
-    });
+    const existingPaths = items
+      .map((it) => it.filePath)
+      .filter((fp): fp is string => Boolean(fp));
+    setCustomPlaylists((prev) => pruneMissingFiles(prev, existingPaths, downloadPath));
   }, [items, isScanning, downloadPath]);
 
   useEffect(() => {

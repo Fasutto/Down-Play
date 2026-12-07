@@ -191,12 +191,9 @@ export interface TranslationSchema {
     playTitle: string;
     previousTitle: string;
     nextTitle: string;
-    rewind10Title: string;
-    forward10Title: string;
     unmuteTitle: string;
     muteTitle: string;
     volumeTitle: (pct: number) => string;
-    speedTitle: string;
     normalSpeed: string;
     pipTitle: string;
     exitFullscreenTitle: string;
@@ -215,7 +212,6 @@ export interface TranslationSchema {
     lyricsLoading: string;
     lyricsNotFound: string;
     lyricsFetchBtn: string;
-    lyricsClickToSeek: string;
     lyricsFullscreenTitle: string;
     lyricsExitFullscreenTitle: string;
     lyricsOffsetMinusTitle: string;
@@ -299,8 +295,6 @@ export interface TranslationSchema {
     updateEngine: string;
     engineUpdatedToast: string;
     engineUpdateErrorToast: string;
-    saveChanges: string;
-    savedToast: string;
     autoSavedHint: string;
   };
   about: {
@@ -603,12 +597,9 @@ export const translations: Record<Language, TranslationSchema> = {
       playTitle: 'Reproducir (Espacio)',
       previousTitle: 'Anterior (Shift+P)',
       nextTitle: 'Siguiente (Shift+N)',
-      rewind10Title: 'Atrasar 10 segundos (J)',
-      forward10Title: 'Adelantar 10 segundos (L)',
       unmuteTitle: 'Activar sonido (M)',
       muteTitle: 'Silenciar (M)',
       volumeTitle: (pct) => `Volumen: ${pct}%`,
-      speedTitle: 'Velocidad de reproducción',
       normalSpeed: 'Normal (1x)',
       pipTitle: 'Picture in Picture (P) - Ventana flotante',
       exitFullscreenTitle: 'Salir de pantalla completa (F)',
@@ -627,7 +618,6 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsLoading: 'Buscando letra...',
       lyricsNotFound: 'No se encontró letra sincronizada para esta pista.',
       lyricsFetchBtn: 'Buscar letra',
-      lyricsClickToSeek: 'Haz clic en un verso para saltar',
       lyricsFullscreenTitle: 'Letra en pantalla completa (F)',
       lyricsExitFullscreenTitle: 'Salir de pantalla completa (Esc)',
       lyricsOffsetMinusTitle: 'Atrasar letra 0.5 s',
@@ -733,8 +723,6 @@ export const translations: Record<Language, TranslationSchema> = {
       updateEngine: 'Actualizar motor',
       engineUpdatedToast: 'Motor actualizado.',
       engineUpdateErrorToast: 'No se pudo actualizar yt-dlp.',
-      saveChanges: 'Guardar cambios',
-      savedToast: 'Ajustes guardados correctamente',
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
@@ -1046,12 +1034,9 @@ export const translations: Record<Language, TranslationSchema> = {
       playTitle: 'Play (Space)',
       previousTitle: 'Previous (Shift+P)',
       nextTitle: 'Next (Shift+N)',
-      rewind10Title: 'Rewind 10 seconds (J)',
-      forward10Title: 'Forward 10 seconds (L)',
       unmuteTitle: 'Unmute (M)',
       muteTitle: 'Mute (M)',
       volumeTitle: (pct) => `Volume: ${pct}%`,
-      speedTitle: 'Playback speed',
       normalSpeed: 'Normal (1x)',
       pipTitle: 'Picture in Picture (P) - Floating window',
       exitFullscreenTitle: 'Exit fullscreen (F)',
@@ -1070,7 +1055,6 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsLoading: 'Fetching lyrics...',
       lyricsNotFound: 'No synced lyrics found for this track.',
       lyricsFetchBtn: 'Search lyrics',
-      lyricsClickToSeek: 'Click any line to seek',
       lyricsFullscreenTitle: 'Fullscreen lyrics (F)',
       lyricsExitFullscreenTitle: 'Exit fullscreen (Esc)',
       lyricsOffsetMinusTitle: 'Delay lyrics by 0.5s',
@@ -1176,8 +1160,6 @@ export const translations: Record<Language, TranslationSchema> = {
       updateEngine: 'Update engine',
       engineUpdatedToast: 'Engine updated.',
       engineUpdateErrorToast: 'Could not update yt-dlp.',
-      saveChanges: 'Save changes',
-      savedToast: 'Settings saved successfully',
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {

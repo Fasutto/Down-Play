@@ -121,14 +121,28 @@ export function removeFileFromPlaylist(
 
 export function pruneMissingFiles(
   playlists: CustomPlaylist[],
-  existingPaths: Iterable<string>
+  existingPaths: Iterable<string>,
+  rootDir?: string
 ): CustomPlaylist[] {
   const existingKeys = new Set<string>();
   for (const p of existingPaths) {
     if (p) existingKeys.add(normalizeMediaPathKey(p));
   }
-  return playlists.map((pl) => {
-    const nextPaths = pl.filePaths.filter((fp) => existingKeys.has(normalizeMediaPathKey(fp)));
-    return nextPaths.length === pl.filePaths.length ? pl : { ...pl, filePaths: nextPaths };
+  const rootPrefix = rootDir
+    ? `${normalizeMediaPathKey(rootDir).replace(/\/+$/, '')}/`
+    : null;
+  let anyChanged = false;
+  const next = playlists.map((pl) => {
+    const nextPaths = pl.filePaths.filter((fp) => {
+      const k = normalizeMediaPathKey(fp);
+      if (rootPrefix && !k.startsWith(rootPrefix)) return true;
+      return existingKeys.has(k);
+    });
+    if (nextPaths.length !== pl.filePaths.length) {
+      anyChanged = true;
+      return { ...pl, filePaths: nextPaths };
+    }
+    return pl;
   });
+  return anyChanged ? next : playlists;
 }

@@ -847,75 +847,7 @@ function collectTracksRecNode(node: any, out: any[], seen: Set<string>) {
   }
 }
 
-function parseSpotifyApiItemsNode(items: any[], fallbackCover?: string): any[] {
-  return (items || [])
-    .map((entry: any) => (entry?.track && typeof entry.track === 'object' ? entry.track : entry))
-    .filter((tr: any) => tr?.name && String(tr.name).trim())
-    .map((tr: any) => ({
-      title: String(tr.name).trim(),
-      artist: Array.isArray(tr.artists)
-        ? tr.artists.map((a: any) => a?.name || '').filter(Boolean).join(', ')
-        : '',
-      album: tr.album?.name ? String(tr.album.name).trim() : undefined,
-      durationSecs: typeof tr.duration_ms === 'number' && tr.duration_ms > 0 ? tr.duration_ms / 1000 : undefined,
-      coverUrl: tr.album?.images?.[0]?.url || fallbackCover,
-      isrc: tr.external_ids?.isrc ? String(tr.external_ids.isrc).trim() : undefined
-    }));
-}
-
-async function fetchSpotifyWebApiNode(kind: string, id: string, clientId: string, clientSecret: string) {
-  const tokenResp = await fetch('https://accounts.spotify.com/api/token', {
-    method: 'POST',
-    signal: AbortSignal.timeout(12000),
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: clientId.trim(),
-      client_secret: clientSecret.trim()
-    }).toString()
-  });
-  if (!tokenResp.ok) throw new Error(`Spotify rechazó tus credenciales (${tokenResp.status}).`);
-  const tokenData: any = await tokenResp.json();
-  const token = tokenData?.access_token;
-  if (!token) throw new Error('Spotify no devolvió access_token válido.');
-
-  const firstUrl = kind === 'album'
-    ? `https://api.spotify.com/v1/albums/${id}`
-    : `https://api.spotify.com/v1/playlists/${id}?fields=name,images,tracks(total,next,items(track(name,duration_ms,artists(name),album(name,images),external_ids)))`;
-  const firstResp = await fetch(firstUrl, {
-    signal: AbortSignal.timeout(12000),
-    headers: { Authorization: `Bearer ${token}` }
-  });
-  if (!firstResp.ok) throw new Error(`Spotify API error (${firstResp.status}).`);
-  const firstJson: any = await firstResp.json();
-  const coverUrl = firstJson?.images?.[0]?.url;
-  const allTracks = parseSpotifyApiItemsNode(firstJson?.tracks?.items || [], coverUrl);
-  let nextUrl: string | null = firstJson?.tracks?.next || null;
-  let pages = 0;
-  while (nextUrl && pages < 25 && allTracks.length < 2500) {
-    const u = new URL(nextUrl);
-    if (u.protocol !== 'https:' || u.hostname !== 'api.spotify.com') break;
-    pages++;
-    const pageResp = await fetch(u.toString(), {
-      signal: AbortSignal.timeout(12000),
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!pageResp.ok) break;
-    const pageJson: any = await pageResp.json();
-    allTracks.push(...parseSpotifyApiItemsNode(pageJson?.items || [], coverUrl));
-    nextUrl = pageJson?.next || null;
-  }
-  if (allTracks.length === 0) throw new Error('La lista de Spotify está vacía.');
-  return {
-    source: 'spotify',
-    title: firstJson?.name || 'Spotify Playlist',
-    coverUrl,
-    totalTracksHint: typeof firstJson?.tracks?.total === 'number' ? firstJson.tracks.total : undefined,
-    tracks: allTracks
-  };
-}
-
-async function importExternalPlaylistNode(rawUrl: string, spotifyClientId?: string, spotifyClientSecret?: string) {
+async function importExternalPlaylistNode(rawUrl: string) {
   const { source, parsed } = validateExternalPlaylistUrlNode(rawUrl);
   const segs = parsed.pathname.split('/').filter(Boolean);
   if (source === 'spotify') {
@@ -923,9 +855,6 @@ async function importExternalPlaylistNode(rawUrl: string, spotifyClientId?: stri
     const kind = segs[idx];
     const id = segs[idx + 1];
     if (!kind || !id) throw new Error('URL de Spotify inválida.');
-    if (spotifyClientId?.trim() && spotifyClientSecret?.trim()) {
-      return await fetchSpotifyWebApiNode(kind, id, spotifyClientId, spotifyClientSecret);
-    }
     const html = await fetchExternalSafeText(`https://open.spotify.com/embed/${kind}/${id}`);
     const block = extractScriptJsonNode(html, 'id="__NEXT_DATA__"')[0];
     const entity = block?.props?.pageProps?.state?.data?.entity;

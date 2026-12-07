@@ -14,9 +14,9 @@ use app_lib::playlist_import::{
     match_tracks_with_yt_dlp, parse_playlist_text as parse_playlist_text_impl,
 };
 use app_lib::media_protocol::{
-    ALLOWED_ORIGINS, MAX_CHUNK_SIZE, canonicalize_within_allowed_roots, ensure_and_register_root,
+    ALLOWED_ORIGINS, canonicalize_within_allowed_roots, ensure_and_register_root,
     is_allowed_media_ext, is_audio_ext, is_safe_user_dir, is_video_ext, mime_type_for,
-    register_existing_root,
+    parse_range, register_existing_root,
 };
 use axum::{
     Router,
@@ -855,35 +855,23 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
         }
         let total = meta.len();
 
-        if let Some((s_str, e_str)) = range_val
-            .strip_prefix("bytes=")
-            .and_then(|s| s.split_once('-'))
-        {
-            if let Ok(start) = s_str.parse::<u64>() {
-                let end = e_str
-                    .parse::<u64>()
-                    .unwrap_or(start + MAX_CHUNK_SIZE - 1)
-                    .min(total.saturating_sub(1))
-                    .min(start + MAX_CHUNK_SIZE - 1);
-                if start < total && start <= end {
-                    let len = (end - start + 1) as usize;
-                    let mut buf = vec![0u8; len];
-                    if file.seek(SeekFrom::Start(start)).await.is_ok()
-                        && file.read_exact(&mut buf).await.is_ok()
-                    {
-                        return Response::builder()
-                            .status(StatusCode::PARTIAL_CONTENT)
-                            .header(header::CONTENT_TYPE, content_type)
-                            .header(header::CONTENT_LENGTH, len.to_string())
-                            .header(
-                                header::CONTENT_RANGE,
-                                format!("bytes {start}-{end}/{total}"),
-                            )
-                            .header(header::ACCEPT_RANGES, "bytes")
-                            .body(Body::from(buf))
-                            .unwrap_or_default();
-                    }
-                }
+        if let Some((start, end)) = parse_range(range_val, total) {
+            let len = (end - start + 1) as usize;
+            let mut buf = vec![0u8; len];
+            if file.seek(SeekFrom::Start(start)).await.is_ok()
+                && file.read_exact(&mut buf).await.is_ok()
+            {
+                return Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .header(header::CONTENT_LENGTH, len.to_string())
+                    .header(
+                        header::CONTENT_RANGE,
+                        format!("bytes {start}-{end}/{total}"),
+                    )
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .body(Body::from(buf))
+                    .unwrap_or_default();
             }
         }
         return Response::builder()
@@ -931,21 +919,12 @@ async fn stream(Query(q): Query<StreamQuery>, headers: HeaderMap) -> Response {
         .unwrap_or_default()
 }
 
-fn encode_query_component(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.as_bytes() {
-        let ch = *byte as char;
-        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
-            out.push(ch);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 fn stream_url_for_path(path: &Path) -> String {
-    let encoded = encode_query_component(&path.to_string_lossy());
+    let raw = path.to_string_lossy();
+    let encoded = percent_encoding::utf8_percent_encode(
+        &raw,
+        percent_encoding::NON_ALPHANUMERIC,
+    );
     format!("/api/stream?path={encoded}")
 }
 
@@ -1040,8 +1019,7 @@ struct MatchTracksReq {
 }
 
 async fn import_playlist_handler(Json(req): Json<ImportPlaylistReq>) -> Response {
-    match import_external_playlist_url(&req.url, None, None).await
-    {
+    match import_external_playlist_url(&req.url).await {
         Ok(pl) => Json(pl).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": err }))).into_response(),
     }

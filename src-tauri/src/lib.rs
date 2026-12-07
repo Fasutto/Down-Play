@@ -705,7 +705,7 @@ async fn import_external_playlist(
     if source == "spotify" {
         return amazon_webview::import_spotify_via_webview(&app, &parsed).await;
     }
-    let res = playlist_import::import_external_playlist_url(&url, None, None).await;
+    let res = playlist_import::import_external_playlist_url(&url).await;
     if source == "apple" && matches!(&res, Err(code) if code == "ERR_APPLE_EMPTY") {
         return amazon_webview::import_apple_music_via_webview(&app, &parsed).await;
     }

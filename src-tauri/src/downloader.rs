@@ -578,7 +578,7 @@ pub fn new_command(program: &Path) -> Command {
     cmd
 }
 
-fn new_std_command(program: &Path) -> StdCommand {
+pub(crate) fn new_std_command(program: &Path) -> StdCommand {
     let mut cmd = StdCommand::new(program);
     cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8:replace");
     #[cfg(target_os = "windows")]
@@ -1307,11 +1307,6 @@ pub fn parse_track_meta_line(line: &str) -> Option<ParsedTrackMeta> {
         artist: resolved_artist,
         duration_secs,
     })
-}
-
-/// Parses `DOWNPLAY_META:...` printed by `yt-dlp` and returns whether the media is music.
-pub fn parse_is_music_meta_line(line: &str) -> Option<bool> {
-    parse_track_meta_line(line).map(|m| m.is_music)
 }
 
 #[derive(Debug, PartialEq)]
@@ -2401,26 +2396,26 @@ mod tests {
     #[test]
     fn parse_is_music_meta_line_detects_music_and_non_music_videos() {
         assert_eq!(
-            parse_is_music_meta_line(r#"DOWNPLAY_META:["Music"]|NA|NA|NA|Channel Name"#),
+            parse_track_meta_line(r#"DOWNPLAY_META:["Music"]|NA|NA|NA|Channel Name"#).map(|m| m.is_music),
             Some(true)
         );
         assert_eq!(
-            parse_is_music_meta_line(r#"DOWNPLAY_META:["Entertainment"]|Hypnotic|Artist X|NA|Regular Channel"#),
+            parse_track_meta_line(r#"DOWNPLAY_META:["Entertainment"]|Hypnotic|Artist X|NA|Regular Channel"#).map(|m| m.is_music),
             Some(true)
         );
         assert_eq!(
-            parse_is_music_meta_line(r#"DOWNPLAY_META:NA|NA|NA|NA|Artist - Topic"#),
+            parse_track_meta_line(r#"DOWNPLAY_META:NA|NA|NA|NA|Artist - Topic"#).map(|m| m.is_music),
             Some(true)
         );
         assert_eq!(
-            parse_is_music_meta_line(r#"DOWNPLAY_META:[]|NA|NA|NA|ArtistVEVO"#),
+            parse_track_meta_line(r#"DOWNPLAY_META:[]|NA|NA|NA|ArtistVEVO"#).map(|m| m.is_music),
             Some(true)
         );
         assert_eq!(
-            parse_is_music_meta_line(r#"DOWNPLAY_META:["Gaming"]|NA|NA|NA|SomeGamer"#),
+            parse_track_meta_line(r#"DOWNPLAY_META:["Gaming"]|NA|NA|NA|SomeGamer"#).map(|m| m.is_music),
             Some(false)
         );
-        assert_eq!(parse_is_music_meta_line("[download] 50%"), None);
+        assert_eq!(parse_track_meta_line("[download] 50%"), None);
     }
 
     #[test]

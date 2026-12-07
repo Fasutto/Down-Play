@@ -8,7 +8,6 @@ import { APP_VERSION } from '../utils/appVersion';
 interface TopNavbarProps {
   platform: PlatformType;
   globalSpeed?: string;
-  connections?: number;
 }
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({

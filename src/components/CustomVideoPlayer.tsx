@@ -44,6 +44,9 @@ import {
   formatResumeTime
 } from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
+import { isEditableShortcutTarget } from '../utils/keyboard';
+import { useTimelineScrubber } from '../hooks/useTimelineScrubber';
+import { formatDuration } from '../utils/timeRange';
 
 const LyricsStage = React.lazy(() =>
   import('./LyricsStage').then((m) => ({ default: m.LyricsStage }))
@@ -81,18 +84,6 @@ interface CustomVideoPlayerProps {
 }
 
 const PROGRESS_SAVE_INTERVAL_MS = 3000;
-
-function isTextEntryElement(el: HTMLElement | null): boolean {
-  if (!el) return false;
-  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
-  if (el.tagName === 'INPUT') {
-    const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
-    return !['range', 'button', 'checkbox', 'radio'].includes(type);
-  }
-  return false;
-}
-
-
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const FRAME_STEP_SECONDS = 1 / 30;
@@ -364,18 +355,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     }, 750);
   }, []);
 
-  // Formateador de segundos a mm:ss o hh:mm:ss
-  const formatTime = (seconds: number): string => {
-    if (isNaN(seconds) || seconds < 0) return '00:00';
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-
-    if (hrs > 0) {
-      return `${hrs}:${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
-    }
-    return `${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  };
+  const formatTime = (seconds: number): string => formatDuration(seconds, true);
 
   // Comprobar soporte de Picture-in-Picture
   useEffect(() => {
@@ -860,41 +840,24 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   };
 
   // Barra de progreso (Scrubber)
-  const calculateTimelinePosition = (e: React.MouseEvent<HTMLDivElement> | MouseEvent): number => {
-    if (!timelineRef.current || !duration) return 0;
-    const rect = timelineRef.current.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
-    return Math.max(0, Math.min(pos, 1));
-  };
-
-  const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    setIsDraggingTimeline(true);
-    const video = videoRef.current;
-    const pos = calculateTimelinePosition(e);
-    const newTime = pos * duration;
+  const seekFromScrubber = useCallback((newTime: number) => {
     setCurrentTime(newTime);
+    const video = videoRef.current;
     if (video) {
       video.currentTime = newTime;
     }
+  }, []);
 
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const movePos = calculateTimelinePosition(moveEvent);
-      const dragTime = movePos * duration;
-      setCurrentTime(dragTime);
-      if (video) {
-        video.currentTime = dragTime;
-      }
-    };
+  const handleDragStart = useCallback(() => setIsDraggingTimeline(true), []);
+  const handleDragEnd = useCallback(() => setIsDraggingTimeline(false), []);
 
-    const onMouseUp = () => {
-      setIsDraggingTimeline(false);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  };
+  const { handleMouseDown: handleTimelineMouseDown } = useTimelineScrubber({
+    timelineRef,
+    duration,
+    onSeek: seekFromScrubber,
+    onDragStart: handleDragStart,
+    onDragEnd: handleDragEnd,
+  });
 
   const handleTimelineMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!timelineRef.current || !duration) return;
@@ -928,7 +891,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (isMinimized) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignorar si el usuario está escribiendo en un input de texto (pero permitir sliders type="range")
-      if (isTextEntryElement(e.target as HTMLElement | null)) {
+      if (isEditableShortcutTarget(e.target as HTMLElement | null)) {
         return;
       }
 

@@ -104,6 +104,36 @@ import { DEFAULT_SERVER_URL, DEFAULT_VIDEO_CODEC } from '../constants/app';
 const webAbortControllers = new Map<string, AbortController>();
 const webPausedTaskIds = new Set<string>();
 
+async function readSseJsonStream<T = any>(
+  response: Response,
+  onEvent: (data: T) => void
+): Promise<void> {
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith('data: ')) continue;
+      let parsed: T;
+      try {
+        parsed = JSON.parse(line.slice(6)) as T;
+      } catch (e) {
+        console.warn('Error parsing SSE event:', e);
+        continue;
+      }
+      onEvent(parsed);
+    }
+  }
+}
+
 function resolveSafeServerBase(serverUrl?: string): string {
   if (!serverUrl || serverUrl === DEFAULT_SERVER_URL) return '';
   try {
@@ -378,44 +408,23 @@ export class PlatformService {
         return;
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-
-        for (const part of parts) {
-          const line = part.trim();
-          if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.type === 'progress' && onProgress) {
-                onProgress({
-                  progress: data.progress,
-                  speed: data.speed || '',
-                  eta: data.eta || '',
-                  downloadedBytes: data.downloadedBytes,
-                  totalBytes: data.totalBytes,
-                  speedBytes: data.speedBytes,
-                  stage: data.stage,
-                });
-              } else if (data.type === 'complete' && onComplete) {
-                onComplete(data.filePath || outputDir, data.isMusic);
-              } else if (data.type === 'error' && onError) {
-                onError(data.error);
-              }
-            } catch (e) {
-              console.warn('Error parsing SSE event:', e);
-            }
-          }
+      await readSseJsonStream<any>(response, (data) => {
+        if (data.type === 'progress' && onProgress) {
+          onProgress({
+            progress: data.progress,
+            speed: data.speed || '',
+            eta: data.eta || '',
+            downloadedBytes: data.downloadedBytes,
+            totalBytes: data.totalBytes,
+            speedBytes: data.speedBytes,
+            stage: data.stage,
+          });
+        } else if (data.type === 'complete' && onComplete) {
+          onComplete(data.filePath || outputDir, data.isMusic);
+        } else if (data.type === 'error' && onError) {
+          onError(data.error);
         }
-      }
+      });
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         if (webPausedTaskIds.delete(task.id)) {
@@ -809,7 +818,8 @@ export class PlatformService {
         tracks,
         mode,
         sessionId,
-        cookiesBrowser: options?.cookiesBrowser
+        cookiesBrowser: options?.cookiesBrowser,
+        cookiesFile: options?.cookiesFile?.trim() || undefined,
       })
     });
     if (!res.ok || !res.body) {
@@ -817,43 +827,24 @@ export class PlatformService {
       throw new Error(err.error || 'Error buscando coincidencias');
     }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
     let finalMatches: MatchedTrack[] = [];
     let receivedComplete = false;
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() || '';
-      for (const part of parts) {
-        const line = part.trim();
-        if (!line.startsWith('data: ')) continue;
-        try {
-          const data = JSON.parse(line.slice(6));
-          if (data.type === 'progress' && data.item) {
-            onProgress({
-              sessionId,
-              completed: data.completed,
-              total: data.total,
-              item: data.item
-            });
-          } else if (data.type === 'complete' && Array.isArray(data.matches)) {
-            receivedComplete = true;
-            finalMatches = data.matches;
-          } else if (data.type === 'error') {
-            throw new Error(data.error || 'Error buscando coincidencias');
-          }
-        } catch (err: any) {
-          if (err?.message && !String(err.message).includes('JSON')) {
-            throw err;
-          }
-        }
+    await readSseJsonStream<any>(res, (data) => {
+      if (data.type === 'progress' && data.item) {
+        onProgress({
+          sessionId,
+          completed: data.completed,
+          total: data.total,
+          item: data.item
+        });
+      } else if (data.type === 'complete' && Array.isArray(data.matches)) {
+        receivedComplete = true;
+        finalMatches = data.matches;
+      } else if (data.type === 'error') {
+        throw new Error(data.error || 'Error buscando coincidencias');
       }
-    }
+    });
     if (!receivedComplete && !options?.signal?.aborted) {
       throw new Error('La conexión de búsqueda se cerró antes de terminar.');
     }

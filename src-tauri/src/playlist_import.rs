@@ -383,63 +383,35 @@ pub fn parse_spotify_embed_html(html: &str) -> Result<ExternalPlaylist, String> 
     })
 }
 
-pub fn parse_spotify_api_items(
-    items: &[serde_json::Value],
+fn parse_deezer_track(
+    item: &serde_json::Value,
     fallback_cover: Option<&str>,
-) -> Vec<ImportedTrack> {
-    items
-        .iter()
-        .filter_map(|entry| {
-            let track_obj = if entry["track"].is_object() {
-                &entry["track"]
-            } else {
-                entry
-            };
-            let title = track_obj["name"].as_str()?.trim();
-            if title.is_empty() {
-                return None;
-            }
-            let artist = track_obj["artists"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|a| a["name"].as_str().map(str::trim))
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            let album = track_obj["album"]["name"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string());
-            let duration_secs = track_obj["duration_ms"]
-                .as_f64()
-                .filter(|d| *d > 0.0)
-                .map(|d| d / 1000.0);
-            let cover_url = track_obj["album"]["images"]
-                .as_array()
-                .and_then(|arr| arr.first())
-                .and_then(|img| img["url"].as_str())
-                .map(|s| s.to_string())
-                .or_else(|| fallback_cover.map(|s| s.to_string()));
-            let isrc = track_obj["external_ids"]["isrc"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string());
-
-            Some(ImportedTrack {
-                title: title.to_string(),
-                artist,
-                album,
-                duration_secs,
-                cover_url,
-                isrc,
-            })
-        })
-        .collect()
+) -> Option<ImportedTrack> {
+    let t = item["title"].as_str()?.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let artist = item["artist"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let album = item["album"]["title"].as_str().map(|s| s.trim().to_string());
+    let duration_secs = item["duration"].as_f64().filter(|d| *d > 0.0);
+    let item_cover = item["album"]["cover_big"]
+        .as_str()
+        .or_else(|| item["album"]["cover_medium"].as_str())
+        .map(|s| s.to_string())
+        .or_else(|| fallback_cover.map(|s| s.to_string()));
+    let isrc = item["isrc"].as_str().map(|s| s.trim().to_string());
+    Some(ImportedTrack {
+        title: t.to_string(),
+        artist,
+        album,
+        duration_secs,
+        cover_url: item_cover,
+        isrc,
+    })
 }
 
 pub fn parse_deezer_playlist_json(raw: &serde_json::Value) -> Result<ExternalPlaylist, String> {
@@ -466,33 +438,7 @@ pub fn parse_deezer_playlist_json(raw: &serde_json::Value) -> Result<ExternalPla
 
     let tracks: Vec<ImportedTrack> = data_arr
         .iter()
-        .filter_map(|item| {
-            let t = item["title"].as_str()?.trim();
-            if t.is_empty() {
-                return None;
-            }
-            let artist = item["artist"]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let album = item["album"]["title"].as_str().map(|s| s.trim().to_string());
-            let duration_secs = item["duration"].as_f64().filter(|d| *d > 0.0);
-            let item_cover = item["album"]["cover_big"]
-                .as_str()
-                .or_else(|| item["album"]["cover_medium"].as_str())
-                .map(|s| s.to_string())
-                .or_else(|| cover_url.clone());
-            let isrc = item["isrc"].as_str().map(|s| s.trim().to_string());
-            Some(ImportedTrack {
-                title: t.to_string(),
-                artist,
-                album,
-                duration_secs,
-                cover_url: item_cover,
-                isrc,
-            })
-        })
+        .filter_map(|item| parse_deezer_track(item, cover_url.as_deref()))
         .collect();
 
     if tracks.is_empty() {
@@ -795,165 +741,146 @@ fn parse_csv_row(line: &str, delim: char) -> Vec<String> {
     fields
 }
 
-pub fn parse_playlist_text(
-    content: &str,
-    filename_hint: Option<&str>,
-) -> Result<ExternalPlaylist, String> {
-    let clean = content.trim_start_matches('\u{feff}');
-    if clean.trim().is_empty() {
-        return Err("ERR_TEXT_EMPTY".to_string());
-    }
-
-    let hint_lower = filename_hint.unwrap_or_default().to_ascii_lowercase();
-    let default_title = filename_hint
-        .and_then(|name| {
-            Path::new(name)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .map(|s| s.trim().to_string())
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Imported Playlist".to_string());
-
-    // 1. M3U / M3U8 detection
-    if hint_lower.ends_with(".m3u")
-        || hint_lower.ends_with(".m3u8")
-        || clean.lines().any(|l| l.trim_start().starts_with("#EXTINF:"))
-    {
-        let mut tracks = Vec::new();
-        for raw_line in clean.lines() {
-            let line = raw_line.trim();
-            if let Some(rest) = line.strip_prefix("#EXTINF:") {
-                let Some((dur_raw, meta)) = rest.split_once(',') else {
-                    continue;
-                };
-                let duration_secs = dur_raw
-                    .trim()
-                    .split_whitespace()
-                    .next()
-                    .and_then(|d| d.parse::<f64>().ok())
-                    .filter(|d| *d > 0.0);
-                let meta_trimmed = meta.trim();
-                if meta_trimmed.is_empty() {
-                    continue;
-                }
-                let (artist, title) = if let Some((a, t)) = meta_trimmed.split_once(" - ") {
-                    (a.trim().to_string(), t.trim().to_string())
-                } else {
-                    (String::new(), meta_trimmed.to_string())
-                };
-                if !title.is_empty() {
-                    tracks.push(ImportedTrack {
-                        title,
-                        artist,
-                        album: None,
-                        duration_secs,
-                        cover_url: None,
-                        isrc: None,
-                    });
-                }
+fn parse_m3u_playlist(clean: &str, default_title: &str) -> Option<ExternalPlaylist> {
+    let mut tracks = Vec::new();
+    for raw_line in clean.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            let Some((dur_raw, meta)) = rest.split_once(',') else {
+                continue;
+            };
+            let duration_secs = dur_raw
+                .trim()
+                .split_whitespace()
+                .next()
+                .and_then(|d| d.parse::<f64>().ok())
+                .filter(|d| *d > 0.0);
+            let meta_trimmed = meta.trim();
+            if meta_trimmed.is_empty() {
+                continue;
             }
-        }
-        if !tracks.is_empty() {
-            return Ok(ExternalPlaylist {
-                source: "m3u".to_string(),
-                title: default_title,
-                cover_url: None,
-                truncated: None,
-                total_tracks_hint: None,
-                tracks,
-            });
-        }
-    }
-
-    // 2. CSV detection (Exportify, Tune My Music, Tidal, Amazon exports)
-    let non_empty_lines: Vec<&str> = clean.lines().filter(|l| !l.trim().is_empty()).collect();
-    if !non_empty_lines.is_empty() {
-        let header_line = non_empty_lines[0];
-        let delim = if header_line.matches(';').count() > header_line.matches(',').count() {
-            ';'
-        } else {
-            ','
-        };
-        let header_cols: Vec<String> = parse_csv_row(header_line, delim)
-            .into_iter()
-            .map(|h| h.to_ascii_lowercase())
-            .collect();
-        let title_col = header_cols.iter().position(|h| {
-            matches!(
-                h.as_str(),
-                "track name" | "track" | "title" | "song" | "song name" | "name"
-            )
-        });
-        let artist_col = header_cols.iter().position(|h| {
-            matches!(
-                h.as_str(),
-                "artist name(s)" | "artist name" | "artist" | "artists" | "artist(s)"
-            )
-        });
-
-        if let Some(t_idx) = title_col.filter(|_| hint_lower.ends_with(".csv") || header_cols.len() >= 2) {
-            let album_col = header_cols
-                .iter()
-                .position(|h| matches!(h.as_str(), "album name" | "album" | "album title"));
-            let dur_col = header_cols
-                .iter()
-                .position(|h| h.contains("duration") || h == "length" || h == "time");
-            let dur_is_ms = dur_col
-                .and_then(|i| header_cols.get(i))
-                .map(|h| h.contains("ms"))
-                .unwrap_or(false);
-            let isrc_col = header_cols.iter().position(|h| h == "isrc");
-
-            let mut tracks = Vec::new();
-            for row_line in non_empty_lines.iter().skip(1) {
-                let row = parse_csv_row(row_line, delim);
-                let Some(raw_title) = row.get(t_idx).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
-                    continue;
-                };
-                let artist = artist_col
-                    .and_then(|i| row.get(i))
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_default();
-                let album = album_col
-                    .and_then(|i| row.get(i))
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                let isrc = isrc_col
-                    .and_then(|i| row.get(i))
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                let duration_secs = dur_col.and_then(|i| row.get(i)).and_then(|raw| {
-                    let s = raw.trim();
-                    if dur_is_ms || s.parse::<f64>().map(|n| n > 3600.0).unwrap_or(false) {
-                        s.parse::<f64>().ok().map(|ms| ms / 1000.0)
-                    } else {
-                        parse_clock_duration(s)
-                    }
-                });
+            let (artist, title) = if let Some((a, t)) = meta_trimmed.split_once(" - ") {
+                (a.trim().to_string(), t.trim().to_string())
+            } else {
+                (String::new(), meta_trimmed.to_string())
+            };
+            if !title.is_empty() {
                 tracks.push(ImportedTrack {
-                    title: raw_title.to_string(),
+                    title,
                     artist,
-                    album,
+                    album: None,
                     duration_secs,
                     cover_url: None,
-                    isrc,
-                });
-            }
-            if !tracks.is_empty() {
-                return Ok(ExternalPlaylist {
-                    source: "csv".to_string(),
-                    title: default_title,
-                    cover_url: None,
-                    truncated: None,
-                    total_tracks_hint: None,
-                    tracks,
+                    isrc: None,
                 });
             }
         }
     }
+    if tracks.is_empty() {
+        return None;
+    }
+    Some(ExternalPlaylist {
+        source: "m3u".to_string(),
+        title: default_title.to_string(),
+        cover_url: None,
+        truncated: None,
+        total_tracks_hint: None,
+        tracks,
+    })
+}
 
-    // 3. TXT fallback (`Artist - Title` lines)
+fn parse_csv_playlist(
+    non_empty_lines: &[&str],
+    hint_lower: &str,
+    default_title: &str,
+) -> Option<ExternalPlaylist> {
+    let header_line = *non_empty_lines.first()?;
+    let delim = if header_line.matches(';').count() > header_line.matches(',').count() {
+        ';'
+    } else {
+        ','
+    };
+    let header_cols: Vec<String> = parse_csv_row(header_line, delim)
+        .into_iter()
+        .map(|h| h.to_ascii_lowercase())
+        .collect();
+    let title_col = header_cols.iter().position(|h| {
+        matches!(
+            h.as_str(),
+            "track name" | "track" | "title" | "song" | "song name" | "name"
+        )
+    });
+    let t_idx = title_col.filter(|_| hint_lower.ends_with(".csv") || header_cols.len() >= 2)?;
+    let artist_col = header_cols.iter().position(|h| {
+        matches!(
+            h.as_str(),
+            "artist name(s)" | "artist name" | "artist" | "artists" | "artist(s)"
+        )
+    });
+    let album_col = header_cols
+        .iter()
+        .position(|h| matches!(h.as_str(), "album name" | "album" | "album title"));
+    let dur_col = header_cols
+        .iter()
+        .position(|h| h.contains("duration") || h == "length" || h == "time");
+    let dur_is_ms = dur_col
+        .and_then(|i| header_cols.get(i))
+        .map(|h| h.contains("ms"))
+        .unwrap_or(false);
+    let isrc_col = header_cols.iter().position(|h| h == "isrc");
+
+    let mut tracks = Vec::new();
+    for row_line in non_empty_lines.iter().skip(1) {
+        let row = parse_csv_row(row_line, delim);
+        let Some(raw_title) = row.get(t_idx).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let artist = artist_col
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let album = album_col
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let isrc = isrc_col
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let duration_secs = dur_col.and_then(|i| row.get(i)).and_then(|raw| {
+            let s = raw.trim();
+            if dur_is_ms || s.parse::<f64>().map(|n| n > 3600.0).unwrap_or(false) {
+                s.parse::<f64>().ok().map(|ms| ms / 1000.0)
+            } else {
+                parse_clock_duration(s)
+            }
+        });
+        tracks.push(ImportedTrack {
+            title: raw_title.to_string(),
+            artist,
+            album,
+            duration_secs,
+            cover_url: None,
+            isrc,
+        });
+    }
+    if tracks.is_empty() {
+        return None;
+    }
+    Some(ExternalPlaylist {
+        source: "csv".to_string(),
+        title: default_title.to_string(),
+        cover_url: None,
+        truncated: None,
+        total_tracks_hint: None,
+        tracks,
+    })
+}
+
+fn parse_txt_playlist(
+    non_empty_lines: &[&str],
+    default_title: &str,
+) -> Result<ExternalPlaylist, String> {
     let mut tracks = Vec::new();
     for raw_line in non_empty_lines {
         let line = raw_line.trim();
@@ -989,7 +916,7 @@ pub fn parse_playlist_text(
 
     Ok(ExternalPlaylist {
         source: "txt".to_string(),
-        title: default_title,
+        title: default_title.to_string(),
         cover_url: None,
         truncated: None,
         total_tracks_hint: None,
@@ -997,161 +924,44 @@ pub fn parse_playlist_text(
     })
 }
 
-fn form_encode_component(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.as_bytes() {
-        let ch = *byte as char;
-        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
-            out.push(ch);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-fn spotify_api_client() -> Result<Client, String> {
-    let policy = Policy::custom(|attempt| {
-        if attempt.previous().len() >= 5 {
-            return attempt.error("Demasiadas redirecciones.");
-        }
-        let url = attempt.url();
-        let valid = url.scheme() == "https"
-            && matches!(url.host_str(), Some("accounts.spotify.com" | "api.spotify.com"));
-        if valid {
-            attempt.follow()
-        } else {
-            attempt.error("Redirección bloqueada fuera de Spotify API.")
-        }
-    });
-    Client::builder()
-        .timeout(Duration::from_secs(12))
-        .redirect(policy)
-        .user_agent(concat!("Down-Play/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("Error creando cliente HTTP de Spotify: {e}"))
-}
-
-async fn fetch_spotify_web_api_playlist(
-    kind: &str,
-    id: &str,
-    client_id: &str,
-    client_secret: &str,
+pub fn parse_playlist_text(
+    content: &str,
+    filename_hint: Option<&str>,
 ) -> Result<ExternalPlaylist, String> {
-    let client = spotify_api_client()?;
-    let token_body = format!(
-        "grant_type=client_credentials&client_id={}&client_secret={}",
-        form_encode_component(client_id.trim()),
-        form_encode_component(client_secret.trim())
-    );
-    let token_json: serde_json::Value = client
-        .post("https://accounts.spotify.com/api/token")
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(token_body)
-        .send()
-        .await
-        .map_err(|e| format!("Error autenticando con Spotify API: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("Spotify rechazó tus credenciales (Client ID / Secret): {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("Error leyendo token de Spotify: {e}"))?;
+    let clean = content.trim_start_matches('\u{feff}');
+    if clean.trim().is_empty() {
+        return Err("ERR_TEXT_EMPTY".to_string());
+    }
 
-    let token = token_json["access_token"]
-        .as_str()
+    let hint_lower = filename_hint.unwrap_or_default().to_ascii_lowercase();
+    let default_title = filename_hint
+        .and_then(|name| {
+            Path::new(name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| s.trim().to_string())
+        })
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Spotify no devolvió access_token válido.".to_string())?
-        .to_string();
+        .unwrap_or_else(|| "Imported Playlist".to_string());
 
-    let first_url = if kind == "album" {
-        format!("https://api.spotify.com/v1/albums/{id}")
-    } else {
-        format!(
-            "https://api.spotify.com/v1/playlists/{id}?fields=name,images,tracks(total,next,items(track(name,duration_ms,artists(name),album(name,images),external_ids)))"
-        )
-    };
-
-    let first_json: serde_json::Value = client
-        .get(&first_url)
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(|e| format!("Error leyendo lista desde Spotify API: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("Spotify API devolvió error (¿playlist privada o ID inválido?): {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("Error parseando respuesta de Spotify API: {e}"))?;
-
-    let title = first_json["name"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Spotify Playlist")
-        .to_string();
-    let cover_url = first_json["images"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|img| img["url"].as_str())
-        .map(|s| s.to_string());
-    let total_tracks_hint = first_json["tracks"]["total"]
-        .as_u64()
-        .map(|n| n as usize);
-
-    let mut all_tracks = Vec::new();
-    if let Some(items) = first_json["tracks"]["items"].as_array() {
-        all_tracks.extend(parse_spotify_api_items(items, cover_url.as_deref()));
+    if hint_lower.ends_with(".m3u")
+        || hint_lower.ends_with(".m3u8")
+        || clean.lines().any(|l| l.trim_start().starts_with("#EXTINF:"))
+    {
+        if let Some(pl) = parse_m3u_playlist(clean, &default_title) {
+            return Ok(pl);
+        }
     }
 
-    let mut next_url = first_json["tracks"]["next"]
-        .as_str()
-        .map(|s| s.to_string());
-    let mut pages = 0_usize;
-    while let Some(page_url) = next_url.take() {
-        if pages >= 25 || all_tracks.len() >= 2500 {
-            break;
-        }
-        let Ok(parsed_next) = Url::parse(&page_url) else {
-            break;
-        };
-        if parsed_next.scheme() != "https" || parsed_next.host_str() != Some("api.spotify.com") {
-            break;
-        }
-        pages += 1;
-        let Ok(resp) = client.get(parsed_next.as_str()).bearer_auth(&token).send().await else {
-            break;
-        };
-        if !resp.status().is_success() {
-            break;
-        }
-        let Ok(page_json) = resp.json::<serde_json::Value>().await else {
-            break;
-        };
-        if let Some(items) = page_json["items"].as_array() {
-            all_tracks.extend(parse_spotify_api_items(items, cover_url.as_deref()));
-        }
-        next_url = page_json["next"].as_str().map(|s| s.to_string());
+    let non_empty_lines: Vec<&str> = clean.lines().filter(|l| !l.trim().is_empty()).collect();
+    if let Some(pl) = parse_csv_playlist(&non_empty_lines, &hint_lower, &default_title) {
+        return Ok(pl);
     }
 
-    if all_tracks.is_empty() {
-        return Err("La lista de Spotify está vacía.".to_string());
-    }
-
-    Ok(ExternalPlaylist {
-        source: "spotify".to_string(),
-        title,
-        cover_url,
-        truncated: None,
-        total_tracks_hint,
-        tracks: all_tracks,
-    })
+    parse_txt_playlist(&non_empty_lines, &default_title)
 }
 
-pub async fn import_external_playlist_url(
-    raw_url: &str,
-    spotify_client_id: Option<&str>,
-    spotify_client_secret: Option<&str>,
-) -> Result<ExternalPlaylist, String> {
+pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlaylist, String> {
     let (source, parsed) = validate_external_playlist_url(raw_url)?;
     let client = ssrf_safe_client()?;
 
@@ -1159,11 +969,6 @@ pub async fn import_external_playlist_url(
         "spotify" => {
             let (kind, id) = extract_kind_and_id(parsed.path(), &["playlist", "album"])
                 .ok_or_else(|| "URL de Spotify no contiene un ID válido.".to_string())?;
-            let cid = spotify_client_id.map(str::trim).filter(|s| !s.is_empty());
-            let csec = spotify_client_secret.map(str::trim).filter(|s| !s.is_empty());
-            if let (Some(id_val), Some(sec_val)) = (cid, csec) {
-                return fetch_spotify_web_api_playlist(&kind, &id, id_val, sec_val).await;
-            }
             let embed_url = format!("https://open.spotify.com/embed/{kind}/{id}");
             let html = client
                 .get(&embed_url)
@@ -1217,25 +1022,10 @@ pub async fn import_external_playlist_url(
                     break;
                 };
                 if let Some(arr) = page_json["data"].as_array() {
+                    let fallback = pl.cover_url.clone();
                     for item in arr {
-                        if let Some(t) = item["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                            let artist = item["artist"]["name"].as_str().unwrap_or_default().trim().to_string();
-                            let album = item["album"]["title"].as_str().map(|s| s.trim().to_string());
-                            let duration_secs = item["duration"].as_f64().filter(|d| *d > 0.0);
-                            let item_cover = item["album"]["cover_big"]
-                                .as_str()
-                                .or_else(|| item["album"]["cover_medium"].as_str())
-                                .map(|s| s.to_string())
-                                .or_else(|| pl.cover_url.clone());
-                            let isrc = item["isrc"].as_str().map(|s| s.trim().to_string());
-                            pl.tracks.push(ImportedTrack {
-                                title: t.to_string(),
-                                artist,
-                                album,
-                                duration_secs,
-                                cover_url: item_cover,
-                                isrc,
-                            });
+                        if let Some(track) = parse_deezer_track(item, fallback.as_deref()) {
+                            pl.tracks.push(track);
                         }
                     }
                 }
@@ -2134,7 +1924,7 @@ async fn search_youtube_http(query: &str) -> Vec<MatchCandidate> {
     };
     let search_url = format!(
         "https://www.youtube.com/results?search_query={}",
-        form_encode_component(query)
+        percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC)
     );
     let Ok(resp) = client
         .get(&search_url)
@@ -2599,25 +2389,6 @@ mod tests {
         let pl = parse_spotify_embed_html(&html).expect("spotify embed");
         assert_eq!(pl.tracks.len(), 100);
         assert_eq!(pl.truncated, Some(true));
-
-        let api_items = vec![json!({
-            "track": {
-                "name": "TT",
-                "duration_ms": 213000,
-                "artists": [{ "name": "TWICE" }],
-                "album": {
-                    "name": "TWICEcoaster",
-                    "images": [{ "url": "https://i.scdn.co/image/tt" }]
-                },
-                "external_ids": { "isrc": "US5TA1600001" }
-            }
-        })];
-        let parsed_api = parse_spotify_api_items(&api_items, None);
-        assert_eq!(parsed_api.len(), 1);
-        assert_eq!(parsed_api[0].title, "TT");
-        assert_eq!(parsed_api[0].artist, "TWICE");
-        assert_eq!(parsed_api[0].duration_secs, Some(213.0));
-        assert_eq!(parsed_api[0].isrc.as_deref(), Some("US5TA1600001"));
     }
 
     #[test]

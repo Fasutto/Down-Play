@@ -8,6 +8,7 @@ import { getAdjacentTask } from '../utils/playerNavigation';
 import { resolveMediaIsMusic } from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
 import { buildYouTubeEmbedUrl } from '../constants/app';
+import { isEditableShortcutTarget } from '../utils/keyboard';
 
 interface MediaModalProps {
   task: DownloadTask | null;
@@ -19,6 +20,8 @@ interface MediaModalProps {
   resumePlayback?: ResumePlaybackMode;
   onResumePromptChange?: (bridge: ResumePromptBridge) => void;
   onSelectTask?: (task: DownloadTask) => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
   onTrackEnded?: () => void;
   onMinimizeToBar: () => void;
   onCloseCompletely: () => void;
@@ -36,6 +39,8 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   resumePlayback = 'non-music',
   onResumePromptChange,
   onSelectTask,
+  onPrevious,
+  onNext,
   onTrackEnded,
   onMinimizeToBar,
   onCloseCompletely,
@@ -46,7 +51,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   const [isMinimizedToPip, setIsMinimizedToPip] = useState(false);
   const snapshotGetterRef = useRef<(() => { currentTime: number; isPlaying: boolean }) | null>(null);
 
-  const hasNavigation = playlist.length > 1 && Boolean(onSelectTask);
+  const hasNavigation = playlist.length > 1 && Boolean(onSelectTask || (onPrevious && onNext));
   const currentIndex = task
     ? playlist.findIndex(
         (item) => item.id === task.id || (task.filePath && item.filePath === task.filePath)
@@ -54,16 +59,24 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     : -1;
 
   const handlePrevious = useCallback(() => {
+    if (onPrevious) {
+      onPrevious();
+      return;
+    }
     if (!onSelectTask) return;
     const prevTask = getAdjacentTask(playlist, task, -1);
     if (prevTask) onSelectTask(prevTask);
-  }, [playlist, task, onSelectTask]);
+  }, [playlist, task, onPrevious, onSelectTask]);
 
   const handleNext = useCallback(() => {
+    if (onNext) {
+      onNext();
+      return;
+    }
     if (!onSelectTask) return;
     const nextTask = getAdjacentTask(playlist, task, 1);
     if (nextTask) onSelectTask(nextTask);
-  }, [playlist, task, onSelectTask]);
+  }, [playlist, task, onNext, onSelectTask]);
 
   const stopPipAndMedia = () => {
     if (document.pictureInPictureElement) {
@@ -111,16 +124,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
     if (isMinimizedToBar) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'TEXTAREA' ||
-          target.isContentEditable ||
-          (target.tagName === 'INPUT' &&
-            !['range', 'button', 'checkbox', 'radio'].includes(
-              ((target as HTMLInputElement).type || 'text').toLowerCase()
-            )))
-      ) {
+      if (isEditableShortcutTarget(e.target as HTMLElement | null)) {
         return;
       }
       if (e.key === 'Escape' && !isMinimizedToPip) {
