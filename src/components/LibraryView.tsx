@@ -93,7 +93,7 @@ const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = 
       : 'w-full h-full object-cover';
 
   if (item.thumbnail) {
-    return <img src={item.thumbnail} alt={item.title} loading="lazy" className={mediaClass} />;
+    return <img src={item.thumbnail} alt={item.title} loading="lazy" decoding="async" className={mediaClass} />;
   }
 
   if (item.format === 'video' && item.filePath) {

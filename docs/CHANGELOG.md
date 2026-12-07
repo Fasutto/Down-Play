@@ -4,6 +4,16 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.10.1]` — `chang_dev` Branch
+
+### Changed
+- **Player & Library memory optimization**: Switched the main `<video>` in `CustomVideoPlayer.tsx` from `preload="auto"` to `preload="metadata"`, created audio canvas PiP DOM elements on demand (`ensureAudioPipElements` / `teardownAudioPipElements`) instead of keeping them mounted permanently, and added `decoding="async"` to `LibraryView.tsx` thumbnails.
+
+### Fixed
+- **Player control bar hover recovery**: Synced `showControlsRef` and cleared the hide timer in `CustomVideoPlayer.tsx` `onMouseLeave` so moving the mouse out of a playing video and back in reliably restores the control bar.
+
+---
+
 ## `[1.10.0]` — `chang_dev` Branch
 
 ### Added

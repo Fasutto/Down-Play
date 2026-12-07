@@ -525,6 +525,37 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     resetHideTimer();
   }, [isMuted, volume, resetHideTimer, triggerFeedback, t.player.muted]);
 
+  const teardownAudioPipElements = useCallback(() => {
+    pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    pipStreamRef.current = null;
+    const pipVid = pipVideoRef.current;
+    if (pipVid) {
+      pipVid.pause();
+      pipVid.srcObject = null;
+      pipVid.remove();
+      pipVideoRef.current = null;
+    }
+    pipCanvasRef.current = null;
+  }, []);
+
+  const ensureAudioPipElements = useCallback(() => {
+    if (!pipCanvasRef.current) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 480;
+      pipCanvasRef.current = canvas;
+    }
+    if (!pipVideoRef.current) {
+      const pipVid = document.createElement('video');
+      pipVid.muted = true;
+      pipVid.playsInline = true;
+      pipVid.className = 'hidden';
+      containerRef.current?.appendChild(pipVid);
+      pipVideoRef.current = pipVid;
+    }
+    return { canvas: pipCanvasRef.current, pipVid: pipVideoRef.current };
+  }, []);
+
   const drawAudioPipCanvas = useCallback(async (imgUrl?: string, trackTitle?: string) => {
     const canvas = pipCanvasRef.current;
     if (!canvas) return;
@@ -681,9 +712,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           video.load();
         }
         {
-          const canvas = pipCanvasRef.current;
-          const pipVid = pipVideoRef.current;
-          if (!canvas || !pipVid || typeof canvas.captureStream !== 'function') return;
+          const { canvas, pipVid } = ensureAudioPipElements();
+          if (typeof canvas.captureStream !== 'function') {
+            teardownAudioPipElements();
+            return;
+          }
           await drawAudioPipCanvas(poster, title);
           pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
           const stream = canvas.captureStream(1);
@@ -1038,7 +1071,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   useEffect(() => {
     const pipVid = pipVideoRef.current;
     const mainVid = videoRef.current;
-    if (!pipVid || !mainVid) return;
+    if (!isAudio || !pipVid || !mainVid) return;
 
     const onPipPlay = () => {
       if (isAudio && mainVid.paused) mainVid.play().catch(() => {});
@@ -1047,9 +1080,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       if (isAudio && !mainVid.paused && !mainVid.ended) mainVid.pause();
     };
     const onPipLeave = () => {
-      pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-      pipStreamRef.current = null;
-      pipVid.srcObject = null;
+      teardownAudioPipElements();
       setIsPipActive(false);
     };
     const onMainPlay = () => {
@@ -1076,19 +1107,19 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       mainVid.removeEventListener('play', onMainPlay);
       mainVid.removeEventListener('pause', onMainPause);
     };
-  }, [isAudio]);
+  }, [isAudio, isPipActive, teardownAudioPipElements]);
 
   useEffect(() => {
-    if (isAudio && isPipActive) {
+    if (isAudio && isPipActive && pipCanvasRef.current) {
       drawAudioPipCanvas(poster, title);
     }
   }, [isAudio, isPipActive, poster, title, drawAudioPipCanvas]);
 
   useEffect(() => {
     return () => {
-      pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      teardownAudioPipElements();
     };
-  }, []);
+  }, [teardownAudioPipElements]);
 
   // Porcentaje de progreso jugado y búfer
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -1100,7 +1131,15 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       onMouseMove={resetHideTimer}
       onMouseEnter={resetHideTimer}
       onMouseLeave={() => {
-        if (isPlaying && settingsView === null) setShowControls(false);
+        if (isPlaying && !isDraggingTimeline && settingsView === null) {
+          if (hideControlsTimerRef.current) {
+            clearTimeout(hideControlsTimerRef.current);
+            hideControlsTimerRef.current = null;
+          }
+          lastHideResetAtRef.current = 0;
+          showControlsRef.current = false;
+          setShowControls(false);
+        }
       }}
       className={`dark-surface relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
         !showControls && isPlaying ? 'cursor-none' : 'cursor-default'
@@ -1113,7 +1152,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         poster={isAudio ? undefined : poster}
         autoPlay={autoPlay && resumePromptTime === null}
         playsInline
-        preload="auto"
+        preload="metadata"
         onPlay={() => setIsPlaying(true)}
         onPause={() => {
           setIsPlaying(false);
@@ -1169,9 +1208,6 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           onUpdateStyle={updateSubtitleStyle}
         />
       )}
-
-      <canvas ref={pipCanvasRef} width={480} height={480} className="hidden" />
-      <video ref={pipVideoRef} muted playsInline className="hidden" />
 
       {/* Vista de miniatura cuando el archivo maximizado es audio */}
       {isAudio && !hasError && (
