@@ -601,8 +601,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   </div>
                   {(sourceError.startsWith('ERR_AMAZON_') ||
                     sourceError.startsWith('ERR_SPOTIFY_') ||
+                    sourceError.startsWith('ERR_APPLE_') ||
                     detectExternalPlaylistSource(urlInput) === 'amazon' ||
-                    detectExternalPlaylistSource(urlInput) === 'spotify') &&
+                    detectExternalPlaylistSource(urlInput) === 'spotify' ||
+                    detectExternalPlaylistSource(urlInput) === 'apple') &&
                     PlatformService.getPlatform() === 'tauri' && (
                     <div className="flex flex-wrap items-center gap-2 pl-6">
                       {(sourceError.startsWith('ERR_SPOTIFY_') || detectExternalPlaylistSource(urlInput) === 'spotify') ? (
@@ -613,6 +615,15 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                         >
                           <LogIn className="w-3.5 h-3.5" />
                           <span>{t.importModal.signInSpotifyBtn}</span>
+                        </button>
+                      ) : (sourceError.startsWith('ERR_APPLE_') || detectExternalPlaylistSource(urlInput) === 'apple') ? (
+                        <button
+                          type="button"
+                          onClick={() => PlatformService.openAppleLoginWebview(urlInput).then((ok) => { if (ok) handleLoadUrl(urlInput); }).catch(() => {})}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>{t.importModal.signInAppleBtn}</span>
                         </button>
                       ) : (
                         <button

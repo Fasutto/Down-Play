@@ -706,7 +706,7 @@ async fn import_external_playlist(
         return webview_import::import_spotify_via_webview(&app, &parsed).await;
     }
     let res = playlist_import::import_external_playlist_url(&url).await;
-    if source == "apple" && matches!(&res, Err(code) if code == "ERR_APPLE_EMPTY") {
+    if source == "apple" && res.is_err() {
         return webview_import::import_apple_music_via_webview(&app, &parsed).await;
     }
     res
@@ -720,6 +720,11 @@ async fn open_amazon_login_webview(app: AppHandle, url: String) -> Result<bool, 
 #[tauri::command]
 async fn open_spotify_login_webview(app: AppHandle, url: String) -> Result<bool, String> {
     webview_import::open_spotify_login_window(&app, &url).await
+}
+
+#[tauri::command]
+async fn open_apple_login_webview(app: AppHandle, url: String) -> Result<bool, String> {
+    webview_import::open_apple_login_window(&app, &url).await
 }
 
 #[tauri::command]
@@ -829,6 +834,7 @@ pub fn run() {
             import_external_playlist,
             open_amazon_login_webview,
             open_spotify_login_webview,
+            open_apple_login_webview,
             clear_webview_logins,
             parse_playlist_text,
             match_imported_tracks,

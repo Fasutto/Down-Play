@@ -359,6 +359,7 @@ export interface TranslationSchema {
     alternativesTitle: string;
     signInAmazonBtn: string;
     signInSpotifyBtn: string;
+    signInAppleBtn: string;
     retryLoadBtn: string;
     incompleteMatchError: (completed: number, total: number) => string;
     errors: {
@@ -776,7 +777,7 @@ export const translations: Record<Language, TranslationSchema> = {
       deselectAll: 'Deseleccionar todo',
       downloadSelected: (count) => `Descargar seleccionados (${count})`,
       backToInput: 'Cambiar fuente',
-      truncatedBanner: 'Spotify limita la vista pública previa a 100 canciones. Para cargar las 300+ canciones: importa un archivo CSV/TXT (Exportify / Tune My Music) o configura Spotify API en Ajustes.',
+      truncatedBanner: 'Spotify limita la vista pública previa a 100 canciones. Para cargar más canciones: inicia sesión en Spotify o importa un archivo CSV/TXT (Exportify / Tune My Music).',
       truncatedBannerPartial: (loaded, total) =>
         `Se cargaron ${loaded} de ${total} canciones de la lista. Si faltan pistas, puedes importar el CSV/TXT completo desde Tune My Music o Soundiiz.`,
       truncatedCsvBtn: 'Importar CSV / TXT',
@@ -790,6 +791,7 @@ export const translations: Record<Language, TranslationSchema> = {
       alternativesTitle: 'Resultados alternativos en YouTube',
       signInAmazonBtn: 'Iniciar sesión en Amazon Music',
       signInSpotifyBtn: 'Iniciar sesión en Spotify',
+      signInAppleBtn: 'Iniciar sesión en Apple Music',
       retryLoadBtn: 'Reintentar',
       incompleteMatchError: (completed, total) =>
         `La búsqueda se detuvo en ${completed} de ${total} pistas. Pulsa "Re-buscar" para reintentar.`,
@@ -806,9 +808,9 @@ export const translations: Record<Language, TranslationSchema> = {
         ERR_IMPORT_APPLE_PATH: 'El enlace de Apple Music debe apuntar a una playlist o álbum público.',
         ERR_IMPORT_DEEZER_PATH: 'El enlace de Deezer debe apuntar a una playlist o álbum público.',
         ERR_AMAZON_AUTH_REQUIRED:
-          'Amazon Music requiere iniciar sesión o verificar tu cuenta para abrir esta lista. Como alternativa rápida, expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
+          'Amazon Music requiere iniciar sesión o verificar tu cuenta para abrir esta lista. Pulsa "Iniciar sesión en Amazon Music" abajo y selecciona tu perfil, o expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
         ERR_AMAZON_EMPTY_PLAYLIST:
-          'Amazon Music no mostró pistas públicas para este enlace (puede ser una playlist privada, restringida por región o requerir verificación). Como alternativa rápida, expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
+          'Amazon Music no mostró pistas públicas para este enlace (puede ser una playlist privada, restringida por región o requerir verificación). Si es tuya o privada, pulsa "Iniciar sesión en Amazon Music" abajo y selecciona tu perfil, o expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
         ERR_AMAZON_TIMEOUT:
           'Tiempo de espera agotado al cargar la lista de Amazon Music. Intenta de nuevo o impórtala como CSV/TXT desde Tune My Music o Soundiiz.',
         ERR_AMAZON_WEBVIEW_CLOSED:
@@ -819,15 +821,17 @@ export const translations: Record<Language, TranslationSchema> = {
         ERR_SPOTIFY_AUTH_REQUIRED:
           'Spotify solicitó iniciar sesión o la lista es privada. Inicia sesión y pulsa "Reintentar".',
         ERR_SPOTIFY_PRIVATE_OR_EMPTY:
-          'No se pudieron leer los datos públicos de la lista de Spotify (puede estar vacía o ser privada).',
+          'No se pudieron leer los datos públicos de la lista de Spotify (puede estar vacía o ser privada). Si es privada, pulsa "Iniciar sesión en Spotify" abajo y luego "Reintentar", o impórtala como CSV/TXT en la pestaña Archivo / Texto.',
         ERR_SPOTIFY_TIMEOUT: 'Tiempo de espera agotado al cargar la lista de Spotify.',
         ERR_SPOTIFY_WEBVIEW_CLOSED: 'El visor oculto de Spotify se cerró antes de completar la lectura.',
         ERR_SPOTIFY_WEBVIEW_INIT: 'No se pudo abrir el visor oculto para Spotify.',
         ERR_SPOTIFY_INVALID_URL: 'URL de Spotify inválida.',
         ERR_SPOTIFY_PARSE_FAILED: 'No se pudo leer la respuesta extraída de Spotify.',
         ERR_DEEZER_EMPTY: 'La lista pública de Deezer no contiene pistas visibles.',
-        ERR_APPLE_EMPTY: 'No se encontraron pistas públicas en la página de Apple Music.',
-        ERR_APPLE_AUTH_REQUIRED: 'Apple Music solicitó iniciar sesión o verificar tu cuenta.',
+        ERR_APPLE_EMPTY:
+          'No se encontraron pistas públicas en la página de Apple Music (puede ser privada o requerir verificación). Si es tuya o privada, pulsa "Iniciar sesión en Apple Music" abajo, o expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
+        ERR_APPLE_AUTH_REQUIRED:
+          'Apple Music requiere iniciar sesión o verificar tu cuenta para abrir esta lista. Pulsa "Iniciar sesión en Apple Music" abajo, o expórtala a CSV/TXT desde Tune My Music o Soundiiz e impórtala en la pestaña Archivo / Texto.',
         ERR_APPLE_TIMEOUT: 'Tiempo de espera agotado al cargar la lista de Apple Music.',
         ERR_APPLE_WEBVIEW_CLOSED: 'El visor oculto de Apple Music se cerró antes de completar la lectura.',
         ERR_APPLE_WEBVIEW_INIT: 'No se pudo abrir el visor oculto para Apple Music.',
@@ -1213,7 +1217,7 @@ export const translations: Record<Language, TranslationSchema> = {
       deselectAll: 'Deselect all',
       downloadSelected: (count) => `Download selected (${count})`,
       backToInput: 'Change source',
-      truncatedBanner: 'Spotify caps its public embed preview at 100 tracks. To import all 300+ tracks: import a CSV/TXT file (Exportify / Tune My Music) or add your free Spotify API keys in Settings.',
+      truncatedBanner: 'Spotify caps its public embed preview at 100 tracks. To load more tracks: sign in to Spotify or import a CSV/TXT file (Exportify / Tune My Music).',
       truncatedBannerPartial: (loaded, total) =>
         `Loaded ${loaded} of ${total} tracks from this playlist. If tracks are missing, you can import the full list via CSV/TXT from Tune My Music or Soundiiz.`,
       truncatedCsvBtn: 'Import CSV / TXT',
@@ -1227,6 +1231,7 @@ export const translations: Record<Language, TranslationSchema> = {
       alternativesTitle: 'Alternate YouTube matches',
       signInAmazonBtn: 'Sign in to Amazon Music',
       signInSpotifyBtn: 'Sign in to Spotify',
+      signInAppleBtn: 'Sign in to Apple Music',
       retryLoadBtn: 'Retry',
       incompleteMatchError: (completed, total) =>
         `Matching stopped early at ${completed} of ${total} tracks. Click "Re-match" to retry.`,
@@ -1243,9 +1248,9 @@ export const translations: Record<Language, TranslationSchema> = {
         ERR_IMPORT_APPLE_PATH: 'The Apple Music link must point to a public playlist or album.',
         ERR_IMPORT_DEEZER_PATH: 'The Deezer link must point to a public playlist or album.',
         ERR_AMAZON_AUTH_REQUIRED:
-          'Amazon Music requires signing in or account verification to view this playlist. As a quick workaround, export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
+          'Amazon Music requires signing in or account verification to view this playlist. Click "Sign in to Amazon Music" below and select your profile, or export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
         ERR_AMAZON_EMPTY_PLAYLIST:
-          'Amazon Music did not expose public tracks for this link (the playlist may be private, region-restricted, or require verification). As a quick workaround, export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
+          'Amazon Music did not expose public tracks for this link (it may be private, region-restricted, or require verification). If it is private, click "Sign in to Amazon Music" below and select your profile, or export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
         ERR_AMAZON_TIMEOUT:
           'Timed out loading the Amazon Music playlist. Please try again, or import it as CSV/TXT via Tune My Music or Soundiiz.',
         ERR_AMAZON_WEBVIEW_CLOSED:
@@ -1256,15 +1261,17 @@ export const translations: Record<Language, TranslationSchema> = {
         ERR_SPOTIFY_AUTH_REQUIRED:
           'Spotify asked to sign in or this playlist is private. Sign in and click "Retry".',
         ERR_SPOTIFY_PRIVATE_OR_EMPTY:
-          'Could not read public tracks from this Spotify link (it may be empty or private).',
+          'Could not read public tracks from this Spotify link (it may be empty or private). If it is private, click "Sign in to Spotify" below and then "Retry", or import it as CSV/TXT in the File / Text tab.',
         ERR_SPOTIFY_TIMEOUT: 'Timed out loading the Spotify playlist.',
         ERR_SPOTIFY_WEBVIEW_CLOSED: 'The hidden Spotify viewer closed before finishing.',
         ERR_SPOTIFY_WEBVIEW_INIT: 'Could not open the hidden Spotify viewer.',
         ERR_SPOTIFY_INVALID_URL: 'Invalid Spotify URL.',
         ERR_SPOTIFY_PARSE_FAILED: 'Could not read the extracted Spotify playlist data.',
         ERR_DEEZER_EMPTY: 'The public Deezer playlist contains no visible tracks.',
-        ERR_APPLE_EMPTY: 'No public tracks were found on the Apple Music page.',
-        ERR_APPLE_AUTH_REQUIRED: 'Apple Music requested sign in or account verification.',
+        ERR_APPLE_EMPTY:
+          'No public tracks were found on the Apple Music page (it may be private or require verification). If it is private, click "Sign in to Apple Music" below, or export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
+        ERR_APPLE_AUTH_REQUIRED:
+          'Apple Music requires signing in or account verification to view this playlist. Click "Sign in to Apple Music" below, or export it to CSV/TXT via Tune My Music or Soundiiz and import it in the File / Text tab.',
         ERR_APPLE_TIMEOUT: 'Timed out loading the Apple Music playlist.',
         ERR_APPLE_WEBVIEW_CLOSED: 'The hidden Apple Music viewer closed before finishing.',
         ERR_APPLE_WEBVIEW_INIT: 'Could not open the hidden Apple Music viewer.',

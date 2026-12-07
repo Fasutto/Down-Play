@@ -13,6 +13,9 @@
     const coverUrl = rawCover.startsWith("https://") ? rawCover : null;
 
     const rows = document.querySelectorAll('.songs-list-row, [data-testid="track-list-item"]');
+    if (rows.length > 0) {
+      try { rows[rows.length - 1].scrollIntoView({ block: "end" }); } catch (_) {}
+    }
     const domTracks = [];
     const seen = new Set();
     for (const row of rows) {
@@ -57,6 +60,18 @@
         send({ title: data.title, coverUrl: data.coverUrl, domTracks: data.domTracks, apiTracks: [] });
       }
       return;
+    }
+    if (elapsed > 4500) {
+      const host = (location.hostname || "").toLowerCase();
+      const bodyText = (document.body && document.body.innerText) || "";
+      if (
+        /idmsa\.apple\.com|appleid\.apple\.com/i.test(host) ||
+        /sign\s+in|iniciar\s+sesi[oó]n|not\s+available|no\s+disponible/i.test(bodyText)
+      ) {
+        clearInterval(timer);
+        send({ title: data.title, coverUrl: data.coverUrl, domTracks: [], apiTracks: [], error: "AUTH_REQUIRED" });
+        return;
+      }
     }
     if (elapsed > 20000) {
       clearInterval(timer);

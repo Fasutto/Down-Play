@@ -4,6 +4,19 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.10.0]` — `chang_dev` Branch
+
+### Added
+- **Apple Music private playlist WebView login**: Added `open_apple_login_webview` (`open_apple_login_window`, `APPLE_LOGIN_WATCHER_SCRIPT`), `AUTH_REQUIRED` detection and row scrolling in `src-tauri/src/scrapers/apple.js`, HTTP->WebView fallback for Apple Music errors, and the **Sign in to Apple Music** button in `PlaylistImportModal.tsx`.
+- **Spotify third-party OAuth login**: Allowed Google (including regional `CheckCookie` / `SetSID` domains), Apple, and Facebook OAuth hosts and popups inside `open_spotify_login_window` (`webview_import.rs`).
+
+### Fixed
+- **Amazon Music sign-in & profile selection**: Guarded `/login-ok` bridge signals with `should_accept_login_ok` and updated `update_amazon_signin_state` + `AMAZON_LOGIN_WATCHER_SCRIPT` so the sign-in window waits for both login and profile selection before closing.
+- **Private playlist error messages**: Updated `ERR_AMAZON_AUTH_REQUIRED`, `ERR_AMAZON_EMPTY_PLAYLIST`, `ERR_SPOTIFY_PRIVATE_OR_EMPTY`, `ERR_APPLE_EMPTY`, and `ERR_APPLE_AUTH_REQUIRED` (`es`/`en`) to guide users to sign in first before falling back to CSV/TXT import.
+- **Library search bar width**: Split the toolbar in `LibraryView.tsx` into two rows so the search input keeps full width across Spanish and English UI labels.
+
+---
+
 ## `[1.9.0]` — `chang_dev` Branch
 
 ### Removed

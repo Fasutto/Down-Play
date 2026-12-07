@@ -72,6 +72,12 @@ enum NavAction {
     Deny,
 }
 
+fn is_amazon_signin_path(path_lower: &str) -> bool {
+    path_lower.contains("/ap/signin")
+        || path_lower.contains("/signin")
+        || path_lower.contains("/ax/claim")
+}
+
 fn classify_navigation(url: &TauriUrl) -> NavAction {
     if url.as_str() == "about:blank" {
         return NavAction::Allow;
@@ -87,13 +93,25 @@ fn classify_navigation(url: &TauriUrl) -> NavAction {
     }
     let is_amazon_domain = is_amazon_host(&host);
     let path_lower = url.path().to_ascii_lowercase();
-    if is_amazon_domain && (path_lower.contains("/ap/signin") || path_lower.contains("/signin")) {
+    if is_amazon_domain && is_amazon_signin_path(&path_lower) {
         return NavAction::AuthRequired;
     }
     if playlist_import::is_amazon_music_host(&host) {
         return NavAction::Allow;
     }
     NavAction::Deny
+}
+
+fn is_apple_auth_host(host: &str) -> bool {
+    matches!(
+        host,
+        "idmsa.apple.com"
+            | "appleid.apple.com"
+            | "auth.apple.com"
+            | "iforgot.apple.com"
+            | "gsa.apple.com"
+            | "account.apple.com"
+    )
 }
 
 fn classify_apple_navigation(url: &TauriUrl) -> NavAction {
@@ -109,10 +127,29 @@ fn classify_apple_navigation(url: &TauriUrl) -> NavAction {
     if host == BRIDGE_HOST {
         return NavAction::Bridge;
     }
+    if is_apple_auth_host(&host) {
+        return NavAction::AuthRequired;
+    }
     if host == "music.apple.com" || host == "embed.music.apple.com" {
         return NavAction::Allow;
     }
     NavAction::Deny
+}
+
+fn is_apple_login_allowed(url: &TauriUrl) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    host == "music.apple.com"
+        || host == "embed.music.apple.com"
+        || host == "authorize.music.apple.com"
+        || is_apple_auth_host(&host)
 }
 
 fn is_spotify_host(host: &str) -> bool {
@@ -143,6 +180,47 @@ fn classify_spotify_navigation(url: &TauriUrl) -> NavAction {
     NavAction::Deny
 }
 
+fn is_valid_google_cctld(suffix: &str) -> bool {
+    let is_two_ascii_letters = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_lowercase());
+    if is_two_ascii_letters(suffix) {
+        return true;
+    }
+    if let Some((prefix, country)) = suffix.split_once('.') {
+        return (prefix == "com" || prefix == "co") && is_two_ascii_letters(country);
+    }
+    false
+}
+
+fn is_google_oauth_host(host: &str) -> bool {
+    if host == "google.com"
+        || host.ends_with(".google.com")
+        || matches!(
+            host,
+            "accounts.youtube.com"
+                | "accounts.googleusercontent.com"
+                | "recaptcha.net"
+                | "www.recaptcha.net"
+        )
+    {
+        return true;
+    }
+    for prefix in ["accounts.google.", "www.google."] {
+        if let Some(suffix) = host.strip_prefix(prefix) {
+            if is_valid_google_cctld(suffix) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_third_party_oauth_host(host: &str) -> bool {
+    is_google_oauth_host(host)
+        || is_apple_auth_host(host)
+        || host == "facebook.com"
+        || host.ends_with(".facebook.com")
+}
+
 fn is_spotify_login_allowed(url: &TauriUrl) -> bool {
     if url.as_str() == "about:blank" {
         return true;
@@ -153,7 +231,7 @@ fn is_spotify_login_allowed(url: &TauriUrl) -> bool {
     let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
         return false;
     };
-    is_spotify_host(&host)
+    is_spotify_host(&host) || is_third_party_oauth_host(&host)
 }
 
 fn is_amazon_host(host: &str) -> bool {
@@ -518,6 +596,9 @@ pub(crate) fn parse_webview_payload(
 
     if tracks.is_empty() {
         if source == "apple" {
+            if payload.error.as_deref() == Some("AUTH_REQUIRED") {
+                return Err("ERR_APPLE_AUTH_REQUIRED".to_string());
+            }
             return Err("ERR_APPLE_EMPTY".to_string());
         }
         if source == "spotify" {
@@ -703,12 +784,25 @@ pub async fn import_spotify_via_webview(
     parse_webview_payload(&raw_json, "spotify")
 }
 
+fn should_accept_login_ok(
+    require_saw: bool,
+    saw_signin: &AtomicBool,
+    url: &TauriUrl,
+    expected_nonce: &str,
+) -> bool {
+    (!require_saw || saw_signin.load(Ordering::SeqCst))
+        && url.path() == "/login-ok"
+        && url.query_pairs().any(|(k, v)| k == "t" && v == expected_nonce)
+}
+
 struct LoginWindowSpec<A, S> {
     window_label: &'static str,
     window_title: &'static str,
     target_url: TauriUrl,
     watcher_script: &'static str,
     error_prefix: &'static str,
+    require_saw_for_bridge: bool,
+    allow_allowed_popups: bool,
     is_allowed: A,
     update_signin_state: S,
 }
@@ -718,7 +812,7 @@ async fn open_provider_login_window<A, S>(
     spec: LoginWindowSpec<A, S>,
 ) -> Result<bool, String>
 where
-    A: Fn(&TauriUrl) -> bool + Send + 'static,
+    A: Fn(&TauriUrl) -> bool + Send + Sync + 'static,
     S: Fn(&TauriUrl, &AtomicBool) -> bool + Send + 'static,
 {
     if let Some(existing) = app.get_webview_window(spec.window_label) {
@@ -734,7 +828,10 @@ where
     let nav_signal = Arc::clone(&signal);
     let nav_saw = Arc::clone(&saw_signin);
     let nav_nonce = nonce.clone();
-    let is_allowed = spec.is_allowed;
+    let require_saw = spec.require_saw_for_bridge;
+    let allow_popups = spec.allow_allowed_popups;
+    let is_allowed = Arc::new(spec.is_allowed);
+    let popup_allowed = Arc::clone(&is_allowed);
     let update_signin_state = spec.update_signin_state;
     let window = WebviewWindowBuilder::new(app, spec.window_label, WebviewUrl::External(spec.target_url))
         .title(spec.window_title)
@@ -743,13 +840,17 @@ where
         .inner_size(1024.0, 760.0)
         .user_agent(playlist_import::BROWSER_USER_AGENT)
         .initialization_script(&watcher)
-        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_new_window(move |url, _| {
+            if allow_popups && popup_allowed(&url) {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
         .on_download(|_, _| false)
         .on_navigation(move |url| {
             if url.host_str().map(|h| h.eq_ignore_ascii_case(BRIDGE_HOST)).unwrap_or(false) {
-                let ok = url.path() == "/login-ok"
-                    && url.query_pairs().any(|(k, v)| k == "t" && v == nav_nonce.as_str());
-                if ok {
+                if should_accept_login_ok(require_saw, &nav_saw, url, nav_nonce.as_str()) {
                     fire_login_signal(&nav_signal, true);
                 }
                 return false;
@@ -802,6 +903,8 @@ pub async fn open_spotify_login_window(app: &AppHandle, raw_url: &str) -> Result
             target_url,
             watcher_script: SPOTIFY_LOGIN_WATCHER_SCRIPT,
             error_prefix: "SPOTIFY",
+            require_saw_for_bridge: true,
+            allow_allowed_popups: true,
             is_allowed: is_spotify_login_allowed,
             update_signin_state: |url: &TauriUrl, saw: &AtomicBool| {
                 let host_lower = url.host_str().map(|h| h.to_ascii_lowercase()).unwrap_or_default();
@@ -823,7 +926,11 @@ const AMAZON_LOGIN_WATCHER_SCRIPT: &str = r##"(function() {
   const timer = setInterval(() => {
     const path = (location.pathname || "").toLowerCase();
     if (!/music\.amazon\./i.test(location.hostname)) return;
-    if (path.indexOf("/ap/") !== -1 || path.indexOf("/signin") !== -1) return;
+    if (path.indexOf("/ap/") !== -1 || path.indexOf("/signin") !== -1 || path.indexOf("/ax/") !== -1 || path.indexOf("/profiles") !== -1) return;
+    if (!/^\/(?:user-playlists|playlists|albums)\//i.test(path)) return;
+    if (document.querySelector('[data-testid*="profile" i], music-profile-picker, [class*="ProfilePicker" i]')) return;
+    const bodyText = (document.body && document.body.innerText) ? document.body.innerText : "";
+    if (/who.?s listening|select.*profile|choose.*profile|quién está escuchando|selecciona.*perfil|elige.*perfil/i.test(bodyText)) return;
     if (document.querySelector('[data-testid="ListItem"], music-image-row, music-text-row')) {
       clearInterval(timer);
       window.location.href = "https://__DOWNPLAY_BRIDGE_HOST__/login-ok?t=" + encodeURIComponent(NONCE);
@@ -842,6 +949,14 @@ fn fire_login_signal(tx: &LoginSignal, value: bool) {
     }
 }
 
+fn update_amazon_signin_state(url: &TauriUrl, saw: &AtomicBool) -> bool {
+    let path_lower = url.path().to_ascii_lowercase();
+    if is_amazon_signin_path(&path_lower) || path_lower.contains("/profiles") {
+        saw.store(true, Ordering::SeqCst);
+    }
+    false
+}
+
 pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<bool, String> {
     let (source, parsed) = playlist_import::validate_external_playlist_url(raw_url)?;
     if source != "amazon" {
@@ -857,20 +972,61 @@ pub async fn open_amazon_login_window(app: &AppHandle, raw_url: &str) -> Result<
             target_url,
             watcher_script: AMAZON_LOGIN_WATCHER_SCRIPT,
             error_prefix: "AMAZON",
+            require_saw_for_bridge: true,
+            allow_allowed_popups: false,
             is_allowed: is_amazon_login_allowed,
+            update_signin_state: update_amazon_signin_state,
+        },
+    )
+    .await
+}
+
+const APPLE_LOGIN_WATCHER_SCRIPT: &str = r##"(function() {
+  if (window.top !== window) return;
+  const NONCE = "__DOWNPLAY_NONCE__";
+  const startedAt = Date.now();
+  let sawAuthOrEmpty = false;
+  const timer = setInterval(() => {
+    if (!/music\.apple\.com/i.test(location.hostname)) return;
+    const path = (location.pathname || "").toLowerCase();
+    if (!/\/(?:library\/)?(?:playlist|album)\//i.test(path)) return;
+    const hasAuthIframe = !!document.querySelector('iframe[src*="apple.com"]');
+    const hasTracks = !!document.querySelector('.songs-list-row, [data-testid="track-list-item"]');
+    if (hasAuthIframe || (!hasTracks && Date.now() - startedAt >= 1500)) {
+      sawAuthOrEmpty = true;
+    }
+    if (sawAuthOrEmpty && hasTracks && !hasAuthIframe) {
+      clearInterval(timer);
+      window.location.href = "https://__DOWNPLAY_BRIDGE_HOST__/login-ok?t=" + encodeURIComponent(NONCE);
+    }
+  }, 700);
+})();
+"##;
+
+pub async fn open_apple_login_window(app: &AppHandle, raw_url: &str) -> Result<bool, String> {
+    let (source, parsed) = playlist_import::validate_external_playlist_url(raw_url)?;
+    if source != "apple" {
+        return Err("ERR_IMPORT_APPLE_PATH".to_string());
+    }
+    let target_url =
+        TauriUrl::parse(parsed.as_str()).map_err(|_| "ERR_APPLE_INVALID_URL".to_string())?;
+    open_provider_login_window(
+        app,
+        LoginWindowSpec {
+            window_label: "apple-login",
+            window_title: "Apple Music Sign In — Down-Play",
+            target_url,
+            watcher_script: APPLE_LOGIN_WATCHER_SCRIPT,
+            error_prefix: "APPLE",
+            require_saw_for_bridge: false,
+            allow_allowed_popups: true,
+            is_allowed: is_apple_login_allowed,
             update_signin_state: |url: &TauriUrl, saw: &AtomicBool| {
-                let path_lower = url.path().to_ascii_lowercase();
-                if path_lower.contains("/ap/signin") || path_lower.contains("/signin") {
+                let host = url.host_str().map(|h| h.to_ascii_lowercase()).unwrap_or_default();
+                if is_apple_auth_host(&host) || host == "authorize.music.apple.com" {
                     saw.store(true, Ordering::SeqCst);
-                    false
-                } else {
-                    saw.load(Ordering::SeqCst)
-                        && !path_lower.contains("/ap/")
-                        && url
-                            .host_str()
-                            .map(|h| playlist_import::is_amazon_music_host(&h.to_ascii_lowercase()))
-                            .unwrap_or(false)
                 }
+                false
             },
         },
     )
@@ -1144,8 +1300,21 @@ mod tests {
         assert_eq!(classify_apple_navigation(&bridge), NavAction::Bridge);
         let apple = TauriUrl::parse("https://music.apple.com/us/playlist/hits/pl.123").unwrap();
         assert_eq!(classify_apple_navigation(&apple), NavAction::Allow);
+        let auth = TauriUrl::parse("https://idmsa.apple.com/appleauth/auth/signin").unwrap();
+        assert_eq!(classify_apple_navigation(&auth), NavAction::AuthRequired);
+        assert!(is_apple_login_allowed(&auth));
+        let authorize = TauriUrl::parse("https://authorize.music.apple.com/").unwrap();
+        assert!(is_apple_login_allowed(&authorize));
         let evil = TauriUrl::parse("https://evil.example.com/").unwrap();
         assert_eq!(classify_apple_navigation(&evil), NavAction::Deny);
+        assert!(!is_apple_login_allowed(&evil));
+
+        let err = parse_webview_payload(
+            r#"{ "domTracks": [], "apiTracks": [], "error": "AUTH_REQUIRED" }"#,
+            "apple",
+        )
+        .unwrap_err();
+        assert_eq!(err, "ERR_APPLE_AUTH_REQUIRED");
 
         let pl = parse_webview_payload(
             r#"{ "title": "Summer Hits on Apple Music", "domTracks": [{ "title": "Cruel Summer", "artist": "Taylor Swift", "duration": "2:58" }], "apiTracks": [] }"#,
@@ -1167,8 +1336,86 @@ mod tests {
         assert!(is_spotify_login_allowed(&auth));
         let evil = TauriUrl::parse("https://evil.example.com/").unwrap();
         assert_eq!(classify_spotify_navigation(&evil), NavAction::Deny);
+        assert!(!is_spotify_login_allowed(&evil));
+
+        let google_oauth = TauriUrl::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
+        assert!(is_spotify_login_allowed(&google_oauth));
+        assert_eq!(classify_spotify_navigation(&google_oauth), NavAction::Deny);
+
+        let apple_oauth = TauriUrl::parse("https://appleid.apple.com/auth/authorize").unwrap();
+        assert!(is_spotify_login_allowed(&apple_oauth));
+
+        let fb_oauth = TauriUrl::parse("https://www.facebook.com/login.php").unwrap();
+        assert!(is_spotify_login_allowed(&fb_oauth));
+
+        let google_lookalike = TauriUrl::parse("https://accounts.google.com.evil.com/").unwrap();
+        assert!(!is_spotify_login_allowed(&google_lookalike));
+
+        let google_bad_tld = TauriUrl::parse("https://accounts.google.evil/").unwrap();
+        assert!(!is_spotify_login_allowed(&google_bad_tld));
+
+        let google_mx = TauriUrl::parse("https://accounts.google.com.mx/CheckCookie").unwrap();
+        assert!(is_spotify_login_allowed(&google_mx));
+
+        let google_www_mx = TauriUrl::parse("https://www.google.com.mx/").unwrap();
+        assert!(is_spotify_login_allowed(&google_www_mx));
+
+        let google_es = TauriUrl::parse("https://accounts.google.es/").unwrap();
+        assert!(is_spotify_login_allowed(&google_es));
+
+        let google_usercontent = TauriUrl::parse("https://accounts.googleusercontent.com/").unwrap();
+        assert!(is_spotify_login_allowed(&google_usercontent));
+
+        let google_http = TauriUrl::parse("http://accounts.google.com/").unwrap();
+        assert!(!is_spotify_login_allowed(&google_http));
 
         let err = parse_webview_payload(r#"{ "domTracks": [], "apiTracks": [], "error": "AUTH_REQUIRED" }"#, "spotify").unwrap_err();
         assert_eq!(err, "ERR_SPOTIFY_AUTH_REQUIRED");
+    }
+
+    #[test]
+    fn amazon_login_state_and_bridge_guard_prevent_premature_close() {
+        let saw = AtomicBool::new(false);
+        let bridge_ok =
+            TauriUrl::parse("https://downplay-bridge.invalid/login-ok?t=nonce123").unwrap();
+        let bridge_bad =
+            TauriUrl::parse("https://downplay-bridge.invalid/login-ok?t=wrong").unwrap();
+
+        // Signed-out playlist page must not flip saw or accept /login-ok.
+        let initial_playlist =
+            TauriUrl::parse("https://music.amazon.com/user-playlists/123").unwrap();
+        assert!(!update_amazon_signin_state(&initial_playlist, &saw));
+        assert!(!saw.load(Ordering::SeqCst));
+        assert!(!should_accept_login_ok(true, &saw, &bridge_ok, "nonce123"));
+        // When require_saw is false (Apple Music in-page auth), /login-ok with matching nonce is accepted.
+        assert!(should_accept_login_ok(false, &saw, &bridge_ok, "nonce123"));
+
+        // Entering /ap/signin or /ax/claim marks saw = true without completing yet.
+        let ap_signin = TauriUrl::parse("https://www.amazon.com/ap/signin?openid.ns=foo").unwrap();
+        assert!(!update_amazon_signin_state(&ap_signin, &saw));
+        assert!(saw.load(Ordering::SeqCst));
+
+        let saw_ax = AtomicBool::new(false);
+        let ax_claim = TauriUrl::parse("https://www.amazon.com/ax/claim").unwrap();
+        assert!(!update_amazon_signin_state(&ax_claim, &saw_ax));
+        assert!(saw_ax.load(Ordering::SeqCst));
+
+        // Intermediate MFA/Amazon pages must not complete login.
+        let ap_mfa = TauriUrl::parse("https://www.amazon.com/ap/mfa").unwrap();
+        assert!(!update_amazon_signin_state(&ap_mfa, &saw));
+        let www_home = TauriUrl::parse("https://www.amazon.com/").unwrap();
+        assert!(!update_amazon_signin_state(&www_home, &saw));
+
+        // Visiting /profiles also marks saw = true without closing prematurely.
+        let saw_profiles = AtomicBool::new(false);
+        let profiles_url = TauriUrl::parse("https://music.amazon.com/profiles").unwrap();
+        assert!(!update_amazon_signin_state(&profiles_url, &saw_profiles));
+        assert!(saw_profiles.load(Ordering::SeqCst));
+
+        // Returning to music.amazon.* must NOT close on navigation alone (profile picker may appear).
+        // Completion happens only when the watcher posts /login-ok with the matching nonce.
+        assert!(!update_amazon_signin_state(&initial_playlist, &saw));
+        assert!(should_accept_login_ok(true, &saw, &bridge_ok, "nonce123"));
+        assert!(!should_accept_login_ok(true, &saw, &bridge_bad, "nonce123"));
     }
 }

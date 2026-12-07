@@ -746,114 +746,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Barra superior */}
-      <div className="ws-panel p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t.library.searchPlaceholder}
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
-            {(['all', 'video', 'audio'] as const).map((filterType) => (
-              <button
-                key={filterType}
-                type="button"
-                onClick={() => setTypeFilter(filterType)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                  typeFilter === filterType ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {filterType === 'all'
-                  ? t.library.filterAll
-                  : filterType === 'video'
-                    ? t.library.filterVideos
-                    : t.library.filterAudio}
-              </button>
-            ))}
+      <div className="ws-panel p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t.library.searchPlaceholder}
+              className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs"
+            />
           </div>
-
-          <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
-            <button
-              type="button"
-              onClick={() => handleSetGroupMode('flatten')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                groupMode === 'flatten' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>{t.library.groupFlatten}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetGroupMode('playlist')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                groupMode === 'playlist' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Folder className="w-3.5 h-3.5" />
-              <span>{t.library.groupByPlaylist}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetGroupMode('custom')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                groupMode === 'custom' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <ListMusic className="w-3.5 h-3.5" />
-              <span>{t.library.groupCustom}</span>
-            </button>
-          </div>
-
-          <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              title={t.library.gridViewTitle}
-              className={`p-1.5 rounded-lg transition-colors ${
-                viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              title={t.library.listViewTitle}
-              className={`p-1.5 rounded-lg transition-colors ${
-                viewMode === 'list' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <label className="flex items-center gap-1.5 bg-white/[0.04] border border-white/[0.06] rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-            <select
-              aria-label={t.library.sortLabel}
-              value={sortMode}
-              onChange={(e) => handleSetSortMode(e.target.value as LibrarySortMode)}
-              className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer pr-1"
-            >
-              <option value="newest" className="bg-slate-900 text-slate-100">{t.library.sortNewest}</option>
-              <option value="oldest" className="bg-slate-900 text-slate-100">{t.library.sortOldest}</option>
-              <option value="name" className="bg-slate-900 text-slate-100">{t.library.sortName}</option>
-              <option value="size" className="bg-slate-900 text-slate-100">{t.library.sortSize}</option>
-            </select>
-          </label>
 
           <button
             type="button"
             onClick={() => scanFolder(true)}
             title={t.library.refreshTitle}
-            className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 transition-colors"
+            className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 transition-colors flex-shrink-0"
           >
             <RotateCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
           </button>
@@ -862,12 +772,108 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <button
               type="button"
               onClick={handlePickFolder}
-              className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
             >
               <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
               <span>{t.library.folderButton}</span>
             </button>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
+              {(['all', 'video', 'audio'] as const).map((filterType) => (
+                <button
+                  key={filterType}
+                  type="button"
+                  onClick={() => setTypeFilter(filterType)}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                    typeFilter === filterType ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {filterType === 'all'
+                    ? t.library.filterAll
+                    : filterType === 'video'
+                      ? t.library.filterVideos
+                      : t.library.filterAudio}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => handleSetGroupMode('flatten')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  groupMode === 'flatten' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{t.library.groupFlatten}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetGroupMode('playlist')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  groupMode === 'playlist' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Folder className="w-3.5 h-3.5" />
+                <span>{t.library.groupByPlaylist}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetGroupMode('custom')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  groupMode === 'custom' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <ListMusic className="w-3.5 h-3.5" />
+                <span>{t.library.groupCustom}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 bg-white/[0.04] border border-white/[0.06] rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+              <select
+                aria-label={t.library.sortLabel}
+                value={sortMode}
+                onChange={(e) => handleSetSortMode(e.target.value as LibrarySortMode)}
+                className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer pr-1"
+              >
+                <option value="newest" className="bg-slate-900 text-slate-100">{t.library.sortNewest}</option>
+                <option value="oldest" className="bg-slate-900 text-slate-100">{t.library.sortOldest}</option>
+                <option value="name" className="bg-slate-900 text-slate-100">{t.library.sortName}</option>
+                <option value="size" className="bg-slate-900 text-slate-100">{t.library.sortSize}</option>
+              </select>
+            </label>
+
+            <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                title={t.library.gridViewTitle}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                title={t.library.listViewTitle}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  viewMode === 'list' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

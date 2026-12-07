@@ -734,6 +734,15 @@ export class PlatformService {
     }
   }
 
+  public static async openAppleLoginWebview(url: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    try {
+      return await invoke<boolean>('open_apple_login_webview', { url });
+    } catch (err) {
+      throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+    }
+  }
+
   public static async clearWebviewLogins(): Promise<void> {
     if (!isTauri()) return;
     await invoke('clear_webview_logins');

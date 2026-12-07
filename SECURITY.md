@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `1.9.x` | Yes |
-| `< 1.9.0` | No (please upgrade via the in-app updater or latest release) |
+| `1.10.x` | Yes |
+| `< 1.10.0` | No (please upgrade via the in-app updater or latest release) |
 
 ---
 
@@ -34,4 +34,4 @@ If you discover a security vulnerability, please **do not open a public GitHub i
 Instead, report it privately via **GitHub Security Advisories** on the repository (or contact the repository maintainer directly) and include:
 - A clear description of the vulnerability and affected component/file
 - Reproduction steps or proof-of-concept
-- Affected Down-Play version (e.g., `v1.9.0`) and OS details
+- Affected Down-Play version (e.g., `v1.10.0`) and OS details
