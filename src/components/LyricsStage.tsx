@@ -1,20 +1,17 @@
-import React, { forwardRef, useCallback, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, X } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { SyncedLyricsState } from '../hooks/useSyncedLyrics';
+import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
 import { PlatformService, LyricsSearchCandidate } from '../services/platform';
 import { formatLyricsOffset, LYRICS_OFFSET_STEP_SECS } from '../utils/lyricsOffset';
 
-export interface LyricsStageTrack {
-  title: string;
+export interface LyricsStageTrack extends LyricsTaskLike {
   thumbnail?: string;
-  channel?: string;
   folderName?: string;
 }
 
 interface LyricsStageProps {
   track: LyricsStageTrack;
-  lyrics: SyncedLyricsState;
   videoRef: React.MutableRefObject<HTMLVideoElement | null>;
   /** Embedded inside the maximized player: no own header buttons / fullscreen bar. */
   embedded?: boolean;
@@ -86,8 +83,9 @@ function formatTime(s: number): string {
 }
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
-  ({ track, lyrics, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, className = '' }, ref) => {
+  ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, className = '' }, ref) => {
     const { t } = useLanguage();
+    const lyrics = useSyncedLyrics({ task: track, videoRef, enabled: true });
     const localRef = useRef<HTMLDivElement | null>(null);
     const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
     const activeLineRef = useRef<HTMLButtonElement | null>(null);
@@ -348,6 +346,32 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       : big
         ? 'text-[clamp(1.35rem,2.1vw,2.6rem)]'
         : 'text-[clamp(1.05rem,1.7vw,1.9rem)]';
+    const renderedLines = useMemo(
+      () =>
+        lyrics.lines.map((line, idx) => {
+          const isActive = idx === lyrics.activeIndex;
+          return (
+            <button
+              key={`${line.time}_${idx}`}
+              ref={isActive ? activeLineRef : null}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                userScrollUntilRef.current = 0;
+                lyrics.seekTo(Math.max(0, line.time - lyrics.offsetSecs));
+              }}
+              className={`block w-full text-left font-bold leading-snug tracking-tight transition-all duration-300 origin-left ${
+                isActive
+                  ? `${activeSize} text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]`
+                  : `${lineSize} text-white/40 hover:text-white/75`
+              }`}
+            >
+              {line.text}
+            </button>
+          );
+        }),
+      [lyrics.lines, lyrics.activeIndex, lyrics.offsetSecs, lyrics.seekTo, activeSize, lineSize]
+    );
     const progress = duration > 0 ? Math.min(100, (lyrics.currentTime / duration) * 100) : 0;
 
     const togglePlay = () => {
@@ -550,28 +574,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                   <span>{t.player.lyricsLoading}</span>
                 </div>
               ) : lyrics.lines.length > 0 ? (
-                lyrics.lines.map((line, idx) => {
-                  const isActive = idx === lyrics.activeIndex;
-                  return (
-                    <button
-                      key={`${line.time}_${idx}`}
-                      ref={isActive ? activeLineRef : null}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        userScrollUntilRef.current = 0;
-                        lyrics.seekTo(Math.max(0, line.time - lyrics.offsetSecs));
-                      }}
-                      className={`block w-full text-left font-bold leading-snug tracking-tight transition-all duration-300 origin-left ${
-                        isActive
-                          ? `${activeSize} text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]`
-                          : `${lineSize} text-white/40 hover:text-white/75`
-                      }`}
-                    >
-                      {line.text}
-                    </button>
-                  );
-                })
+                renderedLines
               ) : (
                 <div className="space-y-4">
                   <Mic2 className="w-10 h-10 text-white/60" />

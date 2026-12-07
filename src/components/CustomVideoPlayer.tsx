@@ -44,7 +44,6 @@ import {
   formatResumeTime
 } from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
-import { useSyncedLyrics } from '../hooks/useSyncedLyrics';
 
 const LyricsStage = React.lazy(() =>
   import('./LyricsStage').then((m) => ({ default: m.LyricsStage }))
@@ -133,11 +132,6 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [audioPipSrc, setAudioPipSrc] = useState<string | null>(null);
   const [showAudioLyrics, setShowAudioLyrics] = useState(initialShowLyrics);
   const prevMinimizedRef = useRef(isMinimized);
-  const audioLyrics = useSyncedLyrics({
-    task: filePath ? { filePath, title: title || '', format: isAudio ? 'audio' : 'video', channel } : null,
-    videoRef,
-    enabled: isAudio && !isMinimized && showAudioLyrics && Boolean(filePath)
-  });
   useEffect(() => {
     if (!isAudio) {
       setShowAudioLyrics(false);
@@ -147,6 +141,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     prevMinimizedRef.current = isMinimized;
   }, [isAudio, isMinimized, initialShowLyrics]);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const showControlsRef = useRef(true);
+  const lastHideResetAtRef = useRef(0);
   const initialVolumeState = useRef(loadSavedPlayerVolume());
   const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
   const lastSavedAtRef = useRef<number>(0);
@@ -392,13 +388,24 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   // Control de ocultar controles tras inactividad
   const resetHideTimer = useCallback(() => {
-    setShowControls(true);
+    if (!showControlsRef.current) {
+      showControlsRef.current = true;
+      setShowControls(true);
+    }
+    const now = Date.now();
+    if (hideControlsTimerRef.current && now - lastHideResetAtRef.current < 200) {
+      return;
+    }
+    lastHideResetAtRef.current = now;
     if (hideControlsTimerRef.current) {
       clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
     }
     if (isPlaying && !isDraggingTimeline && settingsView === null) {
       hideControlsTimerRef.current = setTimeout(() => {
+        showControlsRef.current = false;
         setShowControls(false);
+        hideControlsTimerRef.current = null;
       }, 2500);
     }
   }, [isPlaying, isDraggingTimeline, settingsView]);
@@ -601,8 +608,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       setAudioPipSrc(null);
       return;
     }
+    const pipActive = isPipActive || document.pictureInPictureElement === videoRef.current;
+    if (!pipActive) {
+      return;
+    }
     const cached = audioPipCacheRef.current.get(filePath);
-    if (cached && (isPipActive || document.pictureInPictureElement === videoRef.current)) {
+    if (cached) {
       setAudioPipSrc(cached);
       return;
     }
@@ -619,7 +630,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isAudio, filePath, src, getOrPrepareAudioPip]);
+  }, [isAudio, filePath, src, isPipActive, getOrPrepareAudioPip]);
 
   // Función Picture-in-Picture (single-<video> native PiP with cached MP4 cover for audio)
   const togglePictureInPicture = async () => {
@@ -770,7 +781,6 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video || isDraggingTimeline) return;
-    setCurrentTime(video.currentTime);
 
     if (resumePromptRef.current === null && mediaKey) {
       const now = Date.now();
@@ -779,6 +789,10 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         savePlaybackPosition(mediaKey, video.currentTime, video.duration);
       }
     }
+
+    if (isMinimized) return;
+
+    setCurrentTime(video.currentTime);
 
     // Actualizar búfer
     if (video.buffered && video.buffered.length > 0) {
@@ -1227,8 +1241,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         <Suspense fallback={null}>
           <LyricsStage
             embedded
-            track={{ title: title || '', thumbnail: poster, channel }}
-            lyrics={audioLyrics}
+            track={{ filePath, title: title || '', format: 'audio', thumbnail: poster, channel }}
             videoRef={videoRef}
           />
         </Suspense>

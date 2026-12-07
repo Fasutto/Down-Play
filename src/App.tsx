@@ -7,7 +7,6 @@ import { LibraryView } from './components/LibraryView';
 import { MediaModal } from './components/MediaModal';
 import { AudioPlayerBar, RepeatMode } from './components/AudioPlayerBar';
 import { ResumePromptBridge } from './components/CustomVideoPlayer';
-import { useSyncedLyrics } from './hooks/useSyncedLyrics';
 
 const SettingsView = React.lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
@@ -137,11 +136,6 @@ export const App: React.FC = () => {
     Boolean(playbackSession) &&
     playbackSession?.viewMode === 'bar' &&
     playbackSession?.task.format === 'audio';
-  const syncedLyrics = useSyncedLyrics({
-    task: playbackSession?.task ?? null,
-    videoRef: sharedVideoRef,
-    enabled: lyricsActive
-  });
   const closeLyrics = useCallback(() => {
     if (lyricsStageRef.current && document.fullscreenElement === lyricsStageRef.current) {
       document.exitFullscreen?.().catch(() => {});
@@ -1018,11 +1012,16 @@ export const App: React.FC = () => {
     activeDownloading.find((t) => t.eta)?.eta ||
     (activeDownloading.length > 0 ? activeT.common.calculating : '--:--');
   const pendingCount = tasks.filter((t) => t.status === 'downloading' || t.status === 'pending').length;
-  const completedTasks = tasks.filter((t) => t.status === 'completed');
+  const completedKey = tasks
+    .filter((t) => t.status === 'completed')
+    .map((t) => `${t.id}:${t.filePath || ''}:${t.title}`)
+    .join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const completedTasks = useMemo(() => tasks.filter((t) => t.status === 'completed'), [completedKey]);
 
-  const handleChangeLanguage = (lang: Language) => {
+  const handleChangeLanguage = useCallback((lang: Language) => {
     handleSaveSettings({ ...settingsRef.current, language: lang });
-  };
+  }, []);
 
   const handleToggleTheme = () => {
     document.body.classList.add('theme-transition');
@@ -1198,7 +1197,6 @@ export const App: React.FC = () => {
               <LyricsStage
                 ref={lyricsStageRef}
                 track={playbackSession.task}
-                lyrics={syncedLyrics}
                 videoRef={sharedVideoRef}
                 resumePromptTime={resumeBridge?.promptTime ?? null}
                 onPrevious={

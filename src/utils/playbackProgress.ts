@@ -20,17 +20,40 @@ interface StoredMediaMetaEntry {
   updatedAt: number;
 }
 
+let cachedStorageRef: Storage | null = null;
+const memoryMapCache = new Map<string, Record<string, any>>();
+
+function getStorage(): Storage | null {
+  if (typeof localStorage === 'undefined') return null;
+  if (cachedStorageRef !== localStorage) {
+    memoryMapCache.clear();
+    cachedStorageRef = localStorage;
+  }
+  return localStorage;
+}
+
 export function normalizeMediaKey(filePath: string): string {
   return filePath.trim().replace(/\\/g, '/').toLowerCase();
 }
 
 function readJsonMap<T>(storageKey: string): Record<string, T> {
   try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(storageKey);
-    if (!raw) return {};
+    const storage = getStorage();
+    if (!storage) return {};
+    const cached = memoryMapCache.get(storageKey);
+    if (cached) return cached as Record<string, T>;
+
+    const raw = storage.getItem(storageKey);
+    if (!raw) {
+      const empty: Record<string, T> = {};
+      memoryMapCache.set(storageKey, empty);
+      return empty;
+    }
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const map: Record<string, T> =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    memoryMapCache.set(storageKey, map);
+    return map;
   } catch {
     return {};
   }
@@ -42,7 +65,8 @@ function writeJsonMap<T extends { updatedAt: number }>(
   maxEntries: number
 ): void {
   try {
-    if (typeof localStorage === 'undefined') return;
+    const storage = getStorage();
+    if (!storage) return;
     const entries = Object.entries(map);
     if (entries.length > maxEntries) {
       entries.sort((a, b) => (a[1]?.updatedAt ?? 0) - (b[1]?.updatedAt ?? 0));
@@ -51,10 +75,12 @@ function writeJsonMap<T extends { updatedAt: number }>(
       for (const [k, v] of trimmed) {
         nextMap[k] = v;
       }
-      localStorage.setItem(storageKey, JSON.stringify(nextMap));
+      memoryMapCache.set(storageKey, nextMap);
+      storage.setItem(storageKey, JSON.stringify(nextMap));
       return;
     }
-    localStorage.setItem(storageKey, JSON.stringify(map));
+    memoryMapCache.set(storageKey, map);
+    storage.setItem(storageKey, JSON.stringify(map));
   } catch {
     // ignore storage quota errors
   }
@@ -119,7 +145,7 @@ export function saveMediaIsMusic(filePath: string | undefined, isMusic: boolean)
   const key = normalizeMediaKey(filePath);
   const map = readJsonMap<StoredMediaMetaEntry>(MEDIA_META_KEY);
   map[key] = {
-    isMusic: Boolean(isMusic),
+    isMusic,
     updatedAt: Date.now()
   };
   writeJsonMap(MEDIA_META_KEY, map, MAX_MEDIA_META_ENTRIES);
@@ -127,24 +153,28 @@ export function saveMediaIsMusic(filePath: string | undefined, isMusic: boolean)
 
 export function resolveMediaIsMusic(
   filePath: string | undefined,
-  format?: 'video' | 'audio'
+  format: string
 ): boolean {
   if (format === 'audio') return true;
   if (!filePath || !filePath.trim()) return false;
   const key = normalizeMediaKey(filePath);
   const map = readJsonMap<StoredMediaMetaEntry>(MEDIA_META_KEY);
-  const entry = map[key];
-  return entry ? Boolean(entry.isMusic) : false;
+  return map[key]?.isMusic === true;
 }
 
-export function shouldPromptResume(params: {
+export function shouldPromptResume({
+  mode,
+  savedTime,
+  duration,
+  isMusic,
+  skipPrompt = false
+}: {
   mode: ResumePlaybackMode;
   savedTime: number;
   duration: number;
   isMusic: boolean;
   skipPrompt?: boolean;
 }): boolean {
-  const { mode, savedTime, duration, isMusic, skipPrompt } = params;
   if (skipPrompt) return false;
   if (mode === 'off') return false;
   if (mode === 'non-music' && isMusic) return false;
@@ -159,11 +189,11 @@ export function shouldPromptResume(params: {
 export function formatResumeTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const total = Math.floor(seconds);
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) {
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
-  return `${mins}:${String(secs).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }

@@ -25,7 +25,11 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { TitleTooltip } from './TitleTooltip';
 import { SubtitlePicker } from './SubtitlePicker';
 import { extractRawErrorMessage, localizeImportError } from '../utils/importErrors';
-import { findDownloadedTrackIndices } from '../utils/importDuplicates';
+import {
+  buildExistingDuplicateKeySet,
+  findDownloadedTrackIndices,
+  isTrackInDuplicateKeySet,
+} from '../utils/importDuplicates';
 import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 
 interface PlaylistImportModalProps {
@@ -81,21 +85,27 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const [matchProgress, setMatchProgress] = useState({ completed: 0, total: 0 });
   const [matches, setMatches] = useState<MatchedTrack[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
-  const [existingTitles, setExistingTitles] = useState<string[]>([]);
+  const [rootTitles, setRootTitles] = useState<string[]>([]);
+  const [subTitles, setSubTitles] = useState<string[]>([]);
   const [skipExisting, setSkipExisting] = useState(true);
   const [openAltRowIndex, setOpenAltRowIndex] = useState<number | null>(null);
   const [subMode, setSubMode] = useState<'none' | 'all' | 'custom'>('none');
   const [subLangs, setSubLangs] = useState<string[]>([]);
 
+  const existingTitles = useMemo(() => [...subTitles, ...rootTitles], [subTitles, rootTitles]);
+  const existingKeySet = useMemo(
+    () => buildExistingDuplicateKeySet(existingTitles),
+    [existingTitles]
+  );
   const duplicateIndices = useMemo(
-    () => findDownloadedTrackIndices(matches, existingTitles),
-    [matches, existingTitles]
+    () => findDownloadedTrackIndices(matches, existingTitles, existingKeySet),
+    [matches, existingTitles, existingKeySet]
   );
 
   const skipExistingRef = useRef(skipExisting);
   skipExistingRef.current = skipExisting;
-  const duplicateIndicesRef = useRef(duplicateIndices);
-  duplicateIndicesRef.current = duplicateIndices;
+  const existingKeySetRef = useRef(existingKeySet);
+  existingKeySetRef.current = existingKeySet;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionRef = useRef<string>('');
@@ -162,7 +172,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               }
               return next;
             });
-            if (ev.item?.matched && (!skipExistingRef.current || !duplicateIndicesRef.current.has(ev.item.index))) {
+            if (
+              ev.item?.matched &&
+              (!skipExistingRef.current || !isTrackInDuplicateKeySet(ev.item, existingKeySetRef.current))
+            ) {
               setSelectedIndices((prev) => {
                 const next = new Set(prev);
                 next.add(ev.item.index);
@@ -187,7 +200,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             setSelectedIndices((prev) => {
               const next = new Set(prev);
               for (const item of finalList) {
-                if (item?.matched && (!skipExistingRef.current || !duplicateIndicesRef.current.has(item.index))) {
+                if (
+                  item?.matched &&
+                  (!skipExistingRef.current || !isTrackInDuplicateKeySet(item, existingKeySetRef.current))
+                ) {
                   next.add(item.index);
                 }
               }
@@ -259,8 +275,27 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   }, [isOpen, initialUrl]);
 
   useEffect(() => {
+    if (!isOpen || !downloadPath) {
+      setRootTitles([]);
+      return;
+    }
+    let cancelled = false;
+    PlatformService.getLocalLibrary(downloadPath)
+      .then((items) => {
+        if (cancelled) return;
+        setRootTitles(items.map((item) => item.title || item.fileName || '').filter(Boolean));
+      })
+      .catch(() => {
+        if (!cancelled) setRootTitles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, downloadPath]);
+
+  useEffect(() => {
     if (!isOpen || !playlist || !downloadPath) {
-      setExistingTitles([]);
+      setSubTitles([]);
       return;
     }
     let cancelled = false;
@@ -268,15 +303,9 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       try {
         const sub = sanitizeFolderName(folderName || playlist.title);
         const targetDir = joinDownloadPath(downloadPath, sub);
-        const [subItems, rootItems] = await Promise.all([
-          PlatformService.getLocalLibrary(targetDir).catch(() => []),
-          PlatformService.getLocalLibrary(downloadPath).catch(() => []),
-        ]);
+        const subItems = await PlatformService.getLocalLibrary(targetDir).catch(() => []);
         if (cancelled) return;
-        const titles = [...subItems, ...rootItems]
-          .map((item) => item.title || item.fileName || '')
-          .filter(Boolean);
-        setExistingTitles(titles);
+        setSubTitles(subItems.map((item) => item.title || item.fileName || '').filter(Boolean));
       } catch {
         // ignore
       }
