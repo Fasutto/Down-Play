@@ -1,9 +1,5 @@
 import type { Language } from '../types';
 
-declare const __APP_VERSION__: string | undefined;
-const APP_VERSION =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.8.0';
-
 export interface TranslationSchema {
   common: {
     downloading: string;
@@ -304,7 +300,7 @@ export interface TranslationSchema {
     autoSavedHint: string;
   };
   about: {
-    version: string;
+    version: (version: string) => string;
     descriptionPrefix: string;
     descriptionSuffix: string;
     technologies: string;
@@ -702,7 +698,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Los cambios se guardan automáticamente',
     },
     about: {
-      version: `Versión ${APP_VERSION}`,
+      version: (version) => `Versión ${version}`,
       descriptionPrefix: 'Aplicación de escritorio sencilla y rápida para descargar videos y música desde',
       descriptionSuffix:
         'y cientos de sitios más, organizarlos en tu biblioteca y reproducirlos sin complicaciones.',
@@ -1109,7 +1105,7 @@ export const translations: Record<Language, TranslationSchema> = {
       autoSavedHint: 'Changes are saved automatically',
     },
     about: {
-      version: `Version ${APP_VERSION}`,
+      version: (version) => `Version ${version}`,
       descriptionPrefix: 'Simple and fast desktop application to download videos and music from',
       descriptionSuffix:
         'and hundreds of other sites, organize them in your library, and play them effortlessly.',

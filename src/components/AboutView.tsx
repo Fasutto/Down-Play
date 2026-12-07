@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AppUpdateHandle, PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+import { APP_VERSION } from '../utils/appVersion';
 
 export const AboutView: React.FC = () => {
   const { t } = useLanguage();
@@ -117,7 +118,7 @@ export const AboutView: React.FC = () => {
         </div>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Down-Play</h1>
-          <p className="text-xs font-mono text-slate-400 mt-1">{t.about.version}</p>
+          <p className="text-xs font-mono text-slate-400 mt-1">{t.about.version(APP_VERSION)}</p>
         </div>
         <p className="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
           {t.about.descriptionPrefix}{' '}

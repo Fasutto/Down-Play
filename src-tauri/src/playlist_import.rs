@@ -1014,7 +1014,7 @@ fn spotify_api_client() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(policy)
-        .user_agent("Down-Play/1.5.0")
+        .user_agent(concat!("Down-Play/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("Error creando cliente HTTP de Spotify: {e}"))
 }

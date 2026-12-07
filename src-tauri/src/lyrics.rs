@@ -20,7 +20,7 @@ fn lyrics_http_client() -> Option<&'static Client> {
         .get_or_init(|| {
             Client::builder()
                 .timeout(Duration::from_secs(10))
-                .user_agent("Down-Play/1.3.0")
+                .user_agent(concat!("Down-Play/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .ok()
         })

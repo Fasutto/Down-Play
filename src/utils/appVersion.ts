@@ -1,4 +1,3 @@
-declare const __APP_VERSION__: string | undefined;
+import pkg from '../../package.json';
 
-export const APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.8.0';
+export const APP_VERSION: string = pkg.version;
