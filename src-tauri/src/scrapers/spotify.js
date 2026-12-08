@@ -20,11 +20,13 @@
   function extractSpotifyApi(obj) {
     if (!obj || typeof obj !== "object") return;
     try {
-      const pl = (obj.data && (obj.data.playlistV2 || obj.data.albumUnion)) || obj;
-      if (pl && typeof pl.name === "string" && !state.title) {
+      const pl = (obj.data && (obj.data.playlistV2 || obj.data.albumUnion))
+        || (typeof obj.uri === "string" && /^spotify:(playlist|album):/i.test(obj.uri) ? obj : null);
+      if (!pl) return;
+      if (typeof pl.name === "string" && !state.title) {
         state.title = cleanText(pl.name);
       }
-      const content = (pl && (pl.content || pl.tracks || pl.tracksV2)) || obj.tracks;
+      const content = pl.content || pl.tracks || pl.tracksV2;
       if (content && typeof content.totalCount === "number" && content.totalCount > 0) {
         state.totalTracksHint = content.totalCount;
       } else if (content && typeof content.total === "number" && content.total > 0) {
@@ -81,7 +83,10 @@
       const img = document.querySelector('img[data-testid="playlist-image"], img[data-testid="entity-image"]');
       if (img && img.src) state.coverUrl = img.src;
     }
-    const rows = document.querySelectorAll('[data-testid="tracklist-row"]');
+    const tracklistRoot = document.querySelector('[data-testid="playlist-tracklist"], [data-testid="track-list"]') || document;
+    const rows = Array.from(tracklistRoot.querySelectorAll('[data-testid="tracklist-row"]')).filter(
+      (row) => !row.closest('[data-testid*="recommend" i], [aria-label*="Recommend" i], [aria-label*="Recomendad" i]')
+    );
     for (const row of rows) {
       const titleEl = row.querySelector('a[data-testid="internal-track-link"] div, a[data-testid="internal-track-link"], [data-testid="tracklist-row"] a div');
       const title = cleanText(titleEl && titleEl.textContent);
@@ -126,7 +131,7 @@
         continue;
       }
       const key = artist.toLowerCase() + "|" + title.toLowerCase();
-      if (!state.domMap.has(key)) {
+      if (!state.domMap.has(key) && (!state.totalTracksHint || state.domMap.size < state.totalTracksHint)) {
         state.domMap.set(key, { title, artist, album, duration: duration || undefined, order: state.domMap.size + 1 });
       }
     }

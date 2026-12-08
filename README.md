@@ -1,4 +1,4 @@
-# Down-Play v1.10.1
+# Down-Play v1.10.2
 
 **Down-Play** is a modern, lightweight desktop application for downloading, importing, organizing, and playing video and audio from YouTube and hundreds of supported platforms. It is built with **React + TypeScript** on the frontend and **Rust + Tauri v2** on the native backend.
 
@@ -181,6 +181,6 @@ pnpm tauri:build
 ```
 
 Generated Windows installers and binaries:
-- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.10.1_x64-setup.exe`
-- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.10.1_x64_en-US.msi`
+- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.10.2_x64-setup.exe`
+- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.10.2_x64_en-US.msi`
 - **Standalone Executable:** `src-tauri/target/release/app.exe`

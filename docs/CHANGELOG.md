@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.10.2]` — `chang_dev` Branch
+
+### Fixed
+- **Spotify playlist artist extraction & recommended tracks exclusion**:
+  - Updated `src-tauri/src/scrapers/spotify.js` to match `a[href*="/artist/"]`, added title-cell artist fallbacks and album extraction, scoped DOM scraping to `[data-testid="playlist-tracklist"], [data-testid="track-list"]` (excluding recommended sections and capping at `totalTracksHint`), and restricted `extractSpotifyApi()` to playlist/album payloads.
+
+---
+
 ## `[1.10.1]` — `chang_dev` Branch
 
 ### Changed
