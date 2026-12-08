@@ -526,22 +526,34 @@ fn enrich_tracks(primary: &mut [ImportedTrack], secondary: &[ImportedTrack]) {
         return;
     }
     let mut lookup: HashMap<String, &ImportedTrack> = HashMap::with_capacity(secondary.len());
+    let mut title_lookup: HashMap<String, Option<&ImportedTrack>> =
+        HashMap::with_capacity(secondary.len());
     for track in secondary {
-        let key = format!(
-            "{}|{}",
-            track.artist.to_ascii_lowercase(),
-            track.title.to_ascii_lowercase()
-        );
+        let title_lower = track.title.to_ascii_lowercase();
+        let key = format!("{}|{}", track.artist.to_ascii_lowercase(), title_lower);
         lookup.entry(key).or_insert(track);
+        if !track.artist.trim().is_empty() {
+            title_lookup
+                .entry(title_lower)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(track));
+        }
     }
 
     for track in primary.iter_mut() {
-        let key = format!(
-            "{}|{}",
-            track.artist.to_ascii_lowercase(),
-            track.title.to_ascii_lowercase()
-        );
-        if let Some(other) = lookup.get(&key) {
+        let title_lower = track.title.to_ascii_lowercase();
+        let key = format!("{}|{}", track.artist.to_ascii_lowercase(), title_lower);
+        let matched = lookup.get(&key).copied().or_else(|| {
+            if track.artist.trim().is_empty() {
+                title_lookup.get(&title_lower).and_then(|slot| *slot)
+            } else {
+                None
+            }
+        });
+        if let Some(other) = matched {
+            if track.artist.trim().is_empty() && !other.artist.trim().is_empty() {
+                track.artist = other.artist.clone();
+            }
             if track.duration_secs.is_none() {
                 track.duration_secs = other.duration_secs;
             }
@@ -582,11 +594,16 @@ pub(crate) fn parse_webview_payload(
         cover_url.as_deref(),
     );
 
+    let api_with_artist = api_tracks.iter().filter(|t| !t.artist.trim().is_empty()).count();
+    let dom_with_artist = dom_tracks.iter().filter(|t| !t.artist.trim().is_empty()).count();
+
     let tracks = if !dom_tracks.is_empty() && api_tracks.is_empty() {
         dom_tracks
     } else if dom_tracks.is_empty() && !api_tracks.is_empty() {
         api_tracks
-    } else if api_tracks.len() > dom_tracks.len() {
+    } else if api_tracks.len() > dom_tracks.len()
+        || (api_tracks.len() == dom_tracks.len() && api_with_artist >= dom_with_artist)
+    {
         enrich_tracks(&mut api_tracks, &dom_tracks);
         api_tracks
     } else {
@@ -1371,6 +1388,20 @@ mod tests {
 
         let err = parse_webview_payload(r#"{ "domTracks": [], "apiTracks": [], "error": "AUTH_REQUIRED" }"#, "spotify").unwrap_err();
         assert_eq!(err, "ERR_SPOTIFY_AUTH_REQUIRED");
+
+        // Equal-length apiTracks with artist must win over domTracks missing artist.
+        let enriched = parse_webview_payload(
+            r#"{
+                "title": "Tus me gusta",
+                "domTracks": [{ "title": "loser", "artist": "", "duration": "3:08" }],
+                "apiTracks": [{ "title": "loser", "artist": "pami", "duration": 188 }]
+            }"#,
+            "spotify",
+        )
+        .expect("spotify payload");
+        assert_eq!(enriched.tracks.len(), 1);
+        assert_eq!(enriched.tracks[0].title, "loser");
+        assert_eq!(enriched.tracks[0].artist, "pami");
     }
 
     #[test]

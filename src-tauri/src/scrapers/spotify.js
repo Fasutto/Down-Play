@@ -39,9 +39,13 @@
         if (!title) continue;
         let artist = "";
         if (track.artists && Array.isArray(track.artists.items)) {
-          artist = track.artists.items.map((a) => cleanText(a && a.profile && a.profile.name)).filter(Boolean).join(", ");
+          artist = track.artists.items.map((a) => cleanText((a && a.profile && a.profile.name) || (a && a.name))).filter(Boolean).join(", ");
         } else if (Array.isArray(track.artists)) {
-          artist = track.artists.map((a) => cleanText(a && a.name)).filter(Boolean).join(", ");
+          artist = track.artists.map((a) => cleanText((a && a.profile && a.profile.name) || (a && a.name))).filter(Boolean).join(", ");
+        } else if (track.firstArtist || track.otherArtists) {
+          const first = Array.isArray(track.firstArtist && track.firstArtist.items) ? track.firstArtist.items : [];
+          const other = Array.isArray(track.otherArtists && track.otherArtists.items) ? track.otherArtists.items : [];
+          artist = first.concat(other).map((a) => cleanText((a && a.profile && a.profile.name) || (a && a.name))).filter(Boolean).join(", ");
         }
         const album = cleanText((track.albumOfTrack && track.albumOfTrack.name) || (track.album && track.album.name) || "");
         const ms = (track.duration && track.duration.totalMilliseconds) || track.duration_ms || 0;
@@ -79,20 +83,51 @@
     }
     const rows = document.querySelectorAll('[data-testid="tracklist-row"]');
     for (const row of rows) {
-      const titleEl = row.querySelector('a[data-testid="internal-track-link"] div, [data-testid="tracklist-row"] a div');
+      const titleEl = row.querySelector('a[data-testid="internal-track-link"] div, a[data-testid="internal-track-link"], [data-testid="tracklist-row"] a div');
       const title = cleanText(titleEl && titleEl.textContent);
       if (!title) continue;
-      const artistLinks = row.querySelectorAll('a[href^="/artist/"]');
-      const artist = Array.from(artistLinks).map((a) => cleanText(a.textContent)).filter(Boolean).join(", ");
+      let artistLinks = row.querySelectorAll('a[href*="/artist/"]');
+      if (!artistLinks.length) {
+        const titleCell = row.querySelector('[aria-colindex="2"]') || (titleEl && titleEl.closest('[role="gridcell"]')) || row;
+        artistLinks = titleCell.querySelectorAll('a:not([data-testid="internal-track-link"]):not([href*="/album/"]):not([href*="/track/"])');
+      }
+      let artist = Array.from(artistLinks).map((a) => cleanText(a.textContent)).filter(Boolean).join(", ");
+      if (!artist) {
+        const titleCell = row.querySelector('[aria-colindex="2"]') || (titleEl && titleEl.closest('[role="gridcell"]'));
+        if (titleCell) {
+          const candidates = Array.from(titleCell.querySelectorAll('span'))
+            .map((s) => cleanText(s.textContent))
+            .filter((txt) => txt && txt !== title && txt !== "E" && !/^\d{1,2}:\d{2}$/.test(txt));
+          if (candidates.length > 0) {
+            artist = candidates[candidates.length - 1];
+          }
+        }
+      }
+      const albumEl = row.querySelector('a[href*="/album/"]');
+      const album = cleanText(albumEl && albumEl.textContent) || undefined;
       const cols = row.querySelectorAll('[role="gridcell"]');
       let duration = "";
       if (cols.length > 0) {
         const lastTxt = cleanText(cols[cols.length - 1].textContent);
         if (/^\d{1,2}:\d{2}$/.test(lastTxt)) duration = lastTxt;
       }
+      const emptyKey = "|" + title.toLowerCase();
+      if (artist && state.domMap.has(emptyKey)) {
+        const prev = state.domMap.get(emptyKey);
+        state.domMap.delete(emptyKey);
+        const key = artist.toLowerCase() + "|" + title.toLowerCase();
+        state.domMap.set(key, {
+          title,
+          artist,
+          album: album || prev.album,
+          duration: duration || prev.duration,
+          order: prev.order
+        });
+        continue;
+      }
       const key = artist.toLowerCase() + "|" + title.toLowerCase();
       if (!state.domMap.has(key)) {
-        state.domMap.set(key, { title, artist, duration: duration || undefined, order: state.domMap.size + 1 });
+        state.domMap.set(key, { title, artist, album, duration: duration || undefined, order: state.domMap.size + 1 });
       }
     }
     return rows;
