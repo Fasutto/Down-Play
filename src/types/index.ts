@@ -1,3 +1,6 @@
+import type { ThemeMode } from '../utils/theme';
+export type { ThemeMode };
+
 export type PlatformType = 'tauri' | 'web';
 export type ActiveTab = 'analyzer' | 'queue' | 'library' | 'settings' | 'about';
 
@@ -10,6 +13,12 @@ export interface PlaylistEntry {
   uploader?: string;
 }
 
+export interface VideoChapter {
+  title: string;
+  startTime: number;
+  endTime: number;
+}
+
 export interface VideoMetadata {
   id: string;
   title: string;
@@ -17,13 +26,9 @@ export interface VideoMetadata {
   duration: number;
   uploader: string;
   channelAvatar?: string;
-  subscribers?: string;
   uploadDate?: string;
-  maxResolution?: string;
-  bitrate?: string;
-  audioInfo?: string;
-  contentId?: string;
-  tags?: string[];
+  chapters?: VideoChapter[];
+  availableSubtitles?: string[];
   isPlaylist?: boolean;
   entries?: PlaylistEntry[];
   formats?: {
@@ -56,11 +61,14 @@ export interface DownloadTask {
   customTitle?: string;
   folderName?: string;
   duration?: number;
+  clipStart?: number;
+  clipEnd?: number;
+  splitChapters?: boolean;
+  subtitleLang?: string;
   stage?: 'downloading' | 'merging';
-  status: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
+  status: 'pending' | 'downloading' | 'paused' | 'completed' | 'error' | 'cancelled';
   progress: number;
   totalSize?: string;
-  downloadedSize?: string;
   speed?: string;
   eta?: string;
   emaSpeedBps?: number;
@@ -70,40 +78,24 @@ export interface DownloadTask {
   filePath?: string;
   error?: string;
   channel?: string;
-  details?: string;
   createdAt: number;
 }
 
-export interface LibraryItem {
-  id: string;
-  title: string;
-  thumbnail: string;
-  duration: string;
-  resolutionBadge: string;
-  codecBadge: string;
-  size: string;
-  channel: string;
-  date: string;
-  format: string;
-  filePath: string;
-  url?: string;
-}
-
-export type ThemeMode = 'light' | 'dark' | 'system';
 export type Language = 'es' | 'en';
+export type ResumePlaybackMode = 'off' | 'non-music' | 'on';
+export type SponsorBlockMode = 'off' | 'sponsor' | 'music' | 'all';
+export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox' | 'brave' | 'opera';
 
 export interface AppSettings {
   theme?: ThemeMode;
   language?: Language;
   downloadPath: string;
   serverUrl: string; // Used for Capacitor / mobile remote backend
-  autoOpenFolder: boolean;
-  defaultFormat: DownloadFormat;
-  defaultQuality: VideoQuality;
-  defaultCodec: VideoCodec;
-  defaultProfile?: 'ask' | 'best' | 'audio';
   maxConcurrentDownloads: number;
   speedLimit: string;
   embedMetadata: boolean;
-  embedThumbnails: boolean;
+  resumePlayback?: ResumePlaybackMode;
+  sponsorBlock?: SponsorBlockMode;
+  cookiesBrowser?: CookiesBrowser;
+  cookiesFile?: string;
 }

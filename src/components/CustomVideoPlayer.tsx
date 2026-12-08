@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { Suspense, useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -11,20 +11,70 @@ import {
   Maximize,
   Minimize,
   Loader2,
-  Gauge,
   AlertCircle,
   ExternalLink,
   SkipBack,
-  SkipForward
+  SkipForward,
+  Music,
+  X,
+  Subtitles,
+  Mic2
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
+import {
+  VttCue,
+  SubtitleStyleConfig,
+  DEFAULT_SUBTITLE_STYLE,
+  parseVttCues,
+  loadSubtitleStyle,
+  saveSubtitleStyle,
+  loadSavedSubtitleState,
+  saveSubtitleState
+} from '../utils/subtitleStyle';
+import { SubtitleOverlay } from './player/SubtitleOverlay';
+import { PlayerSettingsMenu, SettingsMenuView } from './player/PlayerSettingsMenu';
+import { ResumePlaybackMode } from '../types';
+import { PlatformService, SidecarSubtitle } from '../services/platform';
 import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+import {
+  loadPlaybackPosition,
+  savePlaybackPosition,
+  clearPlaybackPosition,
+  shouldPromptResume,
+  formatResumeTime
+} from '../utils/playbackProgress';
 import { TitleTooltip } from './TitleTooltip';
+import { isEditableShortcutTarget } from '../utils/keyboard';
+import { useTimelineScrubber } from '../hooks/useTimelineScrubber';
+import { formatDuration } from '../utils/timeRange';
+
+const LyricsStage = React.lazy(() =>
+  import('./LyricsStage').then((m) => ({ default: m.LyricsStage }))
+);
+
+export interface ResumePromptBridge {
+  promptTime: number | null;
+  onContinue: () => void;
+  onStartOver: () => void;
+  onDismiss: () => void;
+}
 
 interface CustomVideoPlayerProps {
   src: string;
+  filePath?: string;
   title?: string;
+  channel?: string;
   poster?: string;
+  mediaKey?: string;
+  isAudio?: boolean;
+  initialShowLyrics?: boolean;
+  isMinimized?: boolean;
+  externalVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
+  skipResumePrompt?: boolean;
+  snapshotGetterRef?: React.MutableRefObject<(() => { currentTime: number; isPlaying: boolean }) | null>;
+  onResumePromptChange?: (bridge: ResumePromptBridge) => void;
+  resumePlayback?: ResumePlaybackMode;
+  isMusic?: boolean;
   autoPlay?: boolean;
   onEnded?: () => void;
   onPrevious?: () => void;
@@ -33,15 +83,27 @@ interface CustomVideoPlayerProps {
   className?: string;
 }
 
-
+const PROGRESS_SAVE_INTERVAL_MS = 3000;
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const FRAME_STEP_SECONDS = 1 / 30;
 
 export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
+  filePath,
   title,
+  channel,
   poster,
+  mediaKey,
+  isAudio = false,
+  initialShowLyrics = false,
+  isMinimized = false,
+  externalVideoRef,
+  skipResumePrompt = false,
+  snapshotGetterRef,
+  onResumePromptChange,
+  resumePlayback = 'non-music',
+  isMusic = false,
   autoPlay = true,
   onEnded,
   onPrevious,
@@ -51,11 +113,40 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 }) => {
   const { t } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipStreamRef = useRef<MediaStream | null>(null);
+  const audioPipCacheRef = useRef<Map<string, string>>(new Map());
+  const pendingSwapRef = useRef<{ time: number; play: boolean } | null>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
+  const [audioPipSrc, setAudioPipSrc] = useState<string | null>(null);
+  const [showAudioLyrics, setShowAudioLyrics] = useState(initialShowLyrics);
+  const prevMinimizedRef = useRef(isMinimized);
+  useEffect(() => {
+    if (!isAudio) {
+      setShowAudioLyrics(false);
+    } else if (prevMinimizedRef.current && !isMinimized && initialShowLyrics && !document.pictureInPictureElement) {
+      setShowAudioLyrics(true);
+    }
+    prevMinimizedRef.current = isMinimized;
+  }, [isAudio, isMinimized, initialShowLyrics]);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const showControlsRef = useRef(true);
+  const lastHideResetAtRef = useRef(0);
   const initialVolumeState = useRef(loadSavedPlayerVolume());
   const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
+  const lastSavedAtRef = useRef<number>(0);
+
+  const bindVideoRef = useCallback(
+    (node: HTMLVideoElement | null) => {
+      videoRef.current = node;
+      if (externalVideoRef) {
+        externalVideoRef.current = node;
+      }
+    },
+    [externalVideoRef]
+  );
 
   // Estados de reproducción
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -68,18 +159,84 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
 
+  const computeInitialPrompt = () => {
+    const saved = loadPlaybackPosition(mediaKey);
+    if (
+      saved &&
+      shouldPromptResume({
+        mode: resumePlayback,
+        savedTime: saved.currentTime,
+        duration: saved.duration,
+        isMusic,
+        skipPrompt: skipResumePrompt
+      })
+    ) {
+      return saved.currentTime;
+    }
+    return null;
+  };
+
+  const [resumePromptTime, setResumePromptTime] = useState<number | null>(computeInitialPrompt);
+  const resumePromptRef = useRef<number | null>(resumePromptTime);
+  resumePromptRef.current = resumePromptTime;
+
   useEffect(() => {
+    if (!snapshotGetterRef) return;
+    snapshotGetterRef.current = () => {
+      const el = videoRef.current;
+      return {
+        currentTime: el?.currentTime ?? 0,
+        isPlaying: Boolean(el && !el.paused && !el.ended && !hasError)
+      };
+    };
+    return () => {
+      snapshotGetterRef.current = null;
+    };
+  }, [snapshotGetterRef, hasError]);
+
+  // Only reset playback state when the actual media source/file changes (NOT when toggling modal <-> bar)
+  useEffect(() => {
+    const saved = loadPlaybackPosition(mediaKey);
+    const shouldAsk =
+      saved !== null &&
+      shouldPromptResume({
+        mode: resumePlayback,
+        savedTime: saved.currentTime,
+        duration: saved.duration,
+        isMusic,
+        skipPrompt: skipResumePrompt
+      });
+    const nextPrompt = shouldAsk ? saved.currentTime : null;
+    resumePromptRef.current = nextPrompt;
+    setResumePromptTime(nextPrompt);
+
     setHasError(false);
     setCurrentTime(0);
     setDuration(0);
     setBufferedEnd(0);
     setIsBuffering(false);
     setIsPlaying(false);
+    lastSavedAtRef.current = 0;
+
     if (videoRef.current) {
       videoRef.current.volume = volume;
       videoRef.current.muted = isMuted;
     }
-  }, [src]);
+
+    const activeKey = mediaKey;
+    return () => {
+      const videoEl = videoRef.current;
+      if (
+        videoEl &&
+        activeKey &&
+        resumePromptRef.current === null &&
+        videoEl.currentTime > 0 &&
+        !videoEl.ended
+      ) {
+        savePlaybackPosition(activeKey, videoEl.currentTime, videoEl.duration);
+      }
+    };
+  }, [src, mediaKey]);
 
   // Estados de interfaz y visualización
   const [showControls, setShowControls] = useState<boolean>(true);
@@ -89,7 +246,98 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isPipActive, setIsPipActive] = useState<boolean>(false);
   const [isPipSupported, setIsPipSupported] = useState<boolean>(true);
-  const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
+  const [settingsView, setSettingsView] = useState<SettingsMenuView>(null);
+  const [availableSubs, setAvailableSubs] = useState<SidecarSubtitle[]>([]);
+  const [selectedSubLang, setSelectedSubLang] = useState<string>('');
+  const lastSubLangRef = useRef<string>('');
+  const [subCues, setSubCues] = useState<VttCue[]>([]);
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(loadSubtitleStyle);
+  const [videoResolution, setVideoResolution] = useState<string>('');
+
+  const updateSubtitleStyle = useCallback((patch: Partial<SubtitleStyleConfig>) => {
+    setSubtitleStyle((prev) => {
+      const next = { ...prev, ...patch };
+      saveSubtitleStyle(next);
+      return next;
+    });
+  }, []);
+
+  const resetSubtitleStyle = useCallback(() => {
+    setSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
+    saveSubtitleStyle(DEFAULT_SUBTITLE_STYLE);
+  }, []);
+
+  const applySubtitleSelection = useCallback((lang: string) => {
+    setSelectedSubLang(lang);
+    if (lang) {
+      lastSubLangRef.current = lang;
+    }
+    saveSubtitleState({
+      enabled: Boolean(lang),
+      preferredLang: lang || lastSubLangRef.current
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setAvailableSubs([]);
+    setSelectedSubLang('');
+    lastSubLangRef.current = '';
+    setSettingsView(null);
+    setVideoResolution('');
+    if (isAudio || !filePath) return;
+
+    PlatformService.getSidecarMedia(filePath).then((info) => {
+      if (!active) return;
+      const subs = info.subtitles || [];
+      setAvailableSubs(subs);
+      if (subs.length > 0) {
+        const saved = loadSavedSubtitleState();
+        const pref = saved.preferredLang.trim().toLowerCase();
+        const prefPrimary = pref.split(/[-_]/)[0];
+        const matched =
+          (pref && subs.find((s) => s.lang.toLowerCase() === pref)) ||
+          (prefPrimary && subs.find((s) => s.lang.toLowerCase().split(/[-_]/)[0] === prefPrimary)) ||
+          subs[0];
+        lastSubLangRef.current = matched.lang;
+        if (saved.enabled) {
+          setSelectedSubLang(matched.lang);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [filePath, isAudio]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedSubLang) {
+      setSubCues([]);
+      return;
+    }
+    lastSubLangRef.current = selectedSubLang;
+    const target = availableSubs.find((s) => s.lang === selectedSubLang);
+    if (!target) {
+      setSubCues([]);
+      return;
+    }
+
+    fetch(target.url)
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((vttText) => {
+        if (cancelled) return;
+        setSubCues(vttText.trim() ? parseVttCues(vttText) : []);
+      })
+      .catch(() => {
+        if (!cancelled) setSubCues([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSubLang, availableSubs]);
 
   // Feedback visual central (Flash action indicator para acciones secundarias: adelantar, atrasar, volumen, pip)
   const [actionFeedback, setActionFeedback] = useState<{
@@ -107,18 +355,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     }, 750);
   }, []);
 
-  // Formateador de segundos a mm:ss o hh:mm:ss
-  const formatTime = (seconds: number): string => {
-    if (isNaN(seconds) || seconds < 0) return '00:00';
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-
-    if (hrs > 0) {
-      return `${hrs}:${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
-    }
-    return `${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  };
+  const formatTime = (seconds: number): string => formatDuration(seconds, true);
 
   // Comprobar soporte de Picture-in-Picture
   useEffect(() => {
@@ -131,16 +368,27 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   // Control de ocultar controles tras inactividad
   const resetHideTimer = useCallback(() => {
-    setShowControls(true);
+    if (!showControlsRef.current) {
+      showControlsRef.current = true;
+      setShowControls(true);
+    }
+    const now = Date.now();
+    if (hideControlsTimerRef.current && now - lastHideResetAtRef.current < 200) {
+      return;
+    }
+    lastHideResetAtRef.current = now;
     if (hideControlsTimerRef.current) {
       clearTimeout(hideControlsTimerRef.current);
+      hideControlsTimerRef.current = null;
     }
-    if (isPlaying && !isDraggingTimeline && !showSpeedMenu) {
+    if (isPlaying && !isDraggingTimeline && settingsView === null) {
       hideControlsTimerRef.current = setTimeout(() => {
+        showControlsRef.current = false;
         setShowControls(false);
+        hideControlsTimerRef.current = null;
       }, 2500);
     }
-  }, [isPlaying, isDraggingTimeline, showSpeedMenu]);
+  }, [isPlaying, isDraggingTimeline, settingsView]);
 
   useEffect(() => {
     resetHideTimer();
@@ -152,7 +400,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   // Manejadores de Play / Pause
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || resumePromptRef.current !== null) return;
 
     if (video.paused || video.ended) {
       video.play().catch(() => {});
@@ -162,6 +410,46 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       setIsPlaying(false);
     }
   }, []);
+
+  const handleResumeContinue = useCallback(() => {
+    const targetTime = resumePromptRef.current;
+    const video = videoRef.current;
+    resumePromptRef.current = null;
+    setResumePromptTime(null);
+    if (video && targetTime !== null) {
+      const safeTarget =
+        video.duration > 0 ? Math.min(targetTime, Math.max(0, video.duration - 1)) : targetTime;
+      video.currentTime = safeTarget;
+      setCurrentTime(safeTarget);
+      video.play().catch(() => {});
+    }
+  }, []);
+
+  const handleResumeStartOver = useCallback(() => {
+    const video = videoRef.current;
+    resumePromptRef.current = null;
+    setResumePromptTime(null);
+    clearPlaybackPosition(mediaKey);
+    if (video) {
+      video.currentTime = 0;
+      setCurrentTime(0);
+      video.play().catch(() => {});
+    }
+  }, [mediaKey]);
+
+  const handleResumeDismiss = useCallback(() => {
+    resumePromptRef.current = null;
+    setResumePromptTime(null);
+  }, []);
+
+  useEffect(() => {
+    onResumePromptChange?.({
+      promptTime: resumePromptTime,
+      onContinue: handleResumeContinue,
+      onStartOver: handleResumeStartOver,
+      onDismiss: handleResumeDismiss
+    });
+  }, [resumePromptTime, handleResumeContinue, handleResumeStartOver, handleResumeDismiss, onResumePromptChange]);
 
   // Adelantar y atrasar tiempo
   const seekRelative = useCallback((seconds: number) => {
@@ -202,12 +490,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     resetHideTimer();
   };
 
-  const toggleMute = () => {
+  const toggleMute = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (isMuted || volume === 0) {
-      const restored = lastVolumeRef.current || 0.8;
+    const currentlyMuted = video.muted || isMuted || volume === 0;
+    if (currentlyMuted) {
+      const restored = lastVolumeRef.current > 0 ? lastVolumeRef.current : 0.8;
       video.muted = false;
       video.volume = restored;
       setVolume(restored);
@@ -219,7 +508,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       });
       triggerFeedback('volume', `${Math.round(restored * 100)}%`);
     } else {
-      lastVolumeRef.current = volume;
+      if (volume > 0) {
+        lastVolumeRef.current = volume;
+      }
       video.muted = true;
       video.volume = 0;
       setVolume(0);
@@ -232,9 +523,127 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       triggerFeedback('volume', t.player.muted);
     }
     resetHideTimer();
-  };
+  }, [isMuted, volume, resetHideTimer, triggerFeedback, t.player.muted]);
 
-  // Función Picture-in-Picture
+  const teardownAudioPipElements = useCallback(() => {
+    pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    pipStreamRef.current = null;
+    const pipVid = pipVideoRef.current;
+    if (pipVid) {
+      pipVid.pause();
+      pipVid.srcObject = null;
+      pipVid.remove();
+      pipVideoRef.current = null;
+    }
+    pipCanvasRef.current = null;
+  }, []);
+
+  const ensureAudioPipElements = useCallback(() => {
+    if (!pipCanvasRef.current) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 480;
+      pipCanvasRef.current = canvas;
+    }
+    if (!pipVideoRef.current) {
+      const pipVid = document.createElement('video');
+      pipVid.muted = true;
+      pipVid.playsInline = true;
+      pipVid.className = 'hidden';
+      containerRef.current?.appendChild(pipVid);
+      pipVideoRef.current = pipVid;
+    }
+    return { canvas: pipCanvasRef.current, pipVid: pipVideoRef.current };
+  }, []);
+
+  const drawAudioPipCanvas = useCallback(async (imgUrl?: string, trackTitle?: string) => {
+    const canvas = pipCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#171926');
+    grad.addColorStop(1, '#0b0d14');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    if (imgUrl) {
+      const drawn = await new Promise<boolean>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const scale = Math.max(w / img.width, h / img.height);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+          resolve(true);
+        };
+        img.onerror = () => resolve(false);
+        img.src = imgUrl;
+      });
+      if (drawn) return;
+    }
+
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((trackTitle || 'Audio').slice(0, 32), w / 2, h / 2, w - 48);
+  }, []);
+
+  const effectiveSrc = isAudio && audioPipSrc ? audioPipSrc : src;
+
+  const audioPipInflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
+
+  const getOrPrepareAudioPip = useCallback((path: string): Promise<string | null> => {
+    const cached = audioPipCacheRef.current.get(path);
+    if (cached) return Promise.resolve(cached);
+    const inflight = audioPipInflightRef.current.get(path);
+    if (inflight) return inflight;
+    const promise = PlatformService.prepareAudioPipVideo(path)
+      .then((url) => {
+        if (url) audioPipCacheRef.current.set(path, url);
+        return url;
+      })
+      .finally(() => {
+        audioPipInflightRef.current.delete(path);
+      });
+    audioPipInflightRef.current.set(path, promise);
+    return promise;
+  }, []);
+
+  useEffect(() => {
+    if (!isAudio || !filePath) {
+      setAudioPipSrc(null);
+      return;
+    }
+    const pipActive = isPipActive || document.pictureInPictureElement === videoRef.current;
+    if (!pipActive) {
+      return;
+    }
+    const cached = audioPipCacheRef.current.get(filePath);
+    if (cached) {
+      setAudioPipSrc(cached);
+      return;
+    }
+    setAudioPipSrc(null);
+    let cancelled = false;
+    getOrPrepareAudioPip(filePath).then((url) => {
+      if (cancelled || !url) return;
+      const vid = videoRef.current;
+      if (vid && (document.pictureInPictureElement === vid || isPipActive)) {
+        pendingSwapRef.current = { time: vid.currentTime || 0, play: !vid.paused };
+        setAudioPipSrc(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAudio, filePath, src, isPipActive, getOrPrepareAudioPip]);
+
+  // Función Picture-in-Picture (single-<video> native PiP with cached MP4 cover for audio)
   const togglePictureInPicture = async () => {
     const video = videoRef.current;
     if (!video) return;
@@ -245,6 +654,81 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           await document.exitPictureInPicture();
         }
         setIsPipActive(false);
+        resetHideTimer();
+        return;
+      }
+
+      if (isAudio) {
+        if (showAudioLyrics) setShowAudioLyrics(false);
+        const pipUrl = filePath ? await getOrPrepareAudioPip(filePath) : null;
+
+        if (pipUrl && filePath) {
+          audioPipCacheRef.current.set(filePath, pipUrl);
+          let loadedOk = true;
+          if (audioPipSrc !== pipUrl) {
+            pendingSwapRef.current = { time: video.currentTime || 0, play: !video.paused };
+            setAudioPipSrc(pipUrl);
+            loadedOk = await new Promise<boolean>((resolve) => {
+              let done = false;
+              const cleanup = () => {
+                video.removeEventListener('loadedmetadata', onOk);
+                video.removeEventListener('error', onErr);
+              };
+              const onOk = () => {
+                if (done) return;
+                done = true;
+                cleanup();
+                resolve(true);
+              };
+              const onErr = () => {
+                if (done) return;
+                done = true;
+                cleanup();
+                resolve(false);
+              };
+              video.addEventListener('loadedmetadata', onOk);
+              video.addEventListener('error', onErr);
+              setTimeout(() => {
+                if (done) return;
+                done = true;
+                cleanup();
+                resolve(false);
+              }, 3000);
+              video.src = pipUrl;
+              video.load();
+            });
+          }
+          if (loadedOk && !video.error && video.requestPictureInPicture) {
+            await video.requestPictureInPicture();
+            setIsPipActive(true);
+            triggerFeedback('pip', t.player.pipLabel);
+            resetHideTimer();
+            return;
+          }
+          audioPipCacheRef.current.delete(filePath);
+          setAudioPipSrc(null);
+          setHasError(false);
+          video.src = src;
+          video.load();
+        }
+        {
+          const { canvas, pipVid } = ensureAudioPipElements();
+          if (typeof canvas.captureStream !== 'function') {
+            teardownAudioPipElements();
+            return;
+          }
+          await drawAudioPipCanvas(poster, title);
+          pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+          const stream = canvas.captureStream(1);
+          pipStreamRef.current = stream;
+          pipVid.srcObject = stream;
+          await pipVid.play();
+          if (pipVid.requestPictureInPicture) {
+            await pipVid.requestPictureInPicture();
+            setIsPipActive(true);
+            triggerFeedback('pip', t.player.pipLabel);
+          }
+        }
       } else if (video.requestPictureInPicture) {
         await video.requestPictureInPicture();
         setIsPipActive(true);
@@ -277,7 +761,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (!video) return;
     video.playbackRate = rate;
     setPlaybackRate(rate);
-    setShowSpeedMenu(false);
+    setSettingsView(null);
     resetHideTimer();
   }, [resetHideTimer]);
 
@@ -310,6 +794,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video || isDraggingTimeline) return;
+
+    if (resumePromptRef.current === null && mediaKey) {
+      const now = Date.now();
+      if (now - lastSavedAtRef.current >= PROGRESS_SAVE_INTERVAL_MS) {
+        lastSavedAtRef.current = now;
+        savePlaybackPosition(mediaKey, video.currentTime, video.duration);
+      }
+    }
+
+    if (isMinimized) return;
+
     setCurrentTime(video.currentTime);
 
     // Actualizar búfer
@@ -329,48 +824,73 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     video.playbackRate = playbackRate;
     video.volume = volume;
     video.muted = isMuted;
-    setDuration(video.duration || 0);
+    const total = video.duration || 0;
+    setDuration(total);
+    if (video.videoHeight > 0) {
+      const h = video.videoHeight;
+      setVideoResolution(h >= 2160 ? `${h}p (4K)` : `${h}p`);
+    }
+
+    if (pendingSwapRef.current) {
+      const pending = pendingSwapRef.current;
+      pendingSwapRef.current = null;
+      video.currentTime = pending.time;
+      setCurrentTime(pending.time);
+      if (pending.play && video.paused) {
+        video.play().catch(() => {});
+      }
+      return;
+    }
+
+    if (resumePromptRef.current !== null) {
+      if (
+        !shouldPromptResume({
+          mode: resumePlayback,
+          savedTime: resumePromptRef.current,
+          duration: total,
+          isMusic,
+          skipPrompt: skipResumePrompt
+        })
+      ) {
+        resumePromptRef.current = null;
+        setResumePromptTime(null);
+        if (autoPlay && video.paused) {
+          video.play().catch(() => {});
+        }
+      } else {
+        video.pause();
+        setIsPlaying(false);
+      }
+      return;
+    }
+
     if (autoPlay && video.paused) {
       video.play().catch(() => {});
+    } else if (!autoPlay && !video.paused) {
+      video.pause();
+      setIsPlaying(false);
     }
   };
 
   // Barra de progreso (Scrubber)
-  const calculateTimelinePosition = (e: React.MouseEvent<HTMLDivElement> | MouseEvent): number => {
-    if (!timelineRef.current || !duration) return 0;
-    const rect = timelineRef.current.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
-    return Math.max(0, Math.min(pos, 1));
-  };
-
-  const handleTimelineMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    setIsDraggingTimeline(true);
-    const video = videoRef.current;
-    const pos = calculateTimelinePosition(e);
-    const newTime = pos * duration;
+  const seekFromScrubber = useCallback((newTime: number) => {
     setCurrentTime(newTime);
+    const video = videoRef.current;
     if (video) {
       video.currentTime = newTime;
     }
+  }, []);
 
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const movePos = calculateTimelinePosition(moveEvent);
-      const dragTime = movePos * duration;
-      setCurrentTime(dragTime);
-      if (video) {
-        video.currentTime = dragTime;
-      }
-    };
+  const handleDragStart = useCallback(() => setIsDraggingTimeline(true), []);
+  const handleDragEnd = useCallback(() => setIsDraggingTimeline(false), []);
 
-    const onMouseUp = () => {
-      setIsDraggingTimeline(false);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  };
+  const { handleMouseDown: handleTimelineMouseDown } = useTimelineScrubber({
+    timelineRef,
+    duration,
+    onSeek: seekFromScrubber,
+    onDragStart: handleDragStart,
+    onDragEnd: handleDragEnd,
+  });
 
   const handleTimelineMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!timelineRef.current || !duration) return;
@@ -387,8 +907,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
   // Doble click para adelantar/atrasar y clic para reproducir/pausar
   const handleVideoClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    // Si se hizo click en los controles, no actuar
     if ((e.target as HTMLElement).closest('.player-controls-bar')) return;
+    if (settingsView !== null) {
+      setSettingsView(null);
+      return;
+    }
     togglePlay();
   };
 
@@ -396,16 +919,39 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     toggleFullscreen();
   };
 
-  // Atajos de teclado
+  // Atajos de teclado (desactivados mientras está minimizado en la barra inferior)
   useEffect(() => {
+    if (isMinimized) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignorar si el usuario está escribiendo en un input
-      const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+      // Ignorar si el usuario está escribiendo en un input de texto (pero permitir sliders type="range")
+      if (isEditableShortcutTarget(e.target as HTMLElement | null)) {
         return;
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (resumePromptRef.current !== null) {
+        if (e.code === 'KeyM' || e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          toggleMute();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleResumeContinue();
+          return;
+        }
+        if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyM' || e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        toggleMute();
+        return;
+      }
 
       if (!e.shiftKey && /^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -465,10 +1011,6 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           e.preventDefault();
           handleVolumeChange(volume - 0.05);
           break;
-        case 'm':
-          e.preventDefault();
-          toggleMute();
-          break;
         case 'p':
           if (e.shiftKey) break;
           e.preventDefault();
@@ -478,20 +1020,43 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           e.preventDefault();
           toggleFullscreen();
           break;
+        case 'c': {
+          if (e.ctrlKey || e.metaKey || e.altKey || isAudio || availableSubs.length === 0) break;
+          e.preventDefault();
+          if (selectedSubLang) {
+            applySubtitleSelection('');
+          } else {
+            const candidate = lastSubLangRef.current && availableSubs.some((s) => s.lang === lastSubLangRef.current)
+              ? lastSubLangRef.current
+              : availableSubs[0]?.lang || '';
+            if (candidate) {
+              applySubtitleSelection(candidate);
+            }
+          }
+          break;
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [togglePlay, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported]);
+  }, [isMinimized, togglePlay, toggleMute, handleResumeContinue, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported, isAudio, availableSubs, selectedSubLang]);
 
   // Sincronizar Picture-in-Picture events del elemento video
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    const onEnterPip = () => setIsPipActive(true);
-    const onLeavePip = () => setIsPipActive(false);
+    const onEnterPip = () => {
+      setIsPipActive(true);
+      setShowAudioLyrics(false);
+    };
+    const onLeavePip = () => {
+      setIsPipActive(false);
+      if (!video.paused) {
+        PlatformService.focusAppWindow();
+      }
+    };
 
     video.addEventListener('enterpictureinpicture', onEnterPip);
     video.addEventListener('leavepictureinpicture', onLeavePip);
@@ -501,6 +1066,60 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       video.removeEventListener('leavepictureinpicture', onLeavePip);
     };
   }, []);
+
+  // Sync audio canvas PiP with main audio element
+  useEffect(() => {
+    const pipVid = pipVideoRef.current;
+    const mainVid = videoRef.current;
+    if (!isAudio || !pipVid || !mainVid) return;
+
+    const onPipPlay = () => {
+      if (isAudio && mainVid.paused) mainVid.play().catch(() => {});
+    };
+    const onPipPause = () => {
+      if (isAudio && !mainVid.paused && !mainVid.ended) mainVid.pause();
+    };
+    const onPipLeave = () => {
+      teardownAudioPipElements();
+      setIsPipActive(false);
+    };
+    const onMainPlay = () => {
+      if (isAudio && document.pictureInPictureElement === pipVid && pipVid.paused) {
+        pipVid.play().catch(() => {});
+      }
+    };
+    const onMainPause = () => {
+      if (isAudio && document.pictureInPictureElement === pipVid && !pipVid.paused) {
+        pipVid.pause();
+      }
+    };
+
+    pipVid.addEventListener('play', onPipPlay);
+    pipVid.addEventListener('pause', onPipPause);
+    pipVid.addEventListener('leavepictureinpicture', onPipLeave);
+    mainVid.addEventListener('play', onMainPlay);
+    mainVid.addEventListener('pause', onMainPause);
+
+    return () => {
+      pipVid.removeEventListener('play', onPipPlay);
+      pipVid.removeEventListener('pause', onPipPause);
+      pipVid.removeEventListener('leavepictureinpicture', onPipLeave);
+      mainVid.removeEventListener('play', onMainPlay);
+      mainVid.removeEventListener('pause', onMainPause);
+    };
+  }, [isAudio, isPipActive, teardownAudioPipElements]);
+
+  useEffect(() => {
+    if (isAudio && isPipActive && pipCanvasRef.current) {
+      drawAudioPipCanvas(poster, title);
+    }
+  }, [isAudio, isPipActive, poster, title, drawAudioPipCanvas]);
+
+  useEffect(() => {
+    return () => {
+      teardownAudioPipElements();
+    };
+  }, [teardownAudioPipElements]);
 
   // Porcentaje de progreso jugado y búfer
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -512,37 +1131,100 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       onMouseMove={resetHideTimer}
       onMouseEnter={resetHideTimer}
       onMouseLeave={() => {
-        if (isPlaying && !showSpeedMenu) setShowControls(false);
+        if (isPlaying && !isDraggingTimeline && settingsView === null) {
+          if (hideControlsTimerRef.current) {
+            clearTimeout(hideControlsTimerRef.current);
+            hideControlsTimerRef.current = null;
+          }
+          lastHideResetAtRef.current = 0;
+          showControlsRef.current = false;
+          setShowControls(false);
+        }
       }}
-      className={`relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
+      className={`dark-surface relative w-full h-full bg-black flex items-center justify-center select-none overflow-hidden group ${
         !showControls && isPlaying ? 'cursor-none' : 'cursor-default'
       } ${className}`}
     >
-      {/* Elemento Video */}
+      {/* Elemento Video / Audio */}
       <video
-        ref={videoRef}
-        src={src}
-        poster={poster}
-        autoPlay={autoPlay}
+        ref={bindVideoRef}
+        src={effectiveSrc}
+        poster={isAudio ? undefined : poster}
+        autoPlay={autoPlay && resumePromptTime === null}
         playsInline
-        preload="auto"
+        preload="metadata"
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsPlaying(false);
+          const video = videoRef.current;
+          if (video && resumePromptRef.current === null && mediaKey && !video.ended) {
+            savePlaybackPosition(mediaKey, video.currentTime, video.duration);
+          }
+        }}
+        onVolumeChange={() => {
+          const video = videoRef.current;
+          if (!video) return;
+          const mutedNow = video.muted || video.volume === 0;
+          setIsMuted(mutedNow);
+          setVolume(mutedNow ? 0 : video.volume);
+          if (video.volume > 0) {
+            lastVolumeRef.current = video.volume;
+          }
+        }}
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => setIsBuffering(false)}
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onEnded={() => {
           setIsPlaying(false);
+          clearPlaybackPosition(mediaKey);
           if (onEnded) onEnded();
         }}
         onError={() => {
+          if (audioPipSrc) {
+            if (filePath) audioPipCacheRef.current.delete(filePath);
+            setAudioPipSrc(null);
+            setHasError(false);
+            setIsBuffering(false);
+            return;
+          }
           setIsBuffering(false);
           setIsPlaying(false);
           setHasError(true);
         }}
-        className="w-full h-full object-contain pointer-events-none"
-      />
+        className={isAudio ? 'w-px h-px opacity-0 pointer-events-none absolute' : 'w-full h-full object-contain pointer-events-none'}
+      >
+      </video>
+
+      {/* Custom YouTube-style Subtitle Overlay */}
+      {!isAudio && selectedSubLang && subCues.length > 0 && (
+        <SubtitleOverlay
+          cues={subCues}
+          currentTime={currentTime}
+          subtitleStyle={subtitleStyle}
+          isFullscreen={isFullscreen}
+          controlsVisible={showControls || !isPlaying}
+          containerRef={containerRef}
+          onUpdateStyle={updateSubtitleStyle}
+        />
+      )}
+
+      {/* Vista de miniatura cuando el archivo maximizado es audio */}
+      {isAudio && !hasError && (
+        <div className="w-full h-full flex items-center justify-center bg-[#0b0d14] pointer-events-none select-none overflow-hidden">
+          {poster ? (
+            <img
+              src={poster}
+              alt={title || ''}
+              className="w-full h-full object-contain"
+            />
+          ) : (
+            <div className="w-24 h-24 rounded-3xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shadow-2xl">
+              <Music className="w-11 h-11 text-sky-400" />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Capa de interacción directa con el video (click y doble click) */}
       {!hasError && (
@@ -551,6 +1233,59 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           onDoubleClick={handleVideoDoubleClick}
           className="absolute inset-0 z-10"
         />
+      )}
+
+      {/* Capa de letra sincronizada (audio maximizado) */}
+      {isAudio && !hasError && showAudioLyrics && (
+        <Suspense fallback={null}>
+          <LyricsStage
+            embedded
+            track={{ filePath, title: title || '', format: 'audio', thumbnail: poster, channel }}
+            videoRef={videoRef}
+          />
+        </Suspense>
+      )}
+
+      {/* Prompt para continuar reproducción donde se dejó */}
+      {resumePromptTime !== null && !hasError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+        >
+          <div className="relative px-5 py-4 rounded-2xl bg-[#101726]/95 border border-white/15 shadow-2xl text-center space-y-3 max-w-xs w-full animate-fade-in">
+            <button
+              type="button"
+              onClick={handleResumeDismiss}
+              title={t.common.close}
+              aria-label={t.common.close}
+              className="absolute top-2.5 right-2.5 w-7 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.15] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-10 h-10 mx-auto rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+              <RotateCcw className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-white">
+              {t.player.resumePromptQuestion(formatResumeTime(resumePromptTime))}
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleResumeContinue}
+                className="flex-1 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-colors shadow-lg shadow-rose-500/25"
+              >
+                {t.player.resumeContinue}
+              </button>
+              <button
+                type="button"
+                onClick={handleResumeStartOver}
+                className="flex-1 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-medium transition-colors"
+              >
+                {t.player.resumeStartOver}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Mensaje de Error y Fallback al Reproductor Externo */}
@@ -627,8 +1362,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
       {/* Contenedor Superior: Título & Estado PiP */}
       <div
-        className={`player-controls-bar absolute top-0 inset-x-0 z-30 p-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between pointer-events-auto transition-opacity duration-300 ${
-          showControls || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        className={`player-controls-bar absolute top-0 inset-x-0 z-30 p-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between pointer-events-none transition-opacity duration-300 ${
+          showControls || !isPlaying ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div className="min-w-0 pr-4">
@@ -696,25 +1431,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
         {/* Fila de Botones y Controles Principales */}
         <div className="flex items-center justify-between gap-2 text-white">
-          {/* Grupo Izquierdo: Anterior, Play/Pause, Siguiente, Atrasar, Adelantar, Volumen, Tiempo */}
+          {/* Grupo Izquierdo: Play/Pause, Anterior/Siguiente, Volumen, Tiempo */}
           <div className="flex items-center gap-1.5 sm:gap-2.5">
-            {onPrevious && (
-              <button
-                type="button"
-                onClick={onPrevious}
-                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
-                title={t.player.previousTitle}
-                aria-label={t.player.previousTitle}
-              >
-                <SkipBack className="w-4 h-4 fill-current" />
-              </button>
-            )}
-
             {/* Botón Play / Pause */}
             <button
               type="button"
               onClick={togglePlay}
-              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all shadow-sm border border-white/5"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition-all shadow-sm border border-white/5"
               title={isPlaying ? t.player.pauseTitle : t.player.playTitle}
             >
               {isPlaying ? (
@@ -724,46 +1447,39 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               )}
             </button>
 
-            {onNext && (
-              <button
-                type="button"
-                onClick={onNext}
-                className="w-8 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all border border-white/5"
-                title={t.player.nextTitle}
-                aria-label={t.player.nextTitle}
-              >
-                <SkipForward className="w-4 h-4 fill-current" />
-              </button>
+            {(onPrevious || onNext) && (
+              <div className="flex items-center rounded-full bg-white/10 border border-white/5 overflow-hidden">
+                {onPrevious && (
+                  <button
+                    type="button"
+                    onClick={onPrevious}
+                    className="w-8 h-9 hover:bg-white/15 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all"
+                    title={t.player.previousTitle}
+                    aria-label={t.player.previousTitle}
+                  >
+                    <SkipBack className="w-4 h-4 fill-current" />
+                  </button>
+                )}
+                {onNext && (
+                  <button
+                    type="button"
+                    onClick={onNext}
+                    className="w-8 h-9 hover:bg-white/15 active:scale-95 text-slate-200 hover:text-white flex items-center justify-center transition-all"
+                    title={t.player.nextTitle}
+                    aria-label={t.player.nextTitle}
+                  >
+                    <SkipForward className="w-4 h-4 fill-current" />
+                  </button>
+                )}
+              </div>
             )}
 
-            {/* Botón Atrasar 10s */}
-            <button
-              type="button"
-              onClick={() => seekRelative(-10)}
-              className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/rew"
-              title={t.player.rewind10Title}
-            >
-              <RotateCcw className="w-4 h-4 transition-transform group-hover/rew:-rotate-45" />
-              <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
-            </button>
-
-            {/* Botón Adelantar 10s */}
-            <button
-              type="button"
-              onClick={() => seekRelative(10)}
-              className="px-2.5 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-slate-200 hover:text-white flex items-center gap-1 transition-all border border-white/5 group/fwd"
-              title={t.player.forward10Title}
-            >
-              <span className="text-[11px] font-mono font-bold tracking-tight">10s</span>
-              <RotateCw className="w-4 h-4 transition-transform group-hover/fwd:rotate-45" />
-            </button>
-
             {/* Control y Barra de Volumen */}
-            <div className="flex items-center gap-1.5 ml-1 sm:ml-2 group/volume relative">
+            <div className="flex items-center gap-1.5 ml-0.5 sm:ml-1 group/volume relative">
               <button
                 type="button"
                 onClick={toggleMute}
-                className="w-8 h-8 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white flex items-center justify-center transition-colors border border-white/5"
                 title={isMuted ? t.player.unmuteTitle : t.player.muteTitle}
               >
                 {isMuted || volume === 0 ? (
@@ -791,51 +1507,77 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             </div>
 
             {/* Tiempo Transcurrido / Total */}
-            <div className="hidden xs:flex items-center text-xs font-mono text-slate-300 ml-1.5 select-none">
+            <div className="flex items-center text-xs font-mono text-slate-300 px-2.5 h-9 rounded-full bg-white/10 border border-white/5 select-none">
               <span className="text-white font-semibold">{formatTime(currentTime)}</span>
-              <span className="mx-1 text-slate-500">/</span>
-              <span className="text-slate-400">{formatTime(duration)}</span>
+              <span className="mx-1 text-slate-400">/</span>
+              <span className="text-slate-300">{formatTime(duration)}</span>
             </div>
           </div>
 
-          {/* Grupo Derecho: Selector de Velocidad, Picture-in-Picture, Pantalla Completa */}
+          {/* Grupo Derecho: Subtítulos CC, Selector de Velocidad, Picture-in-Picture, Pantalla Completa */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Selector de Velocidad */}
-            <div className="relative">
+            {/* Letra sincronizada (audio) */}
+            {isAudio && filePath && (
               <button
                 type="button"
-                onClick={() => setShowSpeedMenu(!showSpeedMenu)}
-                className={`px-2.5 h-8 rounded-lg text-xs font-mono font-semibold flex items-center gap-1 transition-all border ${
-                  playbackRate !== 1
+                onClick={() => {
+                  const next = !showAudioLyrics;
+                  if (next && (isPipActive || document.pictureInPictureElement)) {
+                    document.exitPictureInPicture?.().catch(() => {});
+                    setIsPipActive(false);
+                  }
+                  setShowAudioLyrics(next);
+                }}
+                className={`px-2.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all border ${
+                  showAudioLyrics
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                     : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
                 }`}
-                title={t.player.speedTitle}
+                title={t.player.lyricsTitle}
+                aria-label={t.player.lyricsTitle}
               >
-                <Gauge className="w-3.5 h-3.5" />
-                <span>{playbackRate}x</span>
+                <Mic2 className="w-3.5 h-3.5" />
               </button>
+            )}
+            {/* Botón rápido Subtítulos (CC) */}
+            {!isAudio && availableSubs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedSubLang) {
+                    applySubtitleSelection('');
+                  } else {
+                    applySubtitleSelection(lastSubLangRef.current || availableSubs[0].lang);
+                  }
+                }}
+                className={`px-2.5 h-8 rounded-lg text-xs font-mono font-semibold flex items-center gap-1 transition-all border ${
+                  selectedSubLang
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
+                }`}
+                title={t.player.ccTitle}
+              >
+                <Subtitles className="w-3.5 h-3.5" />
+                <span>CC</span>
+              </button>
+            )}
 
-              {/* Menú de Opciones de Velocidad */}
-              {showSpeedMenu && (
-                <div className="absolute bottom-10 right-0 py-1.5 px-1 bg-[#101726]/95 border border-white/10 rounded-xl shadow-2xl backdrop-blur-xl z-50 flex flex-col gap-0.5 min-w-[90px]">
-                  {SPEED_OPTIONS.map((rate) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      onClick={() => changeSpeed(rate)}
-                      className={`px-3 py-1.5 text-xs text-left rounded-lg transition-colors font-mono ${
-                        playbackRate === rate
-                          ? 'bg-rose-600 text-white font-bold'
-                          : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      {rate === 1 ? t.player.normalSpeed : `${rate}x`}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Menú de Configuración (Subtítulos, Velocidad, Calidad) */}
+            <PlayerSettingsMenu
+              settingsView={settingsView}
+              setSettingsView={setSettingsView}
+              isAudio={isAudio}
+              availableSubs={availableSubs}
+              selectedSubLang={selectedSubLang}
+              onSelectSubtitle={applySubtitleSelection}
+              playbackRate={playbackRate}
+              speedOptions={SPEED_OPTIONS}
+              onChangeSpeed={changeSpeed}
+              videoResolution={videoResolution}
+              subtitleStyle={subtitleStyle}
+              onUpdateSubtitleStyle={updateSubtitleStyle}
+              onResetSubtitleStyle={resetSubtitleStyle}
+            />
 
             {/* Botón Picture-in-Picture */}
             {isPipSupported && (
