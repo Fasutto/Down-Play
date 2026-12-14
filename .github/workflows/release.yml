@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "pnpm"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download bundled yt-dlp and ffmpeg binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "bin/yt-dlp.exe"
+
+          $ffZip = Join-Path $env:TEMP "ffmpeg-win64.zip"
+          $ffExtract = Join-Path $env:TEMP "ffmpeg-win64"
+          if (Test-Path $ffExtract) { Remove-Item -Recurse -Force $ffExtract }
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $ffZip
+          Expand-Archive -Path $ffZip -DestinationPath $ffExtract -Force
+
+          $ffmpegBin = Get-ChildItem -Path $ffExtract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $ffprobeBin = Get-ChildItem -Path $ffExtract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $ffmpegBin -or -not $ffprobeBin) {
+            throw "Failed to locate ffmpeg.exe or ffprobe.exe inside archive."
+          }
+
+          Copy-Item -Path $ffmpegBin -Destination "bin/ffmpeg.exe" -Force
+          Copy-Item -Path $ffprobeBin -Destination "bin/ffprobe.exe" -Force
+          Remove-Item -Force $ffZip
+          Remove-Item -Recurse -Force $ffExtract
+
+          foreach ($exe in @("bin/yt-dlp.exe", "bin/ffmpeg.exe", "bin/ffprobe.exe")) {
+            if (-not (Test-Path $exe)) {
+              throw "Missing required binary: $exe"
+            }
+          }
+
+      - name: Run frontend unit tests
+        run: node --test tests/*.test.ts
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build and publish Tauri release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "Down-Play v__VERSION__"
+          releaseBody: "See CHANGELOG.md for release notes."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

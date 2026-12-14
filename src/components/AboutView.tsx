@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Code2,
   ExternalLink,
@@ -6,13 +6,71 @@ import {
   Layers,
   Atom,
   FileCode2,
-  Palette
+  Palette,
+  RefreshCw,
+  Download,
+  RotateCw,
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
-import { PlatformService } from '../services/platform';
+import { AppUpdateHandle, PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+import { APP_VERSION } from '../utils/appVersion';
 
 export const AboutView: React.FC = () => {
   const { t } = useLanguage();
+  const isDesktop = PlatformService.getPlatform() === 'tauri';
+  const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'installed' | 'error'>('idle');
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateHandle | null>(null);
+  const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const activeUpdateRef = useRef<AppUpdateHandle | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeUpdateRef.current?.close().catch(() => {});
+      activeUpdateRef.current = null;
+    };
+  }, []);
+
+  const handleCheckUpdate = async () => {
+    if (!isDesktop || updateState === 'checking' || updateState === 'downloading') return;
+    setUpdateState('checking');
+    setUpdateError(null);
+    try {
+      activeUpdateRef.current?.close().catch(() => {});
+      activeUpdateRef.current = null;
+      const update = await PlatformService.checkForAppUpdate();
+      if (!update) {
+        setAvailableUpdate(null);
+        setUpdateState('uptodate');
+      } else {
+        activeUpdateRef.current = update;
+        setAvailableUpdate(update);
+        setUpdateState('available');
+      }
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || '';
+      setUpdateError(msg || t.about.updateCheckFailed);
+      setUpdateState('error');
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!availableUpdate || updateState === 'downloading') return;
+    setUpdateState('downloading');
+    setDownloadPercent(0);
+    setUpdateError(null);
+    try {
+      await availableUpdate.downloadAndInstall((pct) => setDownloadPercent(pct));
+      activeUpdateRef.current = null;
+      setUpdateState('installed');
+    } catch (err: any) {
+      const msg = typeof err === 'string' ? err : err?.message || '';
+      setUpdateError(msg || t.about.updateCheckFailed);
+      setUpdateState('error');
+    }
+  };
 
   const technologies = [
     {
@@ -60,7 +118,7 @@ export const AboutView: React.FC = () => {
         </div>
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Down-Play</h1>
-          <p className="text-xs font-mono text-slate-400 mt-1">{t.about.version}</p>
+          <p className="text-xs font-mono text-slate-400 mt-1">{t.about.version(APP_VERSION)}</p>
         </div>
         <p className="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
           {t.about.descriptionPrefix}{' '}
@@ -69,6 +127,69 @@ export const AboutView: React.FC = () => {
           </span>{' '}
           {t.about.descriptionSuffix}
         </p>
+
+        {isDesktop && (
+          <div className="pt-2 flex flex-col items-center gap-2.5">
+            {updateState === 'available' && availableUpdate ? (
+              <div className="flex flex-col items-center gap-2">
+                <p className="text-xs font-medium text-emerald-400">
+                  {t.about.updateAvailable(availableUpdate.version)}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleInstallUpdate}
+                  className="btn-action-primary px-4 py-2 text-xs gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{t.about.installUpdate}</span>
+                </button>
+              </div>
+            ) : updateState === 'downloading' ? (
+              <div className="flex items-center gap-2 text-xs text-sky-400 font-medium">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <span>{t.about.downloadingUpdate(downloadPercent)}</span>
+              </div>
+            ) : updateState === 'installed' ? (
+              <div className="flex flex-col items-center gap-2">
+                <p className="text-xs font-medium text-emerald-400 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{t.about.updateInstalled}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => PlatformService.relaunchApp()}
+                  className="btn-action-primary px-4 py-2 text-xs gap-1.5"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>{t.about.restartNow}</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={updateState === 'checking'}
+                onClick={handleCheckUpdate}
+                className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${updateState === 'checking' ? 'animate-spin' : ''}`} />
+                <span>{updateState === 'checking' ? t.about.checkingUpdates : t.about.checkUpdates}</span>
+              </button>
+            )}
+
+            {updateState === 'uptodate' && (
+              <p className="text-xs text-emerald-400 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{t.about.upToDate}</span>
+              </p>
+            )}
+            {updateState === 'error' && updateError && (
+              <p className="text-xs text-rose-400 flex items-center gap-1.5 max-w-md">
+                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="break-words">{updateError}</span>
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="ws-panel p-6 space-y-4">

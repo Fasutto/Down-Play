@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.0.1"
+version = "1.10.2"
 description = "A Tauri App"
 license = ""
 repository = ""
@@ -25,9 +25,14 @@ tauri = { version = "2.12.5", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-global-shortcut = "2"
 tokio = { version = "1", features = ["process", "io-util", "fs", "sync", "macros", "rt-multi-thread"] }
 regex = "1"
 percent-encoding = "2"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors"] }
 tokio-stream = "0.1"
+trash = "5"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "gzip"] }

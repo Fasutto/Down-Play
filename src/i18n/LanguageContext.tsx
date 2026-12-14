@@ -1,4 +1,4 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { Language } from '../types';
 import { translations, TranslationSchema } from './translations';
 
@@ -19,11 +19,14 @@ export const LanguageProvider: React.FC<{
   onChangeLanguage: (lang: Language) => void;
   children: React.ReactNode;
 }> = ({ language, onChangeLanguage, children }) => {
-  const value: LanguageContextValue = {
-    language,
-    setLanguage: onChangeLanguage,
-    t: translations[language] || translations.es,
-  };
+  const value = useMemo<LanguageContextValue>(
+    () => ({
+      language,
+      setLanguage: onChangeLanguage,
+      t: translations[language] || translations.es,
+    }),
+    [language, onChangeLanguage]
+  );
 
   return (
     <LanguageContext.Provider value={value}>

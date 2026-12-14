@@ -36,10 +36,35 @@
   color: #0f172a;
 }
 
+.light-theme .hover\:text-white:hover,
+.light-theme .hover\:text-slate-200:hover {
+  color: #0f172a;
+}
+
+.light-theme .hover\:bg-white\/\[0\.04\]:hover,
+.light-theme .hover\:bg-white\/\[0\.06\]:hover,
+.light-theme .hover\:bg-white\/\[0\.07\]:hover,
+.light-theme .hover\:bg-white\/\[0\.08\]:hover {
+  background-color: rgba(15, 23, 42, 0.08);
+}
+
+.light-theme .hover\:bg-white\/\[0\.1\]:hover,
+.light-theme .hover\:bg-white\/\[0\.12\]:hover,
+.light-theme .hover\:bg-white\/10:hover {
+  background-color: rgba(15, 23, 42, 0.12);
+}
+
 .light-theme .btn-action-primary,
 .light-theme .bg-rose-500,
+.light-theme .bg-rose-500:hover,
+.light-theme .hover\:bg-rose-600:hover,
 .light-theme .bg-rose-500 .text-white,
-.light-theme .from-rose-500 {
+.light-theme .from-rose-500,
+.light-theme .from-rose-500:hover,
+.light-theme .dark-surface .text-white,
+.light-theme .dark-surface .text-slate-200,
+.light-theme .dark-surface .text-slate-300,
+.light-theme .dark-surface .hover\:text-white:hover {
   color: #ffffff !important;
 }
 

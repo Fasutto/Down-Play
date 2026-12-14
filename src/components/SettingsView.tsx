@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages } from 'lucide-react';
-import { AppSettings, Language, PlatformType, ThemeMode } from '../types';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2 } from 'lucide-react';
+import { AppSettings, CookiesBrowser, Language, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
 import { PlatformService } from '../services/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
 import { ResolvedTheme } from '../utils/theme';
@@ -13,7 +13,6 @@ interface SettingsViewProps {
   resolvedTheme: ResolvedTheme;
   onToggleTheme: () => void;
   onSave: (newSettings: AppSettings) => void;
-  platform: PlatformType;
   onShowToast: (message: string, type: 'success' | 'error') => void;
   onEngineUpdated?: () => void;
 }
@@ -47,6 +46,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const downloadPath = settings.downloadPath || '';
   const concurrent = settings.maxConcurrentDownloads ?? 5;
   const embedMetadata = settings.embedMetadata ?? true;
+  const resumePlayback: ResumePlaybackMode = settings.resumePlayback ?? 'non-music';
+  const sponsorBlock: SponsorBlockMode = settings.sponsorBlock ?? 'off';
+  const cookiesBrowser: CookiesBrowser = settings.cookiesBrowser ?? 'none';
+  const cookiesFile: string = settings.cookiesFile ?? '';
+
+  const [clearingLogins, setClearingLogins] = useState(false);
+  const [loginsCleared, setLoginsCleared] = useState(false);
 
   const savePatch = (patch: Partial<AppSettings>) => {
     onSave({
@@ -249,6 +255,168 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-4 h-4 accent-rose-500"
             />
           </label>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            <div>
+              <div className="text-xs font-semibold">{t.settings.sponsorBlockTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.sponsorBlockSubtitle}</div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 self-start sm:self-auto flex-shrink-0">
+            {([
+              { id: 'off', label: t.settings.sponsorBlockOff },
+              { id: 'sponsor', label: t.settings.sponsorBlockSponsor },
+              { id: 'music', label: t.settings.sponsorBlockMusic },
+              { id: 'all', label: t.settings.sponsorBlockAll }
+            ] as { id: SponsorBlockMode; label: string }[]).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => savePatch({ sponsorBlock: opt.id })}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  sponsorBlock === opt.id
+                    ? 'bg-rose-500 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Cookie className="w-4 h-4 text-amber-400 flex-shrink-0" />
+            <div>
+              <div className="text-xs font-semibold">{t.settings.cookiesBrowserTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.cookiesBrowserSubtitle}</div>
+            </div>
+          </div>
+          <select
+            value={cookiesBrowser}
+            onChange={(e) => savePatch({ cookiesBrowser: e.target.value as CookiesBrowser })}
+            className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60 self-start sm:self-auto flex-shrink-0"
+          >
+            <option value="none" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserNone}</option>
+            <option value="chrome" className="bg-[#12141c] text-white">Chrome</option>
+            <option value="edge" className="bg-[#12141c] text-white">Edge</option>
+            <option value="firefox" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserFirefoxRecommended}</option>
+            <option value="brave" className="bg-[#12141c] text-white">Brave</option>
+            <option value="opera" className="bg-[#12141c] text-white">Opera</option>
+          </select>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+          <div className="flex items-start gap-2.5">
+            <Cookie className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <div className="text-xs font-semibold">{t.settings.cookiesFileTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.cookiesFileSubtitle}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={cookiesFile}
+              onChange={(e) => savePatch({ cookiesFile: e.target.value })}
+              placeholder={t.settings.cookiesFilePlaceholder}
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const picked = await PlatformService.pickCookiesFile(t.settings.cookiesFileTitle);
+                if (picked) savePatch({ cookiesFile: picked });
+              }}
+              className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium whitespace-nowrap transition-colors"
+            >
+              {t.settings.cookiesFilePickBtn}
+            </button>
+            {cookiesFile && (
+              <button
+                type="button"
+                onClick={() => savePatch({ cookiesFile: '' })}
+                title={t.common.close}
+                aria-label={t.common.close}
+                className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {PlatformService.getPlatform() === 'tauri' && (
+          <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold">{t.settings.clearWebviewLoginsTitle}</div>
+              <div className="text-[11px] text-slate-400">{t.settings.clearWebviewLoginsSubtitle}</div>
+            </div>
+            <button
+              type="button"
+              disabled={clearingLogins}
+              onClick={async () => {
+                setClearingLogins(true);
+                setLoginsCleared(false);
+                try {
+                  await PlatformService.clearWebviewLogins();
+                  setLoginsCleared(true);
+                  setTimeout(() => setLoginsCleared(false), 3000);
+                } finally {
+                  setClearingLogins(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/35 text-xs font-medium text-slate-200 hover:text-rose-200 flex items-center gap-1.5 self-start sm:self-auto flex-shrink-0 transition-colors disabled:opacity-50"
+            >
+              {loginsCleared ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-emerald-300">{t.settings.clearWebviewLoginsDone}</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                  <span>{t.settings.clearWebviewLoginsBtn}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Reproducción */}
+      <div className="ws-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <PlayCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+          <div>
+            <div className="text-sm font-semibold">{t.settings.resumePlaybackTitle}</div>
+            <div className="text-xs text-slate-400">{t.settings.resumePlaybackSubtitle}</div>
+          </div>
+        </div>
+
+        <div className="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 self-start sm:self-auto flex-shrink-0">
+          {([
+            { id: 'off', label: t.settings.resumeOff },
+            { id: 'non-music', label: t.settings.resumeNonMusic },
+            { id: 'on', label: t.settings.resumeOn }
+          ] as { id: ResumePlaybackMode; label: string }[]).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => savePatch({ resumePlayback: opt.id })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                resumePlayback === opt.id
+                  ? 'bg-rose-500 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 

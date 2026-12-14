@@ -3,11 +3,11 @@ import { Gauge, Languages, Minus, Square, X } from 'lucide-react';
 import { PlatformType } from '../types';
 import { PlatformService } from '../services/platform';
 import { useLanguage } from '../i18n/LanguageContext';
+import { APP_VERSION } from '../utils/appVersion';
 
 interface TopNavbarProps {
   platform: PlatformType;
   globalSpeed?: string;
-  connections?: number;
 }
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({
@@ -17,7 +17,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const { language, setLanguage, t } = useLanguage();
 
   return (
-    <div 
+    <div
       data-tauri-drag-region
       className="w-full flex-shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] backdrop-blur-md select-none"
       style={{
@@ -37,12 +37,12 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             />
             <div className="flex items-baseline gap-1.5">
               <span className="text-sm font-bold tracking-tight">Down-Play</span>
-              <span className="text-[11px] text-slate-400 font-mono">v1.0.1</span>
+              <span className="text-[11px] text-slate-400 font-mono">v{APP_VERSION}</span>
             </div>
           </div>
 
           {/* Speed Indicator */}
-          <div 
+          <div
             className="speed-pill flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono shadow-sm"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
@@ -52,7 +52,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
         </div>
 
         {/* Right: Quick Language Toggle + Custom Windows-Style Window Controls */}
-        <div 
+        <div
           className="flex items-center gap-1"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >

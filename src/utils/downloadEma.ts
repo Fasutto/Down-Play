@@ -149,7 +149,7 @@ function estimateTaskBytesFromHistory(
 
 export interface QueueTaskSnapshot {
   id?: string;
-  status?: 'pending' | 'downloading' | 'completed' | 'error' | 'cancelled';
+  status?: 'pending' | 'downloading' | 'paused' | 'completed' | 'error' | 'cancelled';
   stage?: 'downloading' | 'merging';
   format?: 'video' | 'audio';
   duration?: number;

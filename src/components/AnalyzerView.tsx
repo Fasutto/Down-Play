@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import {
   Link2,
   Clipboard,
@@ -13,26 +13,30 @@ import {
   Play,
   AlertCircle,
   Check,
-  RotateCcw
+  RotateCcw,
+  Scissors,
+  ListTree,
+  Layers,
+  ListMusic
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../types';
 import { PlatformService } from '../services/platform';
 import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
+import { formatDuration, formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange';
+import { extractBatchUrls } from '../utils/batchUrls';
+import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
 import { useLanguage } from '../i18n/LanguageContext';
+import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../constants/app';
+
+const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
+import { SubtitlePicker } from './SubtitlePicker';
 import { TitleTooltip } from './TitleTooltip';
 
-function formatDuration(seconds: number): string {
-  if (!seconds || isNaN(seconds)) return '0:00';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  if (h > 0) {
-    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  }
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
+const PlaylistImportModal = React.lazy(() =>
+  import('./PlaylistImportModal').then((m) => ({ default: m.PlaylistImportModal }))
+);
 
 interface AnalyzerViewProps {
   metadata: VideoMetadata | null;
@@ -49,15 +53,29 @@ interface AnalyzerViewProps {
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
+    clipStart?: number;
+    clipEnd?: number;
+    splitChapters?: boolean;
+    subtitleLang?: string;
+    outputSubdir?: string;
   }) => void;
   onAddPlaylistDownloads: (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
     codec: VideoCodec;
+    subtitleLang?: string;
     outputSubdir: string;
   }) => void;
+  onAddBatchDownloads?: (options: {
+    urls: string[];
+    format: DownloadFormat;
+    quality: VideoQuality;
+    codec: VideoCodec;
+  }) => void;
+  cookiesBrowser?: string;
+  cookiesFile?: string;
   downloadPath: string;
   onUpdatePath: (path: string) => void;
   format: DownloadFormat | null;
@@ -77,6 +95,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   onSearch,
   onAddDownload,
   onAddPlaylistDownloads,
+  onAddBatchDownloads,
+  cookiesBrowser,
+  cookiesFile,
   downloadPath,
   onUpdatePath,
   format,
@@ -94,14 +115,28 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
+  const [trimEnabled, setTrimEnabled] = useState(false);
+  const [clipStartInput, setClipStartInput] = useState('0:00');
+  const [clipEndInput, setClipEndInput] = useState('0:00');
+  const [trimError, setTrimError] = useState<string | null>(null);
+  const [splitChapters, setSplitChapters] = useState(false);
+  const [selectedSubLangs, setSelectedSubLangs] = useState<string[]>([]);
+  const [playlistSubMode, setPlaylistSubMode] = useState<'none' | 'all' | 'custom'>('none');
+  const [playlistSubLangs, setPlaylistSubLangs] = useState<string[]>([]);
+  const [batchUrls, setBatchUrls] = useState<string[]>([]);
+  const [isDragOverBatch, setIsDragOverBatch] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importInitialUrl, setImportInitialUrl] = useState('');
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
   const playlistEntries = metadata?.entries || [];
+  const chapters = metadata?.chapters || [];
+  const availableSubtitles = metadata?.availableSubtitles || [];
 
   const codecOptions: { value: VideoCodec; label: string }[] = [
-    { value: 'H264', label: t.analyzer.codecH264 },
     { value: 'VP9', label: t.analyzer.codecVp9 },
+    { value: 'H264', label: t.analyzer.codecH264 },
     { value: 'AV1', label: t.analyzer.codecAv1 }
   ];
 
@@ -114,12 +149,19 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   );
 
   useEffect(() => {
-    if (isPlaylist) {
-      setSelectedIdx(new Set(playlistEntries.map((_, i) => i)));
+    if (metadata && isPlaylist) {
+      const cached = playlistSelectionCache.get(metadata);
+      if (cached) {
+        setSelectedIdx(new Set(cached));
+      } else {
+        const initial = new Set(playlistEntries.map((_, i) => i));
+        playlistSelectionCache.set(metadata, initial);
+        setSelectedIdx(initial);
+      }
     } else {
       setSelectedIdx(new Set());
     }
-  }, [metadata?.id, isPlaylist, playlistEntries.length]);
+  }, [metadata, isPlaylist, playlistEntries.length]);
 
   useEffect(() => {
     if (currentUrl) setInputUrl(currentUrl);
@@ -127,7 +169,15 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   useEffect(() => {
     setIsPlayingPreview(false);
-  }, [metadata?.id]);
+    setTrimEnabled(false);
+    setTrimError(null);
+    setSplitChapters(false);
+    setSelectedSubLangs([]);
+    setPlaylistSubMode('none');
+    setPlaylistSubLangs([]);
+    setClipStartInput('0:00');
+    setClipEndInput(formatSecondsToTimestamp(metadata?.duration || 0));
+  }, [metadata?.id, metadata?.duration]);
 
   useEffect(() => {
     if (quality !== null) {
@@ -176,6 +226,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       return;
     }
     setValidationError(null);
+    if (detectExternalPlaylistSource(trimmed)) {
+      setImportInitialUrl(trimmed);
+      setShowImportModal(true);
+      return;
+    }
     onSearch(trimmed);
   };
 
@@ -184,16 +239,73 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       const text = await navigator.clipboard.readText();
       const trimmed = text?.trim();
       if (trimmed) {
+        const multi = extractBatchUrls(trimmed);
+        if (multi.length > 1) {
+          setBatchUrls(multi);
+          setValidationError(null);
+          setCopiedRecently(true);
+          setTimeout(() => setCopiedRecently(false), 1500);
+          return;
+        }
         setInputUrl(trimmed);
         setValidationError(null);
         setCopiedRecently(true);
         setTimeout(() => setCopiedRecently(false), 1500);
+        if (detectExternalPlaylistSource(trimmed)) {
+          setImportInitialUrl(trimmed);
+          setShowImportModal(true);
+          return;
+        }
         if (/^https?:\/\//i.test(trimmed)) {
           onSearch(trimmed);
         }
       }
     } catch {
       // Clipboard permission denied
+    }
+  };
+
+  const handleBatchTextInput = (raw: string) => {
+    const urls = extractBatchUrls(raw);
+    if (urls.length > 1) {
+      setBatchUrls(urls);
+      setValidationError(null);
+    } else if (urls.length === 1) {
+      setBatchUrls([]);
+      setInputUrl(urls[0]);
+      setValidationError(null);
+      onSearch(urls[0]);
+    }
+  };
+
+  const handleContainerDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!isDragOverBatch) setIsDragOverBatch(true);
+  };
+
+  const handleContainerDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget === e.target) {
+      setIsDragOverBatch(false);
+    }
+  };
+
+  const handleContainerDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOverBatch(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    const txtFile = files.find((f) => f.name.toLowerCase().endsWith('.txt') || f.type.startsWith('text/'));
+    if (txtFile) {
+      try {
+        const content = await txtFile.text();
+        handleBatchTextInput(content);
+      } catch {
+        // ignore read error
+      }
+      return;
+    }
+    const droppedText = e.dataTransfer.getData('text');
+    if (droppedText) {
+      handleBatchTextInput(droppedText);
     }
   };
 
@@ -217,29 +329,68 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       });
       if (selectedEntries.length === 0) return;
       const subdir = sanitizeFolderName(customTitle.trim() || metadata.title);
+      const playlistSubLang =
+        (format || 'video') === 'video'
+          ? playlistSubMode === 'all'
+            ? 'all'
+            : playlistSubLangs.length > 0
+              ? playlistSubLangs.join(',')
+              : undefined
+          : undefined;
       onAddPlaylistDownloads({
         entries: selectedEntries,
         format: format || 'video',
         quality: chosenQuality,
         qualityLabel,
-        codec: codec || 'H264',
+        codec: codec || DEFAULT_VIDEO_CODEC,
+        subtitleLang: playlistSubLang,
         outputSubdir: subdir
       });
       return;
     }
 
     const trimmedCustom = customTitle.trim();
+    let clipStart: number | undefined;
+    let clipEnd: number | undefined;
+    if (trimEnabled && !splitChapters) {
+      const check = validateClipRange(clipStartInput, clipEndInput, metadata.duration);
+      if (!check.valid) {
+        setTrimError(t.analyzer.trimInvalidError);
+        return;
+      }
+      clipStart = check.startSec;
+      clipEnd = check.endSec;
+    }
+    setTrimError(null);
+
+    const chapterSubdir =
+      splitChapters && chapters.length > 1
+        ? sanitizeFolderName(trimmedCustom || metadata.title)
+        : undefined;
+
     onAddDownload({
       url: currentUrl || inputUrl.trim(),
       title: trimmedCustom || metadata.title,
       customTitle: trimmedCustom && trimmedCustom !== metadata.title ? trimmedCustom : undefined,
       thumbnail: metadata.thumbnail,
-      duration: metadata.duration,
+      duration: clipStart !== undefined && clipEnd !== undefined ? clipEnd - clipStart : metadata.duration,
       format: format || 'video',
       quality: chosenQuality,
       qualityLabel,
-      codec: codec || 'H264'
+      codec: codec || DEFAULT_VIDEO_CODEC,
+      clipStart,
+      clipEnd,
+      splitChapters: splitChapters && chapters.length > 1 ? true : undefined,
+      subtitleLang: (format || 'video') === 'video' && selectedSubLangs.length > 0 ? selectedSubLangs.join(',') : undefined,
+      outputSubdir: chapterSubdir
     });
+  };
+
+  const updatePlaylistSelection = (next: Set<number>) => {
+    if (metadata) {
+      playlistSelectionCache.set(metadata, next);
+    }
+    setSelectedIdx(next);
   };
 
   const togglePlaylistEntry = (idx: number) => {
@@ -250,6 +401,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       } else {
         next.add(idx);
       }
+      if (metadata) {
+        playlistSelectionCache.set(metadata, next);
+      }
       return next;
     });
   };
@@ -258,9 +412,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   const toggleSelectAllPlaylist = () => {
     if (allPlaylistSelected) {
-      setSelectedIdx(new Set());
+      updatePlaylistSelection(new Set());
     } else {
-      setSelectedIdx(new Set(playlistEntries.map((_, i) => i)));
+      updatePlaylistSelection(new Set(playlistEntries.map((_, i) => i)));
     }
   };
 
@@ -268,7 +422,14 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const activeQuality = quality || 'best';
 
   return (
-    <div className="max-w-4xl mx-auto py-4 px-2 space-y-5">
+    <div
+      onDragOver={handleContainerDragOver}
+      onDragLeave={handleContainerDragLeave}
+      onDrop={handleContainerDrop}
+      className={`max-w-4xl mx-auto py-4 px-2 space-y-5 rounded-2xl transition-colors ${
+        isDragOverBatch ? 'ring-2 ring-rose-500/60 bg-rose-500/[0.03]' : ''
+      }`}
+    >
       {/* Barra de búsqueda */}
       <form onSubmit={handleSearchSubmit} className="ws-panel p-4 space-y-2">
         <div className="flex flex-col sm:flex-row gap-2.5">
@@ -282,11 +443,25 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 if (validationError) setValidationError(null);
               }}
               onPaste={(e) => {
-                const pasted = e.clipboardData.getData('text')?.trim();
+                const rawClip = e.clipboardData.getData('text');
+                const multi = extractBatchUrls(rawClip);
+                if (multi.length > 1) {
+                  e.preventDefault();
+                  setBatchUrls(multi);
+                  setValidationError(null);
+                  return;
+                }
+                const pasted = rawClip?.trim();
                 if (pasted && /^https?:\/\//i.test(pasted)) {
                   e.preventDefault();
+                  setBatchUrls([]);
                   setInputUrl(pasted);
                   setValidationError(null);
+                  if (detectExternalPlaylistSource(pasted)) {
+                    setImportInitialUrl(pasted);
+                    setShowImportModal(true);
+                    return;
+                  }
                   onSearch(pasted);
                 }
               }}
@@ -339,6 +514,19 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               </>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportInitialUrl('');
+              setShowImportModal(true);
+            }}
+            className="px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors flex-shrink-0"
+            title={t.analyzer.importPlaylistButton}
+          >
+            <ListMusic className="w-4 h-4 text-rose-400" />
+            <span>{t.analyzer.importPlaylistButton}</span>
+          </button>
         </div>
 
         {validationError && (
@@ -349,8 +537,91 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         )}
       </form>
 
+      {/* Banner de lote de enlaces detectados */}
+      {batchUrls.length > 0 && (
+        <div className="ws-panel p-4 space-y-3 border border-rose-500/30 animate-slide-up">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Layers className="w-4 h-4 text-rose-400" />
+              <span>{t.analyzer.batchDetectedTitle(batchUrls.length)}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onFormatChange('video')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  activeFormat === 'video'
+                    ? 'bg-rose-500 text-white border-rose-500'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-300'
+                }`}
+              >
+                {t.analyzer.videoMp4}
+              </button>
+              <button
+                type="button"
+                onClick={() => onFormatChange('audio')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  activeFormat === 'audio'
+                    ? 'bg-sky-500 text-white border-sky-500'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-300'
+                }`}
+              >
+                {t.analyzer.audioMp3}
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+            {batchUrls.map((urlItem, idx) => (
+              <div
+                key={`${urlItem}_${idx}`}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.05] text-xs"
+              >
+                <span className="truncate font-mono text-slate-300">{urlItem}</span>
+                <button
+                  type="button"
+                  onClick={() => setBatchUrls((prev) => prev.filter((_, i) => i !== idx))}
+                  className="p-0.5 rounded text-slate-400 hover:text-white transition-colors flex-shrink-0"
+                  aria-label={t.common.close}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setBatchUrls([])}
+              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
+            >
+              {t.analyzer.batchClear}
+            </button>
+            {onAddBatchDownloads && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddBatchDownloads({
+                    urls: batchUrls,
+                    format: activeFormat,
+                    quality: activeQuality,
+                    codec: codec || DEFAULT_VIDEO_CODEC
+                  });
+                  setBatchUrls([]);
+                }}
+                className="btn-action-primary px-4 py-1.5 text-xs gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.analyzer.batchQueueAll(batchUrls.length)}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Estado vacío */}
-      {!metadata && !isLoading && (
+      {!metadata && !isLoading && batchUrls.length === 0 && (
         <div className="ws-panel p-12 text-center space-y-3">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center">
             <Download className="w-6 h-6 text-rose-400" />
@@ -359,6 +630,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
             {t.analyzer.emptyDescription}
           </p>
+          <p className="text-[11px] text-slate-500">{t.analyzer.batchDropHint}</p>
         </div>
       )}
 
@@ -378,7 +650,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <div className="relative aspect-video rounded-xl overflow-hidden bg-black/40 border border-white/[0.06] group">
               {!isPlaylist && isPlayingPreview && metadata.id ? (
                 <iframe
-                  src={`https://www.youtube.com/embed/${metadata.id}?autoplay=1`}
+                  src={buildYouTubeEmbedUrl(metadata.id)}
                   title={metadata.title}
                   className="w-full h-full"
                   allow="autoplay; encrypted-media"
@@ -492,7 +764,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     {selectedIdx.size > 0 && (
                       <button
                         type="button"
-                        onClick={() => setSelectedIdx(new Set())}
+                        onClick={() => updatePlaylistSelection(new Set())}
                         className="text-rose-400 hover:text-rose-300 font-medium transition-colors"
                       >
                         {t.analyzer.playlistDeselectAll}
@@ -618,6 +890,121 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 </div>
               )}
 
+              {/* Subtítulos para playlist de video */}
+              {isPlaylist && activeFormat === 'video' && (
+                <SubtitlePicker
+                  mode="playlist"
+                  subMode={playlistSubMode}
+                  selectedLangs={playlistSubLangs}
+                  onChange={(nextMode, nextLangs) => {
+                    setPlaylistSubMode(nextMode);
+                    setPlaylistSubLangs(nextLangs);
+                  }}
+                />
+              )}
+
+              {/* Subtítulos (múltiple selección para video individual) */}
+              {!isPlaylist && activeFormat === 'video' && (
+                <SubtitlePicker
+                  mode="single"
+                  availableSubtitles={availableSubtitles}
+                  selectedLangs={selectedSubLangs}
+                  onChange={setSelectedSubLangs}
+                />
+              )}
+
+              {/* Recorte / Capítulos (solo videos individuales) */}
+              {!isPlaylist && (
+                <div className="space-y-2.5">
+                  <div className="ws-panel-subtle p-3 space-y-2.5">
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="flex items-center gap-2 text-xs font-medium">
+                        <Scissors className="w-3.5 h-3.5 text-rose-400" />
+                        <span>{t.analyzer.trimClipToggle}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={trimEnabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setTrimEnabled(checked);
+                          setTrimError(null);
+                          if (checked) setSplitChapters(false);
+                        }}
+                        className="w-4 h-4 accent-rose-500"
+                      />
+                    </label>
+                    {trimEnabled && (
+                      <div className="space-y-2 pt-1">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-slate-400">{t.analyzer.trimStartLabel}</label>
+                            <input
+                              type="text"
+                              value={clipStartInput}
+                              onChange={(e) => {
+                                setClipStartInput(e.target.value);
+                                setTrimError(null);
+                              }}
+                              placeholder="0:00"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-slate-400">{t.analyzer.trimEndLabel}</label>
+                            <input
+                              type="text"
+                              value={clipEndInput}
+                              onChange={(e) => {
+                                setClipEndInput(e.target.value);
+                                setTrimError(null);
+                              }}
+                              placeholder={formatSecondsToTimestamp(metadata.duration)}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+                            />
+                          </div>
+                        </div>
+                        {trimError && (
+                          <div className="text-[11px] text-rose-400 flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3 flex-shrink-0" />
+                            <span>{trimError}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {chapters.length > 1 && (
+                    <label className="ws-panel-subtle p-3 flex items-center justify-between gap-2 cursor-pointer">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <ListTree className="w-3.5 h-3.5 text-sky-400 flex-shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium">
+                            {t.analyzer.splitChaptersLabel(chapters.length)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {t.analyzer.splitChaptersHint}
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={splitChapters}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSplitChapters(checked);
+                          if (checked) {
+                            setTrimEnabled(false);
+                            setTrimError(null);
+                          }
+                        }}
+                        className="w-4 h-4 accent-rose-500 flex-shrink-0"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+
               {/* Carpeta de destino */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-300">{t.analyzer.saveTo}</label>
@@ -652,6 +1039,25 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {showImportModal && (
+        <Suspense fallback={null}>
+          <PlaylistImportModal
+            isOpen={showImportModal}
+            initialUrl={importInitialUrl}
+            downloadPath={downloadPath}
+            cookiesBrowser={cookiesBrowser}
+            cookiesFile={cookiesFile}
+            defaultQuality={activeQuality}
+            defaultCodec={codec || DEFAULT_VIDEO_CODEC}
+            onClose={() => {
+              setShowImportModal(false);
+              setImportInitialUrl('');
+            }}
+            onConfirmDownload={(opts) => onAddPlaylistDownloads(opts)}
+          />
+        </Suspense>
       )}
     </div>
   );
