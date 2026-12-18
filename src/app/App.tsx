@@ -26,7 +26,7 @@ import { extractRawErrorMessage } from '../features/playlist-import/domain/impor
 import { LanguageProvider } from './providers/LanguageContext';
 import { translations } from '../shared/i18n/translations';
 import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from '../shared/lib/theme';
-import { formatPlaylistTrackTitle, joinDownloadPath } from '../features/analyzer/domain/playlist';
+import { joinDownloadPath } from '../features/analyzer/domain/playlist';
 import { deriveFallbackTitleFromUrl } from '../features/analyzer/domain/batchUrls';
 import { movePendingTaskStep, movePendingTaskToTop } from '../features/queue/domain/queueOrder';
 import {
@@ -367,7 +367,7 @@ export const App: React.FC = () => {
                 speed: undefined,
                 eta: undefined,
                 filePath,
-                title: savedName || t.title
+                title: t.title.trim() ? t.title : (savedName || t.title)
               }
             : t
         )
@@ -614,19 +614,17 @@ export const App: React.FC = () => {
   }) => {
     if (options.entries.length === 0) return;
     const baseTime = Date.now();
-    const totalCount = options.playlistTotal ?? options.entries.length;
     const newTasks: DownloadTask[] = options.entries.map((entry, idx) => {
       const entryFormat = entry.format ?? options.format;
       const trackNumber = entry.playlistIndex ?? (idx + 1);
-      const orderedTitle = formatPlaylistTrackTitle(trackNumber, totalCount, entry.title);
       return {
         id: `${baseTime}_${idx}_${Math.random().toString(36).slice(2, 9)}`,
         url: entry.url,
-        title: orderedTitle,
-        customTitle: orderedTitle,
+        title: entry.title,
         thumbnail: entry.thumbnail || '',
         duration: entry.duration,
         channel: entry.channel,
+        playlistIndex: trackNumber,
         format: entryFormat,
         quality: entryFormat === 'audio' ? 'best' : options.quality,
         qualityLabel: entryFormat === 'audio' ? undefined : options.qualityLabel,

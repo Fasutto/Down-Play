@@ -97,6 +97,7 @@ export interface LibraryScanItem {
   createdAt: number;
   folderName?: string | null;
   artist?: string | null;
+  playlistIndex?: number | null;
 }
 
 import { DEFAULT_SERVER_URL, DEFAULT_VIDEO_CODEC } from '../../shared/constants/app';
@@ -354,6 +355,7 @@ export class PlatformService {
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
           title: task.title,
+          playlistIndex: task.playlistIndex,
           sponsorBlock: settings?.sponsorBlock,
           cookiesBrowser: settings?.cookiesBrowser,
           cookiesFile: settings?.cookiesFile,
@@ -386,6 +388,7 @@ export class PlatformService {
           embedMetadata: settings?.embedMetadata,
           customTitle: task.customTitle,
           title: task.title,
+          playlistIndex: task.playlistIndex,
           sponsorBlock: settings?.sponsorBlock,
           cookiesBrowser: settings?.cookiesBrowser,
           cookiesFile: settings?.cookiesFile,
@@ -514,6 +517,35 @@ export class PlatformService {
     if (!res.ok) {
       const msg = await res.text().catch(() => '');
       throw new Error(msg || `HTTP ${res.status}`);
+    }
+  }
+
+  public static async getPlaylistOrderJson(dirPath: string): Promise<string> {
+    if (isTauri()) {
+      return await invoke<string>('get_playlist_order_json', { dirPath });
+    }
+    const res = await fetch(`/api/playlist-order?dirPath=${encodeURIComponent(dirPath)}`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    return typeof data?.json === 'string' ? data.json : '{\n}\n';
+  }
+
+  public static async savePlaylistOrderJson(dirPath: string, json: string): Promise<void> {
+    if (isTauri()) {
+      await invoke('save_playlist_order_json', { dirPath, json });
+      return;
+    }
+    const res = await fetch('/api/playlist-order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dirPath, json })
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || `HTTP ${res.status}`);
     }
   }
 

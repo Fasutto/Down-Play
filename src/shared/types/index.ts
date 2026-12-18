@@ -78,6 +78,7 @@ export interface DownloadTask {
   filePath?: string;
   error?: string;
   channel?: string;
+  playlistIndex?: number;
   createdAt: number;
 }
 

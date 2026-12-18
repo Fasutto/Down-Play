@@ -4,6 +4,26 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.10.4]` — `chang_dev` Branch
+
+### Added
+- **Hidden `.downplay-order.json` playlist order manifest**:
+  - Replaced numeric filename prefixes (`01 - ...`) with a per-folder `.downplay-order.json` manifest (`record_playlist_order_entry` / `load_playlist_order_map` in `downloader.rs`), wired into `tauri.rs`, `server.rs`, `devApiMiddleware.ts`, `App.tsx`, and `DownloadTask.playlistIndex`.
+  - Added a dedicated **Imported order** / **Orden importado** (`playlist`) sort mode in `librarySort.ts` and `LibraryView.tsx` (including **Single downloads** when a manifest exists), while keeping `newest`/`oldest` strictly date-sorted.
+- **Visual playlist order editor (`PlaylistOrderModal.tsx`)**: Added an **Edit order** modal inside playlist folders (including **Single downloads**) with pointer-event drag-and-drop, move up/down buttons, clickable position numbers, A–Z sort, reverse, and a **JSON** tab; saving writes `.downplay-order.json` atomically via `get_playlist_order_json` / `save_playlist_order_json` (Tauri) and `/api/playlist-order` (dev server), switches the sort selector to **Imported order**, and rescans the library.
+- **Library search clear button**: Added an `X` button inside the library search bar (`LibraryView.tsx`) to clear the query.
+
+### Changed
+- **Playlist import modal persistence**: Kept `PlaylistImportModal` mounted across closes in `AnalyzerView.tsx` and persisted its draft state (including file/text textarea, URL input, loaded playlist, and matches) across closes and tab switches; state now resets only after starting a download or after 5 minutes closed.
+- **Native-script lyrics preference**: Updated LRCLIB scoring (`lyrics.rs`, `devApiMiddleware.ts`) to prefer Hangul/Kana/CJK native-script lyrics over romanized ones and avoid short-circuiting `/api/get` when it returns Latin-only lyrics.
+
+### Fixed
+- **Stale temp media artifacts & task titles**: Added `is_temp_media_file` and `cleanup_stale_temp_artifacts` (`downloader.rs`, `server.rs`, `tauri.rs`) to filter out intermediate/temp files during library scans and clean up stale artifacts; preserved non-empty task titles on completion in `App.tsx`.
+- **Bilingual duplicate detection**: Added mixed CJK/Hangul/Kana + Latin title variant extraction in `importDuplicates.ts` so bilingual local filenames match their imported titles.
+- **Modal backdrop close on text selection**: Required both `mousedown` and `click` on the backdrop (`PlaylistImportModal.tsx`, `PlaylistOrderModal.tsx`) so dragging a selection outside the modal does not close it.
+
+---
+
 ## `[1.10.3]` — `chang_dev` Branch
 
 ### Changed

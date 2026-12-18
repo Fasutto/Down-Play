@@ -1,13 +1,14 @@
-export type LibrarySortMode = 'newest' | 'oldest' | 'name' | 'size';
+export type LibrarySortMode = 'playlist' | 'newest' | 'oldest' | 'name' | 'size';
 
 export const LIBRARY_SORT_STORAGE_KEY = 'downplay.library.sort';
 
-const VALID_SORT_MODES = new Set<LibrarySortMode>(['newest', 'oldest', 'name', 'size']);
+const VALID_SORT_MODES = new Set<LibrarySortMode>(['playlist', 'newest', 'oldest', 'name', 'size']);
 
 export interface SortableLibraryItem {
   title: string;
   createdAt: number;
   totalBytes?: number;
+  playlistIndex?: number;
 }
 
 export interface SortablePlaylistGroup<T extends SortableLibraryItem = SortableLibraryItem> {
@@ -71,32 +72,24 @@ export function sortLibraryItems<T extends SortableLibraryItem>(
   return copy;
 }
 
-const TRACK_NUMBER_PREFIX_RE = /^(\d{1,4})\s*[-._)]\s*/;
-
-export function extractTrackNumberPrefix(title: string): number | null {
-  const match = TRACK_NUMBER_PREFIX_RE.exec(title.trim());
-  if (!match) return null;
-  const parsed = Number.parseInt(match[1], 10);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 function sortPlaylistFolderItems<T extends SortableLibraryItem>(
   items: readonly T[],
   mode: LibrarySortMode,
 ): T[] {
-  if (mode === 'newest' && items.length >= 2) {
-    const numberedCount = items.reduce(
-      (acc, item) => acc + (extractTrackNumberPrefix(item.title) !== null ? 1 : 0),
+  if (mode === 'playlist' && items.length >= 2) {
+    const indexedCount = items.reduce(
+      (acc, item) => acc + (typeof item.playlistIndex === 'number' ? 1 : 0),
       0,
     );
-    if (numberedCount * 2 >= items.length) {
+    if (indexedCount > 0) {
       return [...items].sort((a, b) => {
-        const na = extractTrackNumberPrefix(a.title);
-        const nb = extractTrackNumberPrefix(b.title);
-        if (na !== null && nb !== null && na !== nb) return na - nb;
-        if (na !== null && nb === null) return -1;
-        if (na === null && nb !== null) return 1;
-        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+        const ia = typeof a.playlistIndex === 'number' ? a.playlistIndex : null;
+        const ib = typeof b.playlistIndex === 'number' ? b.playlistIndex : null;
+        if (ia !== null && ib !== null && ia !== ib) return ia - ib;
+        if (ia !== null && ib === null) return -1;
+        if (ia === null && ib !== null) return 1;
+        const diff = (b.createdAt || 0) - (a.createdAt || 0);
+        return diff !== 0 ? diff : a.title.localeCompare(b.title);
       });
     }
   }
@@ -109,7 +102,7 @@ export function sortPlaylistGroups<T extends SortableLibraryItem, G extends Sort
 ): G[] {
   const copy = groups.map((group) => ({
     ...group,
-    items: group.isSingle ? sortLibraryItems(group.items, mode) : sortPlaylistFolderItems(group.items, mode),
+    items: sortPlaylistFolderItems(group.items, mode),
   }));
 
   copy.sort((a, b) => {

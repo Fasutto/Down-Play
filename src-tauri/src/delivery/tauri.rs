@@ -24,6 +24,7 @@ pub struct LibraryScanItem {
     pub created_at: u64,
     pub folder_name: Option<String>,
     pub artist: Option<String>,
+    pub playlist_index: Option<u32>,
 }
 
 #[tauri::command]
@@ -130,6 +131,13 @@ fn collect_media_from_dir(
         if !file_type.is_file() {
             continue;
         }
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(downloader::is_temp_media_file)
+        {
+            continue;
+        }
         let ext_lower = path
             .extension()
             .and_then(|e| e.to_str())
@@ -161,6 +169,7 @@ fn collect_media_from_dir(
         media_entries.push((path, entry, is_video, ext_lower));
     }
 
+    let order_map = downloader::load_playlist_order_map(dir);
     for (path, entry, is_video, ext_lower) in media_entries {
         let Ok(meta) = entry.metadata() else {
             continue;
@@ -198,6 +207,7 @@ fn collect_media_from_dir(
         } else {
             None
         };
+        let playlist_index = order_map.get(&file_name.to_lowercase()).copied();
         items.push(LibraryScanItem {
             id: format!("local_{created_at}_{item_idx}"),
             title: clean_title,
@@ -215,6 +225,7 @@ fn collect_media_from_dir(
             created_at,
             folder_name: subfolder_name.map(|s| s.to_string()),
             artist,
+            playlist_index,
         });
         if needs_thumb {
             thumb_jobs.push(PendingThumbJob {
@@ -226,6 +237,62 @@ fn collect_media_from_dir(
             });
         }
     }
+}
+
+#[tauri::command]
+async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
+    let trimmed = dir_path.trim();
+    if trimmed.is_empty() {
+        return Err("Missing directory path".to_string());
+    }
+    let dir = Path::new(trimmed);
+    if !dir.is_dir() {
+        return Err("Directory not found".to_string());
+    }
+    let manifest_path = dir.join(downloader::PLAYLIST_ORDER_FILE);
+    match std::fs::read_to_string(&manifest_path) {
+        Ok(content) => Ok(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{\n}\n".to_string()),
+        Err(e) => Err(format!("Failed to read playlist order: {}", e)),
+    }
+}
+
+#[tauri::command]
+async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), String> {
+    let trimmed = dir_path.trim();
+    if trimmed.is_empty() {
+        return Err("Missing directory path".to_string());
+    }
+    let dir = Path::new(trimmed);
+    if !dir.is_dir() {
+        return Err("Directory not found".to_string());
+    }
+    let parsed: std::collections::HashMap<String, u32> = serde_json::from_str(&json)
+        .map_err(|e| format!("Invalid JSON (expected {{\"filename\": number}}): {}", e))?;
+    let mut entries: Vec<(String, u32)> = parsed
+        .into_iter()
+        .map(|(k, v)| (k.to_lowercase(), v))
+        .collect();
+    entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let mut out = String::from("{\n");
+    for (i, (k, v)) in entries.iter().enumerate() {
+        let escaped_k = serde_json::to_string(k).map_err(|e| e.to_string())?;
+        out.push_str("  ");
+        out.push_str(&escaped_k);
+        out.push_str(": ");
+        out.push_str(&v.to_string());
+        if i + 1 < entries.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("}\n");
+    let manifest_path = dir.join(downloader::PLAYLIST_ORDER_FILE);
+    let tmp_path = dir.join(".downplay-order.json.tmp");
+    std::fs::write(&tmp_path, out).map_err(|e| format!("Failed to write temp file: {}", e))?;
+    std::fs::rename(&tmp_path, &manifest_path)
+        .map_err(|e| format!("Failed to save playlist order: {}", e))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -816,6 +883,8 @@ pub fn run() {
             get_engine_status,
             get_default_dir,
             scan_library_folder,
+            get_playlist_order_json,
+            save_playlist_order_json,
             update_yt_dlp,
             open_media_file,
             find_sidecar_media,

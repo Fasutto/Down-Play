@@ -168,10 +168,25 @@ export interface TranslationSchema {
     customEmptyPlaylists: string;
     customEmptyTracks: string;
     sortLabel: string;
+    sortPlaylistOrder: string;
     sortNewest: string;
     sortOldest: string;
     sortName: string;
     sortSize: string;
+    editOrderJson: string;
+    editOrderJsonTitle: string;
+    editOrderJsonHint: string;
+    editOrderJsonSave: string;
+    editOrderJsonCancel: string;
+    editOrderJsonInvalid: string;
+    editOrderJsonSaved: string;
+    editOrderVisualTab: string;
+    editOrderJsonTab: string;
+    editOrderDragHint: string;
+    editOrderSortAZ: string;
+    editOrderReverse: string;
+    editOrderMoveUp: string;
+    editOrderMoveDown: string;
   };
   mediaModal: {
     closeTitle: string;
@@ -574,10 +589,25 @@ export const translations: Record<Language, TranslationSchema> = {
       customEmptyPlaylists: 'Aún no tienes listas personalizadas. Crea una arriba o usa el botón + en cualquier archivo.',
       customEmptyTracks: 'Esta lista aún no tiene archivos disponibles.',
       sortLabel: 'Ordenar',
+      sortPlaylistOrder: 'Orden importado',
       sortNewest: 'Más recientes',
       sortOldest: 'Más antiguos',
       sortName: 'Nombre',
       sortSize: 'Tamaño',
+      editOrderJson: 'Editar orden',
+      editOrderJsonTitle: 'Editar orden importado',
+      editOrderJsonHint: 'Arrastra o usa las flechas para reordenar. Al guardar se actualiza .downplay-order.json.',
+      editOrderJsonSave: 'Guardar',
+      editOrderJsonCancel: 'Cancelar',
+      editOrderJsonInvalid: 'JSON inválido: debe ser un objeto con valores enteros no negativos.',
+      editOrderJsonSaved: 'Orden guardado',
+      editOrderVisualTab: 'Visual',
+      editOrderJsonTab: 'JSON',
+      editOrderDragHint: 'Arrastra para reordenar',
+      editOrderSortAZ: 'A–Z',
+      editOrderReverse: 'Invertir',
+      editOrderMoveUp: 'Subir',
+      editOrderMoveDown: 'Bajar',
     },
     mediaModal: {
       closeTitle: 'Cerrar (Esc)',
@@ -1014,10 +1044,25 @@ export const translations: Record<Language, TranslationSchema> = {
       customEmptyPlaylists: 'You have no custom playlists yet. Create one above or click + on any item.',
       customEmptyTracks: 'This playlist has no available tracks yet.',
       sortLabel: 'Sort',
+      sortPlaylistOrder: 'Imported order',
       sortNewest: 'Newest',
       sortOldest: 'Oldest',
       sortName: 'Name',
       sortSize: 'Size',
+      editOrderJson: 'Edit order',
+      editOrderJsonTitle: 'Edit imported order',
+      editOrderJsonHint: 'Drag or use arrows to reorder tracks. Saving updates .downplay-order.json.',
+      editOrderJsonSave: 'Save',
+      editOrderJsonCancel: 'Cancel',
+      editOrderJsonInvalid: 'Invalid JSON: expected an object with non-negative integer values.',
+      editOrderJsonSaved: 'Order saved',
+      editOrderVisualTab: 'Visual',
+      editOrderJsonTab: 'JSON',
+      editOrderDragHint: 'Drag to reorder',
+      editOrderSortAZ: 'A–Z',
+      editOrderReverse: 'Reverse',
+      editOrderMoveUp: 'Move up',
+      editOrderMoveDown: 'Move down',
     },
     mediaModal: {
       closeTitle: 'Close (Esc)',

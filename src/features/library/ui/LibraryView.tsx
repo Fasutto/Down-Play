@@ -18,7 +18,9 @@ import {
   Trash2,
   X,
   Check,
-  ArrowUpDown
+  ArrowUpDown,
+  ChevronDown,
+  ListOrdered
 } from 'lucide-react';
 import { DownloadTask } from '../../../shared/types';
 import { PlatformService, LibraryScanItem } from '../../../infrastructure/platform/platform';
@@ -44,6 +46,7 @@ import {
 } from '../../../infrastructure/storage/customPlaylists';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { STORAGE_KEYS } from '../../../shared/constants/storageKeys';
+import { PlaylistOrderModal } from './PlaylistOrderModal';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
 const SINGLE_GROUP_KEY = '__single__';
@@ -137,6 +140,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'video' | 'audio'>('all');
   const [sortMode, setSortMode] = useState<LibrarySortMode>(() => loadLibrarySortMode());
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [groupMode, setGroupMode] = useState<LibraryGroupMode>(() => {
     try {
@@ -162,6 +167,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   >(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [orderEditorTarget, setOrderEditorTarget] = useState<{
+    groupKey: string;
+    folderPath: string;
+    label: string;
+  } | null>(null);
   const hasScannedRef = useRef(false);
   const [localFiles, setLocalFiles] = useState<LibraryScanItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
@@ -184,6 +194,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useEffect(() => {
     saveCustomPlaylists(customPlaylists);
   }, [customPlaylists]);
+
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSortMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [sortMenuOpen]);
 
   const scanInFlightRef = useRef(false);
   const lastScanAtRef = useRef(0);
@@ -304,6 +332,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const sessionThumbMap = new Map<string, string>();
     const sessionFolderMap = new Map<string, string>();
     const sessionChannelMap = new Map<string, string>();
+    const sessionPlaylistIndexMap = new Map<string, number>();
     for (const task of completedTasks) {
       if (task.filePath) {
         const key = normalizeMediaPathKey(task.filePath);
@@ -311,6 +340,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         const folder = task.folderName || task.outputSubdir;
         if (folder) sessionFolderMap.set(key, folder);
         if (task.channel) sessionChannelMap.set(key, task.channel);
+        if (typeof task.playlistIndex === 'number') sessionPlaylistIndexMap.set(key, task.playlistIndex);
       }
     }
 
@@ -325,6 +355,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         format: f.format === 'audio' ? 'audio' : 'video',
         quality: 'best',
         folderName: f.folderName || sessionFolderMap.get(key) || undefined,
+        playlistIndex: f.playlistIndex ?? sessionPlaylistIndexMap.get(key) ?? undefined,
         status: 'completed',
         progress: 100,
         filePath: f.filePath,
@@ -755,8 +786,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.library.searchPlaceholder}
-              className="w-full pl-10 pr-4 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs"
+              className={`w-full pl-10 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs ${
+                search ? 'pr-8' : 'pr-4'
+              }`}
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] absolute right-2 top-1/2 -translate-y-1/2 transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <button
@@ -836,20 +879,78 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="flex items-center gap-1.5 bg-white/[0.04] border border-white/[0.06] rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-              <select
+            <div ref={sortMenuRef} className="relative">
+              <button
+                type="button"
                 aria-label={t.library.sortLabel}
-                value={sortMode}
-                onChange={(e) => handleSetSortMode(e.target.value as LibrarySortMode)}
-                className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer pr-1"
+                aria-haspopup="listbox"
+                aria-expanded={sortMenuOpen}
+                onClick={() => setSortMenuOpen((prev) => !prev)}
+                className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium border transition-colors ${
+                  sortMenuOpen
+                    ? 'bg-white/[0.08] border-rose-500/50 text-white'
+                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-slate-200'
+                }`}
               >
-                <option value="newest" className="bg-slate-900 text-slate-100">{t.library.sortNewest}</option>
-                <option value="oldest" className="bg-slate-900 text-slate-100">{t.library.sortOldest}</option>
-                <option value="name" className="bg-slate-900 text-slate-100">{t.library.sortName}</option>
-                <option value="size" className="bg-slate-900 text-slate-100">{t.library.sortSize}</option>
-              </select>
-            </label>
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                <span>
+                  {sortMode === 'playlist'
+                    ? t.library.sortPlaylistOrder
+                    : sortMode === 'oldest'
+                      ? t.library.sortOldest
+                      : sortMode === 'name'
+                        ? t.library.sortName
+                        : sortMode === 'size'
+                          ? t.library.sortSize
+                          : t.library.sortNewest}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                    sortMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {sortMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label={t.library.sortLabel}
+                  className="absolute right-0 mt-1.5 min-w-[172px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1.5 z-40 space-y-0.5 animate-fade-in"
+                >
+                  {(
+                    [
+                      { value: 'playlist', label: t.library.sortPlaylistOrder },
+                      { value: 'newest', label: t.library.sortNewest },
+                      { value: 'oldest', label: t.library.sortOldest },
+                      { value: 'name', label: t.library.sortName },
+                      { value: 'size', label: t.library.sortSize },
+                    ] as const
+                  ).map((opt) => {
+                    const active = sortMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => {
+                          handleSetSortMode(opt.value);
+                          setSortMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-xs transition-colors text-left ${
+                          active
+                            ? 'bg-rose-500/15 text-rose-300 font-semibold'
+                            : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
               <button
@@ -1127,6 +1228,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <>
                   <button
                     type="button"
+                    onClick={() =>
+                      setOrderEditorTarget({
+                        groupKey: activeGroup.key,
+                        folderPath: activeGroup.folderPath!,
+                        label: activeGroup.label
+                      })
+                    }
+                    title={t.library.editOrderJson}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <ListOrdered className="w-3.5 h-3.5" />
+                    <span>{t.library.editOrderJson}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onOpenLocation(activeGroup.items[0]?.filePath)}
                     title={t.common.openFolder}
                     className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
@@ -1330,6 +1446,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {orderEditorTarget && (
+        <PlaylistOrderModal
+          folderPath={orderEditorTarget.folderPath}
+          folderLabel={orderEditorTarget.label}
+          folderItems={items.filter(
+            (it) => (it.folderName || SINGLE_GROUP_KEY) === orderEditorTarget.groupKey
+          )}
+          onClose={() => setOrderEditorTarget(null)}
+          onSaved={async () => {
+            handleSetSortMode('playlist');
+            await scanFolder(true);
+          }}
+        />
       )}
     </div>
   );

@@ -82,6 +82,64 @@ pub struct DownloadOptions {
     pub clip_end: Option<f64>,
     pub split_chapters: Option<bool>,
     pub subtitle_lang: Option<String>,
+    pub playlist_index: Option<u32>,
+}
+
+pub const PLAYLIST_ORDER_FILE: &str = ".downplay-order.json";
+
+fn playlist_order_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Atomically records `file_name -> playlist_index` in `<dir>/.downplay-order.json`.
+pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
+    if !file_path.is_file() {
+        return;
+    }
+    let Some(dir) = file_path.parent() else {
+        return;
+    };
+    let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let key = file_name.to_lowercase();
+    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
+    let _guard = playlist_order_lock().lock().ok();
+    let mut map: HashMap<String, u32> = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    map.insert(key, playlist_index);
+    let mut entries: Vec<(&String, &u32)> = map.iter().collect();
+    entries.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
+    let mut json = String::from("{\n");
+    for (i, (k, v)) in entries.iter().enumerate() {
+        if let Ok(escaped_k) = serde_json::to_string(k) {
+            json.push_str("  ");
+            json.push_str(&escaped_k);
+            json.push_str(": ");
+            json.push_str(&v.to_string());
+            if i + 1 < entries.len() {
+                json.push(',');
+            }
+            json.push('\n');
+        }
+    }
+    json.push_str("}\n");
+    let tmp_path = dir.join(".downplay-order.json.tmp");
+    if std::fs::write(&tmp_path, json).is_ok() {
+        let _ = std::fs::rename(&tmp_path, &manifest_path);
+    }
+}
+
+/// Reads `<dir>/.downplay-order.json` (lowercased filename -> 1-based playlist index).
+pub fn load_playlist_order_map(dir: &Path) -> HashMap<String, u32> {
+    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
+    std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1448,7 +1506,33 @@ fn parse_destination_path(line: &str) -> Option<String> {
     None
 }
 
-fn find_newest_media_file(output_dir: &str) -> Option<String> {
+pub fn is_temp_media_file(file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    lower.starts_with('.')
+        || lower.contains(".temp.")
+        || lower.contains(".lyrics_tmp.")
+        || lower.ends_with(".part")
+        || lower.ends_with(".ytdl")
+}
+
+fn cleanup_stale_temp_artifacts(dest_path: &str) {
+    if dest_path.is_empty() {
+        return;
+    }
+    let _ = std::fs::remove_file(format!("{dest_path}.part"));
+    let _ = std::fs::remove_file(format!("{dest_path}.ytdl"));
+    let p = Path::new(dest_path);
+    if let (Some(parent), Some(stem)) = (p.parent(), p.file_stem().and_then(|s| s.to_str())) {
+        for ext in ["mp3", "mp4", "m4a", "webm", "mkv"] {
+            let temp_file = parent.join(format!("{stem}.temp.{ext}"));
+            if temp_file.is_file() {
+                let _ = std::fs::remove_file(temp_file);
+            }
+        }
+    }
+}
+
+fn find_newest_media_file(output_dir: &str, is_audio: bool) -> Option<String> {
     let entries = std::fs::read_dir(output_dir).ok()?;
     let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
 
@@ -1457,15 +1541,24 @@ fn find_newest_media_file(output_dir: &str) -> Option<String> {
         if !path.is_file() {
             continue;
         }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if is_temp_media_file(file_name) {
+            continue;
+        }
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .map(|e| e.to_lowercase())
             .unwrap_or_default();
-        if !matches!(
-            ext.as_str(),
-            "mp4" | "mkv" | "webm" | "avi" | "mp3" | "m4a" | "wav" | "flac"
-        ) {
+        let allowed = if is_audio {
+            matches!(ext.as_str(), "mp3" | "m4a" | "wav" | "flac")
+        } else {
+            matches!(ext.as_str(), "mp4" | "mkv" | "webm" | "avi")
+        };
+        if !allowed {
             continue;
         }
         if let Ok(meta) = entry.metadata() {
@@ -1530,6 +1623,7 @@ fn resolve_unique_output_template(
     };
 
     if !check_path.exists() && !candidate.exists() {
+        cleanup_stale_temp_artifacts(&check_path.to_string_lossy());
         return template.to_string();
     }
 
@@ -1622,6 +1716,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
+        let playlist_index = options.playlist_index;
 
         let escape_tpl = |s: &str| s.replace('%', "%%");
         let escaped_dir = escape_tpl(&output_dir);
@@ -1686,6 +1781,19 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .unwrap_or_else(|_| raw_template.to_string_lossy().to_string())
         };
 
+        let safe_task_tag: String = options
+            .task_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(48)
+            .collect();
+        let filepath_capture_file = std::env::temp_dir().join(format!(
+            "downplay_fp_{}_{}.txt",
+            std::process::id(),
+            safe_task_tag
+        ));
+        let _ = std::fs::remove_file(&filepath_capture_file);
+
         let mut args: Vec<String> = vec![
             "--no-warnings".into(),
             "--continue".into(),
@@ -1701,6 +1809,9 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             META_PRINT_TEMPLATE.into(),
             "--print".into(),
             "after_move:DOWNPLAY_FILEPATH:%(filepath)s".into(),
+            "--print-to-file".into(),
+            "after_move:%(filepath)s".into(),
+            filepath_capture_file.to_string_lossy().to_string(),
             "--no-playlist".into(),
             "--concurrent-fragments".into(),
             "4".into(),
@@ -1839,7 +1950,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             set.insert(task_id.clone());
         }
 
-        let done = tokio::task::spawn_blocking(move || -> Option<(String, Option<ParsedTrackMeta>, bool, bool)> {
+        let done = tokio::task::spawn_blocking(move || -> Option<(String, Option<ParsedTrackMeta>, bool, bool, bool)> {
             let _hold_lock = read_guard;
 
             if cancelled_tasks()
@@ -2050,10 +2161,8 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 let stderr_text = stderr_handle.join().unwrap_or_default();
 
                 if was_cancelled {
-                    if !last_file_path.is_empty() {
-                        let _ = std::fs::remove_file(format!("{last_file_path}.part"));
-                        let _ = std::fs::remove_file(format!("{last_file_path}.ytdl"));
-                    }
+                    let _ = std::fs::remove_file(&filepath_capture_file);
+                    cleanup_stale_temp_artifacts(&last_file_path);
                     let _ = app_clone.emit(
                         "download-cancelled",
                         DownloadCancelledPayload { task_id },
@@ -2069,20 +2178,42 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     return None;
                 }
 
+                let captured_utf8_path = std::fs::read_to_string(&filepath_capture_file)
+                    .ok()
+                    .and_then(|raw| {
+                        raw.lines()
+                            .rev()
+                            .map(|l| l.trim().trim_matches('"'))
+                            .find(|l| !l.is_empty())
+                            .map(|l| l.to_string())
+                    })
+                    .unwrap_or_default();
+                let _ = std::fs::remove_file(&filepath_capture_file);
+
                 match status {
                     Ok(s) if s.success() => {
-                        let final_path = if !printed_file_path.is_empty() && Path::new(&printed_file_path).is_file() {
-                            printed_file_path
-                        } else if !last_file_path.is_empty() && Path::new(&last_file_path).is_file() {
-                            last_file_path
-                        } else if let Some(newest) = find_newest_media_file(&output_dir_clone) {
-                            newest
+                        let (final_path, is_exact_path) = if !captured_utf8_path.is_empty()
+                            && Path::new(&captured_utf8_path).is_file()
+                        {
+                            (captured_utf8_path, true)
+                        } else if !printed_file_path.is_empty()
+                            && Path::new(&printed_file_path).is_file()
+                        {
+                            (printed_file_path, true)
+                        } else if !last_file_path.is_empty()
+                            && Path::new(&last_file_path).is_file()
+                        {
+                            (last_file_path, true)
+                        } else if let Some(newest) =
+                            find_newest_media_file(&output_dir_clone, is_audio)
+                        {
+                            (newest, false)
                         } else {
-                            output_dir_clone
+                            (output_dir_clone, false)
                         };
                         let is_music =
                             is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
-                        return Some((final_path, parsed_meta, is_music, used_cookies));
+                        return Some((final_path, parsed_meta, is_music, used_cookies, is_exact_path));
                     }
                     Ok(s) => {
                         if attempt == 0 && used_cookies && is_cookie_db_lock_error(&stderr_text) {
@@ -2090,6 +2221,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             used_cookies = false;
                             continue;
                         }
+                        cleanup_stale_temp_artifacts(&last_file_path);
                         let msg = if stderr_text.trim().is_empty() {
                             format!("Descarga finalizó con código {:?}", s.code())
                         } else {
@@ -2130,7 +2262,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             set.remove(&task_id_done);
         }
 
-        if let Ok(Some((final_path, track_meta, is_music, used_cookies))) = done {
+        if let Ok(Some((final_path, track_meta, is_music, used_cookies, is_exact_path))) = done {
             let ffmpeg_for_post = resolve_binary_path(&app_done, "ffmpeg");
             let lyrics_cache_dir = app_done
                 .path()
@@ -2210,6 +2342,16 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 }
             }
 
+            if is_exact_path {
+                if let Some(pl_idx) = playlist_index {
+                    let fp_order = final_path.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        record_playlist_order_entry(Path::new(&fp_order), pl_idx);
+                    })
+                    .await;
+                }
+            }
+
             let _ = app_done.emit(
                 "download-complete",
                 DownloadCompletePayload {
@@ -2226,6 +2368,53 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn is_temp_media_file_filters_incomplete_and_hidden_artifacts() {
+        assert!(is_temp_media_file("Identity.temp.mp3"));
+        assert!(is_temp_media_file("Video.TEMP.mp4"));
+        assert!(is_temp_media_file(".candyfloss.lyrics_tmp.mp3"));
+        assert!(is_temp_media_file(".downplay-order.json"));
+        assert!(is_temp_media_file("Song.mp3.part"));
+        assert!(is_temp_media_file("Song.mp3.ytdl"));
+        assert!(!is_temp_media_file("Identity.mp3"));
+        assert!(!is_temp_media_file("Identity (1).mp3"));
+        assert!(!is_temp_media_file("Temporary Love.mp3"));
+    }
+
+    #[test]
+    fn playlist_order_manifest_records_and_loads_entries_out_of_order() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "downplay_order_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let f3 = tmp_dir.join("그림자놀이 (shadow puppets).mp3");
+        let f1 = tmp_dir.join("24⧸7.mp3");
+        let f2 = tmp_dir.join("what is love？.mp3");
+        std::fs::write(&f3, b"a").unwrap();
+        std::fs::write(&f1, b"b").unwrap();
+        std::fs::write(&f2, b"c").unwrap();
+
+        record_playlist_order_entry(&f3, 3);
+        record_playlist_order_entry(&f1, 1);
+        record_playlist_order_entry(&f2, 2);
+
+        let raw_json = std::fs::read_to_string(tmp_dir.join(PLAYLIST_ORDER_FILE)).unwrap();
+        let pos1 = raw_json.find("24⧸7.mp3").unwrap();
+        let pos2 = raw_json.find("what is love？.mp3").unwrap();
+        let pos3 = raw_json.find("그림자놀이 (shadow puppets).mp3").unwrap();
+        assert!(pos1 < pos2 && pos2 < pos3, "JSON entries should be sorted by playlist index");
+
+        let map = load_playlist_order_map(&tmp_dir);
+        assert_eq!(map.get("24⧸7.mp3"), Some(&1));
+        assert_eq!(map.get("what is love？.mp3"), Some(&2));
+        assert_eq!(map.get("그림자놀이 (shadow puppets).mp3"), Some(&3));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
 
     #[test]
     fn parse_formats_filters_storyboards_and_extracts_dimensions() {

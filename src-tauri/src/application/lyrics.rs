@@ -175,6 +175,20 @@ fn artists_match(target_artist: &str, cand_artist: &str) -> bool {
     tokens_a.iter().any(|t| tokens_b.contains(t))
 }
 
+fn has_cjk_or_hangul_script(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x1100..=0x11FF
+                | 0x3040..=0x30FF
+                | 0x3130..=0x318F
+                | 0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xAC00..=0xD7AF
+        )
+    })
+}
+
 fn pick_best_lrclib_record(
     records: Vec<LrclibRecord>,
     target_track: &str,
@@ -223,8 +237,14 @@ fn pick_best_lrclib_record(
             }
         }
 
+        let script_bonus = if has_cjk_or_hangul_script(&lyrics) {
+            8.0
+        } else {
+            0.0
+        };
         let score = track_ratio * 50.0
             + if !clean_target_artist.is_empty() { 30.0 } else { 0.0 }
+            + script_bonus
             - diff.unwrap_or(5.0);
         if score > best_score {
             best_score = score;
@@ -265,6 +285,8 @@ pub async fn fetch_lrclib_synced_lyrics(
 
     let client = lyrics_http_client()?;
 
+    let mut get_fallback: Option<LrclibRecord> = None;
+
     if !clean_artist.is_empty() {
         let req = client
             .get("https://lrclib.net/api/get")
@@ -272,22 +294,25 @@ pub async fn fetch_lrclib_synced_lyrics(
                 ("track_name", clean_track.as_str()),
                 ("artist_name", clean_artist.as_str()),
             ]);
-        if let Some(d) = duration_secs.filter(|d| d.is_finite() && *d > 0.0) {
+        let resp_opt = if let Some(d) = duration_secs.filter(|d| d.is_finite() && *d > 0.0) {
             let dur_str = format!("{}", d.round() as u64);
-            if let Ok(resp) = req.try_clone().map(|r| r.query(&[("duration", dur_str.as_str())])).unwrap_or(req).send().await {
-                if resp.status().is_success() {
-                    if let Ok(rec) = resp.json::<LrclibRecord>().await {
-                        if let Some(synced) = rec.synced_lyrics.filter(|s| !s.trim().is_empty()) {
-                            return Some(synced);
-                        }
-                    }
-                }
-            }
-        } else if let Ok(resp) = req.send().await {
+            req.try_clone()
+                .map(|r| r.query(&[("duration", dur_str.as_str())]))
+                .unwrap_or(req)
+                .send()
+                .await
+                .ok()
+        } else {
+            req.send().await.ok()
+        };
+        if let Some(resp) = resp_opt {
             if resp.status().is_success() {
                 if let Ok(rec) = resp.json::<LrclibRecord>().await {
-                    if let Some(synced) = rec.synced_lyrics.filter(|s| !s.trim().is_empty()) {
-                        return Some(synced);
+                    if let Some(synced) = rec.synced_lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
+                        if has_cjk_or_hangul_script(synced) {
+                            return Some(synced.to_string());
+                        }
+                        get_fallback = Some(rec);
                     }
                 }
             }
@@ -305,7 +330,10 @@ pub async fn fetch_lrclib_synced_lyrics(
             .await
         {
             if resp.status().is_success() {
-                if let Ok(candidates) = resp.json::<Vec<LrclibRecord>>().await {
+                if let Ok(mut candidates) = resp.json::<Vec<LrclibRecord>>().await {
+                    if let Some(fb) = get_fallback.take() {
+                        candidates.push(fb);
+                    }
                     if let Some(found) = pick_best_lrclib_record(
                         candidates,
                         &clean_track,
@@ -324,17 +352,26 @@ pub async fn fetch_lrclib_synced_lyrics(
     } else {
         format!("{clean_artist} {clean_track}")
     };
-    let resp = client
+    if let Ok(resp) = client
         .get("https://lrclib.net/api/search")
         .query(&[("q", search_q.as_str())])
         .send()
         .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
+    {
+        if resp.status().is_success() {
+            if let Ok(mut candidates) = resp.json::<Vec<LrclibRecord>>().await {
+                if let Some(fb) = get_fallback.take() {
+                    candidates.push(fb);
+                }
+                if let Some(found) =
+                    pick_best_lrclib_record(candidates, &clean_track, &clean_artist, duration_secs)
+                {
+                    return Some(found);
+                }
+            }
+        }
     }
-    let candidates = resp.json::<Vec<LrclibRecord>>().await.ok()?;
-    pick_best_lrclib_record(candidates, &clean_track, &clean_artist, duration_secs)
+    get_fallback.and_then(|r| r.synced_lyrics.filter(|s| !s.trim().is_empty()))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1377,6 +1414,28 @@ mod tests {
         assert_eq!(
             pick_best_lrclib_record(recs, "Truth", "TWICE", Some(180.0)).as_deref(),
             Some("[00:01.00]Right artist")
+        );
+    }
+
+    #[test]
+    fn pick_best_lrclib_record_prefers_native_script_over_romanized() {
+        let recs = vec![
+            LrclibRecord {
+                synced_lyrics: Some("[00:01.00]Oh boy / Keojyeoganeun tteollim sok".to_string()),
+                duration: Some(176.0),
+                track_name: Some("Boy".to_string()),
+                artist_name: Some("Nayeon".to_string()),
+            },
+            LrclibRecord {
+                synced_lyrics: Some("[00:01.00]Oh, boy, 커져가는 떨림 속".to_string()),
+                duration: Some(175.0),
+                track_name: Some("BOY".to_string()),
+                artist_name: Some("NAYEON".to_string()),
+            },
+        ];
+        assert_eq!(
+            pick_best_lrclib_record(recs, "BOY", "NAYEON", Some(176.0)).as_deref(),
+            Some("[00:01.00]Oh, boy, 커져가는 떨림 속")
         );
     }
 

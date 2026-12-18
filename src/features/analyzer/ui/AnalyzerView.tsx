@@ -127,7 +127,14 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [batchUrls, setBatchUrls] = useState<string[]>([]);
   const [isDragOverBatch, setIsDragOverBatch] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [importModalMounted, setImportModalMounted] = useState(false);
   const [importInitialUrl, setImportInitialUrl] = useState('');
+
+  useEffect(() => {
+    if (showImportModal && !importModalMounted) {
+      setImportModalMounted(true);
+    }
+  }, [showImportModal, importModalMounted]);
   const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
@@ -1044,7 +1051,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         </div>
       )}
 
-      {showImportModal && (
+      {(importModalMounted || showImportModal) && (
         <Suspense fallback={null}>
           <PlaylistImportModal
             isOpen={showImportModal}

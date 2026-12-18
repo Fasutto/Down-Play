@@ -53,6 +53,40 @@ interface PlaylistImportModalProps {
   }) => void;
 }
 
+const CLOSED_RESET_TTL_MS = 5 * 60 * 1000;
+
+interface PersistedImportDraft {
+  inputTab: 'url' | 'text';
+  urlInput: string;
+  textInput: string;
+  fileNameHint?: string;
+  sourceError: string | null;
+  playlist: ExternalPlaylist | null;
+  folderName: string;
+  matchMode: 'audio' | 'video';
+  matchProgress: { completed: number; total: number };
+  matches: MatchedTrack[];
+  selectedIndices: number[];
+  skipExisting: boolean;
+  subMode: 'none' | 'all' | 'custom';
+  subLangs: string[];
+  closedAt: number | null;
+}
+
+let persistedImportDraft: PersistedImportDraft | null = null;
+
+function getValidPersistedDraft(): PersistedImportDraft | null {
+  if (!persistedImportDraft) return null;
+  if (
+    persistedImportDraft.closedAt !== null &&
+    Date.now() - persistedImportDraft.closedAt >= CLOSED_RESET_TTL_MS
+  ) {
+    persistedImportDraft = null;
+    return null;
+  }
+  return persistedImportDraft;
+}
+
 function formatSec(seconds?: number): string {
   if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
   return formatDuration(seconds);
@@ -70,26 +104,36 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   onConfirmDownload
 }) => {
   const { t } = useLanguage();
-  const [inputTab, setInputTab] = useState<'url' | 'text'>('url');
-  const [urlInput, setUrlInput] = useState(initialUrl);
-  const [textInput, setTextInput] = useState('');
-  const [fileNameHint, setFileNameHint] = useState<string | undefined>(undefined);
-  const [loadingSource, setLoadingSource] = useState(false);
-  const [sourceError, setSourceError] = useState<string | null>(null);
+  const initialDraftRef = useRef<PersistedImportDraft | null>(getValidPersistedDraft());
+  const d = initialDraftRef.current;
 
-  const [playlist, setPlaylist] = useState<ExternalPlaylist | null>(null);
-  const [folderName, setFolderName] = useState('');
-  const [matchMode, setMatchMode] = useState<'audio' | 'video'>('audio');
+  const [inputTab, setInputTab] = useState<'url' | 'text'>(d?.inputTab ?? 'url');
+  const [urlInput, setUrlInput] = useState(initialUrl || d?.urlInput || '');
+  const [textInput, setTextInput] = useState(d?.textInput ?? '');
+  const [fileNameHint, setFileNameHint] = useState<string | undefined>(d?.fileNameHint);
+  const [loadingSource, setLoadingSource] = useState(false);
+  const [sourceError, setSourceError] = useState<string | null>(d?.sourceError ?? null);
+
+  const [playlist, setPlaylist] = useState<ExternalPlaylist | null>(d?.playlist ?? null);
+  const [folderName, setFolderName] = useState(d?.folderName ?? '');
+  const [matchMode, setMatchMode] = useState<'audio' | 'video'>(d?.matchMode ?? 'audio');
   const [isMatching, setIsMatching] = useState(false);
-  const [matchProgress, setMatchProgress] = useState({ completed: 0, total: 0 });
-  const [matches, setMatches] = useState<MatchedTrack[]>([]);
-  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [matchProgress, setMatchProgress] = useState(
+    d?.matchProgress ?? { completed: 0, total: 0 }
+  );
+  const [matches, setMatches] = useState<MatchedTrack[]>(d?.matches ?? []);
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(
+    () => new Set(d?.selectedIndices ?? [])
+  );
   const [rootTitles, setRootTitles] = useState<string[]>([]);
   const [subTitles, setSubTitles] = useState<string[]>([]);
-  const [skipExisting, setSkipExisting] = useState(true);
+  const [skipExisting, setSkipExisting] = useState(d?.skipExisting ?? true);
   const [openAltRowIndex, setOpenAltRowIndex] = useState<number | null>(null);
-  const [subMode, setSubMode] = useState<'none' | 'all' | 'custom'>('none');
-  const [subLangs, setSubLangs] = useState<string[]>([]);
+  const [subMode, setSubMode] = useState<'none' | 'all' | 'custom'>(d?.subMode ?? 'none');
+  const [subLangs, setSubLangs] = useState<string[]>(d?.subLangs ?? []);
+  const resetTimerRef = useRef<number | null>(null);
+  const justResetRef = useRef(false);
+  const backdropMouseDownRef = useRef(false);
 
   const existingTitles = useMemo(() => [...subTitles, ...rootTitles], [subTitles, rootTitles]);
   const existingKeySet = useMemo(
@@ -256,13 +300,113 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     [matchMode, runMatching]
   );
 
+  const resetModalState = useCallback(() => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    loadRequestIdRef.current++;
+    inFlightUrlRef.current = null;
+    stopActiveMatching(true);
+    justResetRef.current = true;
+    persistedImportDraft = null;
+    setInputTab('url');
+    setUrlInput('');
+    setTextInput('');
+    setFileNameHint(undefined);
+    setLoadingSource(false);
+    setSourceError(null);
+    setPlaylist(null);
+    setFolderName('');
+    setMatchMode('audio');
+    setMatchProgress({ completed: 0, total: 0 });
+    setMatches([]);
+    setSelectedIndices(new Set());
+    setOpenAltRowIndex(null);
+    setSubMode('none');
+    setSubLangs([]);
+  }, [stopActiveMatching]);
+
   useEffect(() => {
-    if (!isOpen) {
-      loadRequestIdRef.current++;
-      inFlightUrlRef.current = null;
-      stopActiveMatching(true);
+    if (justResetRef.current) {
+      justResetRef.current = false;
       return;
     }
+    const hasContent =
+      Boolean(urlInput.trim()) ||
+      Boolean(textInput.trim()) ||
+      Boolean(fileNameHint) ||
+      Boolean(playlist) ||
+      matches.length > 0;
+    if (!hasContent) {
+      persistedImportDraft = null;
+      return;
+    }
+    persistedImportDraft = {
+      inputTab,
+      urlInput,
+      textInput,
+      fileNameHint,
+      sourceError,
+      playlist,
+      folderName,
+      matchMode,
+      matchProgress,
+      matches,
+      selectedIndices: Array.from(selectedIndices),
+      skipExisting,
+      subMode,
+      subLangs,
+      closedAt: isOpen ? null : (persistedImportDraft?.closedAt ?? Date.now())
+    };
+  }, [
+    inputTab,
+    urlInput,
+    textInput,
+    fileNameHint,
+    sourceError,
+    playlist,
+    folderName,
+    matchMode,
+    matchProgress,
+    matches,
+    selectedIndices,
+    skipExisting,
+    subMode,
+    subLangs,
+    isOpen
+  ]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      if (persistedImportDraft && persistedImportDraft.closedAt === null) {
+        persistedImportDraft.closedAt = Date.now();
+      }
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null;
+        resetModalState();
+      }, CLOSED_RESET_TTL_MS);
+      return;
+    }
+
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    if (persistedImportDraft) {
+      if (
+        persistedImportDraft.closedAt !== null &&
+        Date.now() - persistedImportDraft.closedAt >= CLOSED_RESET_TTL_MS
+      ) {
+        resetModalState();
+      } else {
+        persistedImportDraft.closedAt = null;
+      }
+    }
+
     const cleanInit = initialUrl.trim();
     if (cleanInit) {
       setInputTab('url');
@@ -271,7 +415,20 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       setSourceError(null);
       handleLoadUrl(cleanInit);
     }
-  }, [isOpen, initialUrl]);
+  }, [isOpen, initialUrl, resetModalState]);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
+      }
+      if (persistedImportDraft && persistedImportDraft.closedAt === null) {
+        persistedImportDraft.closedAt = Date.now();
+      }
+      stopActiveMatching(true);
+    };
+  }, [stopActiveMatching]);
 
   useEffect(() => {
     if (!isOpen || !downloadPath) {
@@ -335,13 +492,12 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           setOpenAltRowIndex(null);
           return;
         }
-        stopActiveMatching(true);
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose, stopActiveMatching, openAltRowIndex]);
+  }, [isOpen, onClose, openAltRowIndex]);
 
   if (!isOpen) return null;
 
@@ -414,15 +570,21 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       subtitleLang,
       outputSubdir: sanitizeFolderName(folderName || playlist.title)
     });
+    resetModalState();
     onClose();
   };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
-      onClick={() => {
-        stopActiveMatching(true);
-        onClose();
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropMouseDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
     >
       <div
@@ -438,7 +600,6 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              stopActiveMatching(true);
               onClose();
             }}
             className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 transition-colors"
