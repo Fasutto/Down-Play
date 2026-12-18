@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { isEditableShortcutTarget } from '../utils/keyboard';
+import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
 import { useTimelineScrubber } from '../hooks/useTimelineScrubber';
-import { formatDuration } from '../utils/timeRange';
+import { formatDuration } from '../../analyzer/domain/timeRange';
 import {
   Play,
   Pause,
@@ -21,13 +21,13 @@ import {
   RotateCcw,
   Mic2
 } from 'lucide-react';
-import { DownloadTask } from '../types';
-import { useLanguage } from '../i18n/LanguageContext';
-import { getAdjacentTask } from '../utils/playerNavigation';
-import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
-import { formatResumeTime, savePlaybackPosition } from '../utils/playbackProgress';
+import { DownloadTask } from '../../../shared/types';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { getAdjacentTask } from '../domain/playerNavigation';
+import { loadSavedPlayerVolume, savePlayerVolume } from '../../../infrastructure/storage/playerVolume';
+import { formatResumeTime, savePlaybackPosition } from '../../../infrastructure/storage/playbackProgress';
 import { ResumePromptBridge } from './CustomVideoPlayer';
-import { TitleTooltip } from './TitleTooltip';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 

@@ -4,7 +4,7 @@ import {
   formatSecondsToTimestamp,
   parseTimestampToSeconds,
   validateClipRange,
-} from '../src/utils/timeRange.ts';
+} from '../src/features/analyzer/domain/timeRange.ts';
 
 test('parseTimestampToSeconds parses SS, MM:SS, HH:MM:SS and rejects malformed inputs', () => {
   assert.equal(parseTimestampToSeconds('45'), 45);

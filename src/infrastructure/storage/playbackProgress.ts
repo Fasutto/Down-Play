@@ -1,4 +1,4 @@
-import type { ResumePlaybackMode } from '../types';
+import type { ResumePlaybackMode } from '../../shared/types';
 
 export const PLAYBACK_PROGRESS_KEY = 'downplay_playback_progress';
 export const MEDIA_META_KEY = 'downplay_media_meta';

@@ -1,4 +1,4 @@
-use crate::playlist_import::{
+use crate::application::playlist_import::{
     self, ExternalPlaylist, ImportedTrack, decode_html_entities_basic, parse_clock_duration,
 };
 use reqwest::Url as ReqwestUrl;

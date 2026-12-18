@@ -1,7 +1,7 @@
 import React from 'react';
-import { useLanguage } from '../i18n/LanguageContext';
-import { formatSubtitleLanguageName } from '../utils/subtitleStyle';
-import { TitleTooltip } from './TitleTooltip';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { formatSubtitleLanguageName } from '../../player/domain/subtitleStyle';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 
 export const PLAYLIST_COMMON_SUB_LANGS = ['en', 'es', 'ko', 'ja', 'pt', 'fr', 'de', 'zh'];
 

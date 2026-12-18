@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import { PlatformType, VideoMetadata, DownloadTask, PlaylistEntry } from '../types';
+import { PlatformType, VideoMetadata, DownloadTask, PlaylistEntry } from '../../shared/types';
 
 export interface ImportedTrack {
   title: string;
@@ -99,7 +99,7 @@ export interface LibraryScanItem {
   artist?: string | null;
 }
 
-import { DEFAULT_SERVER_URL, DEFAULT_VIDEO_CODEC } from '../constants/app';
+import { DEFAULT_SERVER_URL, DEFAULT_VIDEO_CODEC } from '../../shared/constants/app';
 
 const webAbortControllers = new Map<string, AbortController>();
 const webPausedTaskIds = new Set<string>();

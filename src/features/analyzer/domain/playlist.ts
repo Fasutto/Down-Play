@@ -39,6 +39,19 @@ export function hasVideoAndPlaylistParams(rawUrl: string): boolean {
   }
 }
 
+export function formatPlaylistTrackTitle(
+  index1Based: number,
+  totalCount: number,
+  rawTitle: string
+): string {
+  const safeIndex = Math.max(1, Math.floor(index1Based));
+  const padWidth = Math.max(2, String(Math.max(safeIndex, totalCount)).length);
+  const prefix = String(safeIndex).padStart(padWidth, '0');
+  const stripped = rawTitle.trim().replace(/^\d{1,4}\s*[-._)]\s*/, '').trim();
+  const baseTitle = stripped || `Track ${prefix}`;
+  return `${prefix} - ${baseTitle}`;
+}
+
 export function buildPlaylistQualityOptions(bestLabel: string): PlaylistQualityOption[] {
   return [
     { value: 'best', label: bestLabel, displayHeight: Number.POSITIVE_INFINITY },

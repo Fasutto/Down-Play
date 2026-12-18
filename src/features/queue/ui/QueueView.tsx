@@ -1,8 +1,8 @@
 import React, { memo, useMemo, useState } from 'react';
-import { DownloadTask } from '../types';
-import { computeQueueMetrics } from '../utils/downloadEma';
-import { useLanguage } from '../i18n/LanguageContext';
-import { TitleTooltip } from './TitleTooltip';
+import { DownloadTask } from '../../../shared/types';
+import { computeQueueMetrics } from '../domain/downloadEma';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import {
   Zap,
   Clock,

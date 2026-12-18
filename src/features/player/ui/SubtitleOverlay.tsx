@@ -7,7 +7,7 @@ import {
   hexToRgba,
   getFontFamilyCss,
   getEdgeTextShadow
-} from '../../utils/subtitleStyle';
+} from '../domain/subtitleStyle';
 
 interface SubtitleOverlayProps {
   cues: VttCue[];

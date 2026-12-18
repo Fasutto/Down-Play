@@ -1,34 +1,34 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
-import { TopNavbar } from './components/TopNavbar';
-import { Sidebar } from './components/Sidebar';
-import { AnalyzerView } from './components/AnalyzerView';
-import { QueueView } from './components/QueueView';
-import { LibraryView } from './components/LibraryView';
-import { MediaModal } from './components/MediaModal';
-import { AudioPlayerBar, RepeatMode } from './components/AudioPlayerBar';
-import { ResumePromptBridge } from './components/CustomVideoPlayer';
+import { TopNavbar } from '../shared/ui/TopNavbar';
+import { Sidebar } from '../shared/ui/Sidebar';
+import { AnalyzerView } from '../features/analyzer/ui/AnalyzerView';
+import { QueueView } from '../features/queue/ui/QueueView';
+import { LibraryView } from '../features/library/ui/LibraryView';
+import { MediaModal } from '../features/player/ui/MediaModal';
+import { AudioPlayerBar, RepeatMode } from '../features/player/ui/AudioPlayerBar';
+import { ResumePromptBridge } from '../features/player/ui/CustomVideoPlayer';
 
 const SettingsView = React.lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+  import('../features/settings/ui/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 const AboutView = React.lazy(() =>
-  import('./components/AboutView').then((m) => ({ default: m.AboutView }))
+  import('../features/settings/ui/AboutView').then((m) => ({ default: m.AboutView }))
 );
 const LyricsStage = React.lazy(() =>
-  import('./components/LyricsStage').then((m) => ({ default: m.LyricsStage }))
+  import('../features/player/ui/LyricsStage').then((m) => ({ default: m.LyricsStage }))
 );
-import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from './services/platform';
-import { DownloadEmaTracker } from './utils/downloadEma';
-import { saveMediaIsMusic } from './utils/playbackProgress';
-import { getAdjacentTask } from './utils/playerNavigation';
-import { normalizeMediaPathKey } from './utils/customPlaylists';
-import { extractRawErrorMessage } from './utils/importErrors';
-import { LanguageProvider } from './i18n/LanguageContext';
-import { translations } from './i18n/translations';
-import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from './utils/theme';
-import { joinDownloadPath } from './utils/playlist';
-import { deriveFallbackTitleFromUrl } from './utils/batchUrls';
-import { movePendingTaskStep, movePendingTaskToTop } from './utils/queueOrder';
+import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from '../infrastructure/platform/platform';
+import { DownloadEmaTracker } from '../features/queue/domain/downloadEma';
+import { saveMediaIsMusic } from '../infrastructure/storage/playbackProgress';
+import { getAdjacentTask } from '../features/player/domain/playerNavigation';
+import { normalizeMediaPathKey } from '../infrastructure/storage/customPlaylists';
+import { extractRawErrorMessage } from '../features/playlist-import/domain/importErrors';
+import { LanguageProvider } from './providers/LanguageContext';
+import { translations } from '../shared/i18n/translations';
+import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from '../shared/lib/theme';
+import { formatPlaylistTrackTitle, joinDownloadPath } from '../features/analyzer/domain/playlist';
+import { deriveFallbackTitleFromUrl } from '../features/analyzer/domain/batchUrls';
+import { movePendingTaskStep, movePendingTaskToTop } from '../features/queue/domain/queueOrder';
 import {
   VideoMetadata,
   DownloadTask,
@@ -39,13 +39,13 @@ import {
   VideoQuality,
   VideoCodec,
   Language
-} from './types';
+} from '../shared/types';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
-import { STORAGE_KEYS } from './utils/storageKeys';
+import { STORAGE_KEYS } from '../shared/constants/storageKeys';
 import {
   DEFAULT_SERVER_URL,
   MAX_PERSISTED_QUEUE_TASKS,
-} from './constants/app';
+} from '../shared/constants/app';
 
 const SETTINGS_STORAGE_KEY = STORAGE_KEYS.settings;
 const QUEUE_STORAGE_KEY = STORAGE_KEYS.queueTasks;
@@ -603,7 +603,8 @@ export const App: React.FC = () => {
   };
 
   const handleAddPlaylistDownloads = (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string; playlistIndex?: number }[];
+    playlistTotal?: number;
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -613,12 +614,16 @@ export const App: React.FC = () => {
   }) => {
     if (options.entries.length === 0) return;
     const baseTime = Date.now();
+    const totalCount = options.playlistTotal ?? options.entries.length;
     const newTasks: DownloadTask[] = options.entries.map((entry, idx) => {
       const entryFormat = entry.format ?? options.format;
+      const trackNumber = entry.playlistIndex ?? (idx + 1);
+      const orderedTitle = formatPlaylistTrackTitle(trackNumber, totalCount, entry.title);
       return {
         id: `${baseTime}_${idx}_${Math.random().toString(36).slice(2, 9)}`,
         url: entry.url,
-        title: entry.title,
+        title: orderedTitle,
+        customTitle: orderedTitle,
         thumbnail: entry.thumbnail || '',
         duration: entry.duration,
         channel: entry.channel,

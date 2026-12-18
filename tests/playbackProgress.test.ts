@@ -9,7 +9,7 @@ import {
   saveMediaIsMusic,
   savePlaybackPosition,
   shouldPromptResume,
-} from '../src/utils/playbackProgress.ts';
+} from '../src/infrastructure/storage/playbackProgress.ts';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();

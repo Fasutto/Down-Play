@@ -18,20 +18,20 @@ import {
   PlatformService,
   ExternalPlaylist,
   MatchedTrack
-} from '../services/platform';
-import { DownloadFormat, PlaylistEntry, VideoCodec, VideoQuality } from '../types';
-import { joinDownloadPath, sanitizeFolderName } from '../utils/playlist';
-import { useLanguage } from '../i18n/LanguageContext';
-import { TitleTooltip } from './TitleTooltip';
-import { SubtitlePicker } from './SubtitlePicker';
-import { extractRawErrorMessage, localizeImportError } from '../utils/importErrors';
+} from '../../../infrastructure/platform/platform';
+import { DownloadFormat, PlaylistEntry, VideoCodec, VideoQuality } from '../../../shared/types';
+import { joinDownloadPath, sanitizeFolderName } from '../../analyzer/domain/playlist';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { SubtitlePicker } from '../../analyzer/ui/SubtitlePicker';
+import { extractRawErrorMessage, localizeImportError } from '../domain/importErrors';
 import {
   buildExistingDuplicateKeySet,
   findDownloadedTrackIndices,
   isTrackInDuplicateKeySet,
-} from '../utils/importDuplicates';
-import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
-import { formatDuration } from '../utils/timeRange';
+} from '../domain/importDuplicates';
+import { detectExternalPlaylistSource } from '../domain/externalPlaylistUrl';
+import { formatDuration } from '../../analyzer/domain/timeRange';
 
 interface PlaylistImportModalProps {
   isOpen: boolean;
@@ -43,7 +43,8 @@ interface PlaylistImportModalProps {
   defaultCodec?: VideoCodec;
   onClose: () => void;
   onConfirmDownload: (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string; playlistIndex?: number }[];
+    playlistTotal?: number;
     format: DownloadFormat;
     quality: VideoQuality;
     codec: VideoCodec;
@@ -383,13 +384,15 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     if (!playlist) return;
     const entries = matches
       .filter((m) => selectedIndices.has(m.index) && m.matched)
+      .sort((a, b) => a.index - b.index)
       .map((m) => ({
         url: m.matched!.url,
         title: m.matched!.title,
         thumbnail: m.matched!.thumbnail || m.source.coverUrl,
         duration: m.matched!.duration ?? m.source.durationSecs,
         format: (matchMode === 'video' && m.matchMode !== 'audio-fallback' ? 'video' : 'audio') as DownloadFormat,
-        channel: m.source.artist || m.matched!.uploader
+        channel: m.source.artist || m.matched!.uploader,
+        playlistIndex: m.index + 1
       }));
     if (entries.length === 0) return;
 
@@ -404,6 +407,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         : undefined;
     onConfirmDownload({
       entries,
+      playlistTotal: playlist.tracks.length,
       format: matchMode,
       quality: matchMode === 'audio' ? 'best' : defaultQuality,
       codec: defaultCodec,

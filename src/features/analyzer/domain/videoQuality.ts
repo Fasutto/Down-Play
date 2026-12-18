@@ -1,4 +1,4 @@
-import type { VideoMetadata } from '../types';
+import type { VideoMetadata } from '../../../shared/types';
 
 export interface VideoQualityOption {
   value: string;

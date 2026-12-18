@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   getAdjacentTask,
   getWrappedIndex,
-} from '../src/utils/playerNavigation.ts';
-import type { DownloadTask } from '../src/types/index.ts';
+} from '../src/features/player/domain/playerNavigation.ts';
+import type { DownloadTask } from '../src/shared/types/index.ts';
 
 function makeTask(id: string): DownloadTask {
   return {

@@ -1,4 +1,4 @@
-import type { ThemeMode } from '../utils/theme';
+import type { ThemeMode } from '../lib/theme';
 export type { ThemeMode };
 
 export type PlatformType = 'tauri' | 'web';

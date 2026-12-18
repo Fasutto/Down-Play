@@ -1,8 +1,5 @@
-pub mod webview_import;
-pub mod downloader;
-pub mod lyrics;
-pub mod media_protocol;
-pub mod playlist_import;
+use crate::application::{downloader, lyrics, playlist_import};
+use crate::infrastructure::{media_protocol, webview as webview_import};
 
 use downloader::{DownloadOptions, EngineStatus, VideoMetadata};
 use serde::Serialize;
@@ -788,7 +785,6 @@ fn cancel_playlist_import(session_id: String) -> bool {
     playlist_import::cancel_match_session(&session_id)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

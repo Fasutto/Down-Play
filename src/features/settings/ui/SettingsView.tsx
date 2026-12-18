@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2 } from 'lucide-react';
-import { AppSettings, CookiesBrowser, Language, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../types';
-import { PlatformService } from '../services/platform';
-import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../utils/speedLimit';
-import { ResolvedTheme } from '../utils/theme';
-import { useLanguage } from '../i18n/LanguageContext';
-import { ThemeSwitch } from './ThemeSwitch';
+import { AppSettings, CookiesBrowser, Language, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../../../shared/types';
+import { PlatformService } from '../../../infrastructure/platform/platform';
+import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/domain/speedLimit';
+import { ResolvedTheme } from '../../../shared/lib/theme';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { ThemeSwitch } from '../../../shared/ui/ThemeSwitch';
 
 interface SettingsViewProps {
   settings: AppSettings;

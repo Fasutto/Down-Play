@@ -19,23 +19,23 @@ import {
   Layers,
   ListMusic
 } from 'lucide-react';
-import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../types';
-import { PlatformService } from '../services/platform';
-import { isSupportedAutoPasteUrl } from '../utils/supportedPlatforms';
-import { extractVideoQualityOptions, resolveAvailableQuality } from '../utils/videoQuality';
-import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../utils/playlist';
-import { formatDuration, formatSecondsToTimestamp, validateClipRange } from '../utils/timeRange';
-import { extractBatchUrls } from '../utils/batchUrls';
-import { detectExternalPlaylistSource } from '../utils/externalPlaylistUrl';
-import { useLanguage } from '../i18n/LanguageContext';
-import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../constants/app';
+import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../../../shared/types';
+import { PlatformService } from '../../../infrastructure/platform/platform';
+import { isSupportedAutoPasteUrl } from '../domain/supportedPlatforms';
+import { extractVideoQualityOptions, resolveAvailableQuality } from '../domain/videoQuality';
+import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../domain/playlist';
+import { formatDuration, formatSecondsToTimestamp, validateClipRange } from '../domain/timeRange';
+import { extractBatchUrls } from '../domain/batchUrls';
+import { detectExternalPlaylistSource } from '../../playlist-import/domain/externalPlaylistUrl';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../../../shared/constants/app';
 
 const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
 import { SubtitlePicker } from './SubtitlePicker';
-import { TitleTooltip } from './TitleTooltip';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 
 const PlaylistImportModal = React.lazy(() =>
-  import('./PlaylistImportModal').then((m) => ({ default: m.PlaylistImportModal }))
+  import('../../playlist-import/ui/PlaylistImportModal').then((m) => ({ default: m.PlaylistImportModal }))
 );
 
 interface AnalyzerViewProps {
@@ -60,7 +60,8 @@ interface AnalyzerViewProps {
     outputSubdir?: string;
   }) => void;
   onAddPlaylistDownloads: (options: {
-    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string }[];
+    entries: { url: string; title: string; thumbnail?: string; duration?: number; format?: DownloadFormat; channel?: string; playlistIndex?: number }[];
+    playlistTotal?: number;
     format: DownloadFormat;
     quality: VideoQuality;
     qualityLabel?: string;
@@ -322,10 +323,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
     if (isPlaylist) {
       const seen = new Set<string>();
-      const selectedEntries = playlistEntries.filter((e, i) => {
-        if (!selectedIdx.has(i) || !e.url || seen.has(e.url)) return false;
+      const selectedEntries: { url: string; title: string; thumbnail?: string; duration?: number; playlistIndex: number }[] = [];
+      playlistEntries.forEach((e, i) => {
+        if (!selectedIdx.has(i) || !e.url || seen.has(e.url)) return;
         seen.add(e.url);
-        return true;
+        selectedEntries.push({ ...e, playlistIndex: i + 1 });
       });
       if (selectedEntries.length === 0) return;
       const subdir = sanitizeFolderName(customTitle.trim() || metadata.title);
@@ -339,6 +341,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           : undefined;
       onAddPlaylistDownloads({
         entries: selectedEntries,
+        playlistTotal: playlistEntries.length,
         format: format || 'video',
         quality: chosenQuality,
         qualityLabel,

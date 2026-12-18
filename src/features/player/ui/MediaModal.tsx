@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, FolderOpen, Film, Music, ChevronLeft, ChevronRight } from 'lucide-react';
-import { DownloadTask, ResumePlaybackMode } from '../types';
+import { DownloadTask, ResumePlaybackMode } from '../../../shared/types';
 import { CustomVideoPlayer, ResumePromptBridge } from './CustomVideoPlayer';
-import { PlatformService } from '../services/platform';
-import { useLanguage } from '../i18n/LanguageContext';
-import { getAdjacentTask } from '../utils/playerNavigation';
-import { resolveMediaIsMusic } from '../utils/playbackProgress';
-import { TitleTooltip } from './TitleTooltip';
-import { buildYouTubeEmbedUrl } from '../constants/app';
-import { isEditableShortcutTarget } from '../utils/keyboard';
+import { PlatformService } from '../../../infrastructure/platform/platform';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { getAdjacentTask } from '../domain/playerNavigation';
+import { resolveMediaIsMusic } from '../../../infrastructure/storage/playbackProgress';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { buildYouTubeEmbedUrl } from '../../../shared/constants/app';
+import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
 
 interface MediaModalProps {
   task: DownloadTask | null;

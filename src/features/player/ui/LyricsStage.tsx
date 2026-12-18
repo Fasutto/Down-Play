@@ -1,12 +1,12 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, X } from 'lucide-react';
-import { useLanguage } from '../i18n/LanguageContext';
+import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
-import { PlatformService, LyricsSearchCandidate } from '../services/platform';
-import { formatLyricsOffset, LYRICS_OFFSET_STEP_SECS } from '../utils/lyricsOffset';
-import { formatDuration } from '../utils/timeRange';
-import { isEditableShortcutTarget } from '../utils/keyboard';
-import { savePlayerVolume } from '../utils/playerVolume';
+import { PlatformService, LyricsSearchCandidate } from '../../../infrastructure/platform/platform';
+import { formatLyricsOffset, LYRICS_OFFSET_STEP_SECS } from '../../../infrastructure/storage/lyricsOffset';
+import { formatDuration } from '../../analyzer/domain/timeRange';
+import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
+import { savePlayerVolume } from '../../../infrastructure/storage/playerVolume';
 
 export interface LyricsStageTrack extends LyricsTaskLike {
   thumbnail?: string;

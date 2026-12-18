@@ -1,19 +1,19 @@
-use app_lib::downloader::{
+use app_lib::application::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
     enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
     parse_metadata, parse_progress_line, parse_track_meta_line, sanitize_filename,
     append_cookie_args, append_js_runtime_args, strip_cookies_args, validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
     validate_sponsorblock_mode, validate_subtitle_lang,
 };
-use app_lib::lyrics::{
+use app_lib::application::lyrics::{
     discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
     save_auto_lyrics_for_file,
 };
-use app_lib::playlist_import::{
+use app_lib::application::playlist_import::{
     ImportedTrack, MatchProgressPayload, cancel_match_session, import_external_playlist_url,
     match_tracks_with_yt_dlp, parse_playlist_text as parse_playlist_text_impl,
 };
-use app_lib::media_protocol::{
+use app_lib::infrastructure::media_protocol::{
     ALLOWED_ORIGINS, canonicalize_within_allowed_roots, ensure_and_register_root,
     is_allowed_media_ext, is_audio_ext, is_safe_user_dir, is_video_ext, mime_type_for,
     parse_range, register_existing_root,

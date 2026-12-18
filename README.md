@@ -1,4 +1,4 @@
-# Down-Play v1.10.2
+# Down-Play v1.10.3
 
 **Down-Play** is a modern, lightweight desktop application for downloading, importing, organizing, and playing video and audio from YouTube and hundreds of supported platforms. It is built with **React + TypeScript** on the frontend and **Rust + Tauri v2** on the native backend.
 
@@ -69,7 +69,7 @@ For detailed technical notes, release procedures, and security boundaries, see:
 Down-Play/
 ├── bin/                                # Bundled external binaries (yt-dlp.exe, ffmpeg.exe, ffprobe.exe)
 ├── docs/                               # Project documentation
-│   ├── ARCHITECTURE.md                 # Subsystems and implementation notes
+│   ├── ARCHITECTURE.md                 # Subsystems, layers and implementation notes
 │   ├── CHANGELOG.md                    # Detailed change history
 │   └── RELEASING.md                    # Release checklist and CI workflow guide
 ├── scripts/
@@ -77,40 +77,24 @@ Down-Play/
 ├── server/
 │   └── devApiMiddleware.ts             # Vite dev HTTP + SSE API middleware
 ├── tests/                              # Node unit tests (node --test tests/*.test.ts)
-├── src/                                # Frontend source (React + TypeScript)
-│   ├── components/
-│   │   ├── player/
-│   │   │   ├── PlayerSettingsMenu.tsx  # Playback speed, quality, subtitle & loop menu
-│   │   │   └── SubtitleOverlay.tsx     # Styled subtitle cue renderer
-│   │   ├── TopNavbar.tsx               # Custom titlebar, live app version, window controls
-│   │   ├── Sidebar.tsx                 # Navigation menu and engine status
-│   │   ├── AnalyzerView.tsx            # URL analyzer, playlist preview, clip trim & format picker
-│   │   ├── PlaylistImportModal.tsx     # Streaming playlist importer, Track matcher & WebView login bar
-│   │   ├── QueueView.tsx               # Active, paused, waiting, and completed download queue
-│   │   ├── LibraryView.tsx             # Local media library (Grid & List), sorting & custom playlists
-│   │   ├── MediaModal.tsx              # Unified playback modal, queue navigation & PiP coordinator
-│   │   ├── CustomVideoPlayer.tsx       # Shared video player with keyboard shortcuts & subtitles
-│   │   ├── AudioPlayerBar.tsx          # Docked persistent audio player bar
-│   │   ├── LyricsStage.tsx             # Synced LRCLIB lyrics viewer, offset controls & manual search
-│   │   ├── SubtitlePicker.tsx          # Embedded/sidecar subtitle selector & styling controls
-│   │   ├── SettingsView.tsx            # Theme, language, folder, cookies, WebView logins & updates
-│   │   └── AboutView.tsx               # Version, stack info & in-app signed updater
-│   ├── constants/app.ts                # Shared frontend constants
-│   ├── hooks/                          # useSyncedLyrics, useTimelineScrubber
-│   ├── i18n/                           # English / Spanish translations and LanguageContext
-│   ├── services/platform.ts            # Unified Tauri IPC & Web HTTP/SSE client
-│   ├── types/index.ts                  # Shared TypeScript interfaces
-│   ├── utils/                          # Quality, EMA speed, navigation, storageKeys, lyrics, etc.
-│   └── App.tsx                         # Root state, download scheduler, queue & playback routing
-└── src-tauri/                          # Native backend (Rust + Tauri v2)
+├── src/                                # Frontend source (Feature-Sliced Clean Architecture)
+│   ├── app/                            # Composition root (App.tsx, main.tsx, index.css, providers/LanguageContext.tsx)
+│   ├── shared/                         # Cross-cutting code (constants/, i18n/, lib/, types/, ui/)
+│   ├── infrastructure/                 # External adapters (platform/platform.ts, storage/*)
+│   └── features/                       # Vertical slices (domain/ + hooks/ + ui/)
+│       ├── analyzer/                   # URL/batch analysis, clip trim, quality & SubtitlePicker
+│       ├── playlist-import/            # External playlist import, duplicate check & PlaylistImportModal
+│       ├── queue/                      # Download queue, EMA speed, priority ordering & QueueView
+│       ├── library/                    # Local library sorting & LibraryView
+│       ├── player/                     # MediaModal, CustomVideoPlayer, AudioPlayerBar, LyricsStage, subtitles
+│       └── settings/                   # SettingsView & AboutView (in-app signed updater)
+└── src-tauri/                          # Native backend (Layered Rust + Tauri v2)
     └── src/
-        ├── scrapers/                   # Zero-IPC WebView2 scraper scripts (bridge_prelude, amazon, apple, spotify)
-        ├── lib.rs                      # Tauri command registration, updater & global media shortcuts
-        ├── downloader.rs               # yt-dlp/FFmpeg runner, pause/resume, progress parsing, library scan
-        ├── media_protocol.rs           # local-media:// protocol with canonical confinement & Range support
-        ├── lyrics.rs                   # Embedded/sidecar/LRCLIB lyrics & manual candidate search
-        ├── playlist_import.rs          # SSRF-safe HTTP scrapers, CSV/M3U/TXT parsers & YT Music matcher
-        ├── webview_import.rs           # Isolated WebView2 playlist scraper & interactive login windows
+        ├── lib.rs                      # Crate root & layer re-exports
+        ├── main.rs                     # Desktop binary entry point
+        ├── application/                # Core services (downloader.rs, lyrics.rs, playlist_import.rs)
+        ├── infrastructure/             # OS & I/O adapters (media_protocol.rs, webview/mod.rs + webview/scrapers/)
+        ├── delivery/                   # Transport layer (tauri.rs commands & plugin wiring)
         └── bin/server.rs               # Optional standalone Axum HTTP + SSE server
 ```
 
@@ -135,13 +119,13 @@ pnpm tauri:dev
 ### Running Tests, Verification & Version Bumps
 
 ```powershell
-# Node unit tests (65 tests across 20 files)
+# Node unit tests (67 tests across 20 files)
 node --test tests/*.test.ts
 
 # TypeScript + Vite production bundle
 pnpm build
 
-# Rust unit tests (44 tests) and full target check
+# Rust unit tests (45 tests) and full target check
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo check --all-targets --manifest-path src-tauri/Cargo.toml
 
@@ -181,6 +165,6 @@ pnpm tauri:build
 ```
 
 Generated Windows installers and binaries:
-- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.10.2_x64-setup.exe`
-- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.10.2_x64_en-US.msi`
+- **NSIS Installer (`.exe`):** `src-tauri/target/release/bundle/nsis/Down-Play_1.10.3_x64-setup.exe`
+- **MSI Installer (`.msi`):** `src-tauri/target/release/bundle/msi/Down-Play_1.10.3_x64_en-US.msi`
 - **Standalone Executable:** `src-tauri/target/release/app.exe`

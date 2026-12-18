@@ -4,6 +4,19 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.10.3]` — `chang_dev` Branch
+
+### Changed
+- **Clean Architecture folder migration**: Reorganized `src/` into Feature-Sliced Clean Architecture (`app/`, `shared/`, `infrastructure/`, `features/{analyzer,playlist-import,queue,library,player,settings}/`) and `src-tauri/src/` into layered modules (`application/`, `infrastructure/`, `delivery/`).
+
+### Fixed
+- **Original playlist download & save order**:
+  - Added `formatPlaylistTrackTitle` (`src/features/analyzer/domain/playlist.ts`) and wired `playlistIndex` / `playlistTotal` from `AnalyzerView` and `PlaylistImportModal` (explicitly sorted by `m.index`) into `App.tsx` so playlist tracks save with zero-padded numeric prefixes (`01 - ...`, `02 - ...`) matching their original playlist position.
+  - Updated `buildExistingDuplicateKeySet` (`importDuplicates.ts`) to also match numbered track filenames against source/matched titles.
+  - Updated `sortPlaylistGroups` (`librarySort.ts`) to preserve numeric track order (`01, 02, 03...`) inside numbered playlist folders under the default `newest` sort.
+
+---
+
 ## `[1.10.2]` — `chang_dev` Branch
 
 ### Fixed

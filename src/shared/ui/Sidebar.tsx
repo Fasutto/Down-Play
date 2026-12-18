@@ -1,7 +1,7 @@
 import React from 'react';
 import { SlidersHorizontal, ListFilter, Library, Settings, Info } from 'lucide-react';
 import { ActiveTab, ThemeMode } from '../types';
-import { useLanguage } from '../i18n/LanguageContext';
+import { useLanguage } from '../../app/providers/LanguageContext';
 import { ThemeSwitch } from './ThemeSwitch';
 
 interface SidebarProps {

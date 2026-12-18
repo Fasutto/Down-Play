@@ -7,7 +7,7 @@ import {
   formatSubtitleLanguageName,
   loadSavedSubtitleState,
   saveSubtitleState
-} from '../src/utils/subtitleStyle.ts';
+} from '../src/features/player/domain/subtitleStyle.ts';
 
 describe('subtitleStyle utilities', () => {
   it('parses VTT cues and strips inline tags', () => {

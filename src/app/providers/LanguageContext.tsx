@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useMemo } from 'react';
-import { Language } from '../types';
-import { translations, TranslationSchema } from './translations';
+import { Language } from '../../shared/types';
+import { translations, TranslationSchema } from '../../shared/i18n/translations';
 
 interface LanguageContextValue {
   language: Language;

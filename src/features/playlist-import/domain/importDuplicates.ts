@@ -20,11 +20,18 @@ export interface DuplicateCheckTrackLike {
   };
 }
 
+const LEADING_TRACK_NUM_RE = /^\d{1,4}\s*[-._)]\s*/;
+
 export function buildExistingDuplicateKeySet(existingTitles: string[]): Set<string> {
   const existingKeys = new Set<string>();
   for (const rawTitle of existingTitles) {
     const k = normalizeDuplicateKey(rawTitle);
     if (k.length >= 2) existingKeys.add(k);
+    const withoutPrefix = rawTitle.trim().replace(LEADING_TRACK_NUM_RE, '');
+    if (withoutPrefix !== rawTitle.trim()) {
+      const strippedKey = normalizeDuplicateKey(withoutPrefix);
+      if (strippedKey.length >= 2) existingKeys.add(strippedKey);
+    }
   }
   return existingKeys;
 }

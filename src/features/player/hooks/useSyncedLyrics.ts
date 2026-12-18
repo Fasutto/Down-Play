@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PlatformService } from '../services/platform';
-import { parseLrc, findActiveLrcIndex, LrcLine } from '../utils/lrcParser';
-import { clampLyricsOffset, loadLyricsOffset, saveLyricsOffset } from '../utils/lyricsOffset';
+import { PlatformService } from '../../../infrastructure/platform/platform';
+import { parseLrc, findActiveLrcIndex, LrcLine } from '../domain/lrcParser';
+import { clampLyricsOffset, loadLyricsOffset, saveLyricsOffset } from '../../../infrastructure/storage/lyricsOffset';
 
 export interface SyncedLyricsState {
   lines: LrcLine[];

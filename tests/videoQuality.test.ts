@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   extractVideoQualityOptions,
   resolveAvailableQuality,
-} from '../src/utils/videoQuality.ts';
+} from '../src/features/analyzer/domain/videoQuality.ts';
 
 test('extracts real available video qualities sorted descending and filters audio/mhtml', () => {
   const formats = [

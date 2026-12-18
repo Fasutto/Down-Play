@@ -4,7 +4,7 @@ import {
   normalizeLibrarySortMode,
   sortLibraryItems,
   sortPlaylistGroups,
-} from '../src/utils/librarySort.ts';
+} from '../src/features/library/domain/librarySort.ts';
 
 test('normalizeLibrarySortMode falls back to newest for invalid values', () => {
   assert.equal(normalizeLibrarySortMode('newest'), 'newest');
@@ -72,4 +72,23 @@ test('sortPlaylistGroups keeps single downloads last and sorts items inside each
 
   const bySize = sortPlaylistGroups(groups, 'size');
   assert.deepEqual(bySize.map((g) => g.name), ['Acoustic', 'Chill', 'Single Downloads']);
+});
+
+test('sortPlaylistGroups preserves original track number order for numbered playlist folders under default newest sort', () => {
+  const groups = [
+    {
+      isSingle: false,
+      name: 'My Playlist',
+      items: [
+        { title: '03 - Third Song', createdAt: 100, totalBytes: 300 },
+        { title: '01 - First Song', createdAt: 300, totalBytes: 100 },
+        { title: '02 - Second Song', createdAt: 500, totalBytes: 200 },
+      ],
+    },
+  ];
+  const sorted = sortPlaylistGroups(groups, 'newest');
+  assert.deepEqual(
+    sorted[0].items.map((i) => i.title),
+    ['01 - First Song', '02 - Second Song', '03 - Third Song'],
+  );
 });

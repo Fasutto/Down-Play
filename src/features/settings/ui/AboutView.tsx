@@ -13,9 +13,9 @@ import {
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { AppUpdateHandle, PlatformService } from '../services/platform';
-import { useLanguage } from '../i18n/LanguageContext';
-import { APP_VERSION } from '../utils/appVersion';
+import { AppUpdateHandle, PlatformService } from '../../../infrastructure/platform/platform';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { APP_VERSION } from '../../../shared/lib/appVersion';
 
 export const AboutView: React.FC = () => {
   const { t } = useLanguage();

@@ -4,7 +4,7 @@ import {
   getNextTheme,
   normalizeThemeMode,
   resolveTheme,
-} from '../src/utils/theme.ts';
+} from '../src/shared/lib/theme.ts';
 
 test('getNextTheme cycles light -> dark -> system -> light', () => {
   assert.equal(getNextTheme('light'), 'dark');

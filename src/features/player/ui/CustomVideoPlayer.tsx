@@ -20,7 +20,7 @@ import {
   Subtitles,
   Mic2
 } from 'lucide-react';
-import { useLanguage } from '../i18n/LanguageContext';
+import { useLanguage } from '../../../app/providers/LanguageContext';
 import {
   VttCue,
   SubtitleStyleConfig,
@@ -30,23 +30,23 @@ import {
   saveSubtitleStyle,
   loadSavedSubtitleState,
   saveSubtitleState
-} from '../utils/subtitleStyle';
-import { SubtitleOverlay } from './player/SubtitleOverlay';
-import { PlayerSettingsMenu, SettingsMenuView } from './player/PlayerSettingsMenu';
-import { ResumePlaybackMode } from '../types';
-import { PlatformService, SidecarSubtitle } from '../services/platform';
-import { loadSavedPlayerVolume, savePlayerVolume } from '../utils/playerVolume';
+} from '../domain/subtitleStyle';
+import { SubtitleOverlay } from './SubtitleOverlay';
+import { PlayerSettingsMenu, SettingsMenuView } from './PlayerSettingsMenu';
+import { ResumePlaybackMode } from '../../../shared/types';
+import { PlatformService, SidecarSubtitle } from '../../../infrastructure/platform/platform';
+import { loadSavedPlayerVolume, savePlayerVolume } from '../../../infrastructure/storage/playerVolume';
 import {
   loadPlaybackPosition,
   savePlaybackPosition,
   clearPlaybackPosition,
   shouldPromptResume,
   formatResumeTime
-} from '../utils/playbackProgress';
-import { TitleTooltip } from './TitleTooltip';
-import { isEditableShortcutTarget } from '../utils/keyboard';
+} from '../../../infrastructure/storage/playbackProgress';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
 import { useTimelineScrubber } from '../hooks/useTimelineScrubber';
-import { formatDuration } from '../utils/timeRange';
+import { formatDuration } from '../../analyzer/domain/timeRange';
 
 const LyricsStage = React.lazy(() =>
   import('./LyricsStage').then((m) => ({ default: m.LyricsStage }))

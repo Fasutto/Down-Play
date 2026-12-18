@@ -71,13 +71,45 @@ export function sortLibraryItems<T extends SortableLibraryItem>(
   return copy;
 }
 
+const TRACK_NUMBER_PREFIX_RE = /^(\d{1,4})\s*[-._)]\s*/;
+
+export function extractTrackNumberPrefix(title: string): number | null {
+  const match = TRACK_NUMBER_PREFIX_RE.exec(title.trim());
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function sortPlaylistFolderItems<T extends SortableLibraryItem>(
+  items: readonly T[],
+  mode: LibrarySortMode,
+): T[] {
+  if (mode === 'newest' && items.length >= 2) {
+    const numberedCount = items.reduce(
+      (acc, item) => acc + (extractTrackNumberPrefix(item.title) !== null ? 1 : 0),
+      0,
+    );
+    if (numberedCount * 2 >= items.length) {
+      return [...items].sort((a, b) => {
+        const na = extractTrackNumberPrefix(a.title);
+        const nb = extractTrackNumberPrefix(b.title);
+        if (na !== null && nb !== null && na !== nb) return na - nb;
+        if (na !== null && nb === null) return -1;
+        if (na === null && nb !== null) return 1;
+        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+      });
+    }
+  }
+  return sortLibraryItems(items, mode);
+}
+
 export function sortPlaylistGroups<T extends SortableLibraryItem, G extends SortablePlaylistGroup<T>>(
   groups: readonly G[],
   mode: LibrarySortMode,
 ): G[] {
   const copy = groups.map((group) => ({
     ...group,
-    items: sortLibraryItems(group.items, mode),
+    items: group.isSingle ? sortLibraryItems(group.items, mode) : sortPlaylistFolderItems(group.items, mode),
   }));
 
   copy.sort((a, b) => {

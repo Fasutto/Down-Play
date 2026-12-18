@@ -20,16 +20,16 @@ import {
   Check,
   ArrowUpDown
 } from 'lucide-react';
-import { DownloadTask } from '../types';
-import { PlatformService, LibraryScanItem } from '../services/platform';
-import { useLanguage } from '../i18n/LanguageContext';
+import { DownloadTask } from '../../../shared/types';
+import { PlatformService, LibraryScanItem } from '../../../infrastructure/platform/platform';
+import { useLanguage } from '../../../app/providers/LanguageContext';
 import {
   LibrarySortMode,
   loadLibrarySortMode,
   saveLibrarySortMode,
   sortLibraryItems,
   sortPlaylistGroups
-} from '../utils/librarySort';
+} from '../domain/librarySort';
 import {
   CustomPlaylist,
   loadCustomPlaylists,
@@ -41,9 +41,9 @@ import {
   removeFileFromPlaylist,
   normalizeMediaPathKey,
   pruneMissingFiles
-} from '../utils/customPlaylists';
-import { TitleTooltip } from './TitleTooltip';
-import { STORAGE_KEYS } from '../utils/storageKeys';
+} from '../../../infrastructure/storage/customPlaylists';
+import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { STORAGE_KEYS } from '../../../shared/constants/storageKeys';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
 const SINGLE_GROUP_KEY = '__single__';

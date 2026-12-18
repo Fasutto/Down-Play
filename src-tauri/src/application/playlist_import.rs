@@ -1,4 +1,4 @@
-use crate::downloader::{PlaylistEntry, append_cookie_args, new_command};
+use crate::application::downloader::{PlaylistEntry, append_cookie_args, new_command};
 use regex::Regex;
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { translations } from '../src/i18n/translations.ts';
-import { extractRawErrorMessage, localizeImportError } from '../src/utils/importErrors.ts';
+import { translations } from '../src/shared/i18n/translations.ts';
+import { extractRawErrorMessage, localizeImportError } from '../src/features/playlist-import/domain/importErrors.ts';
 
 test('localizeImportError maps Amazon and URL validation codes to English and Spanish', () => {
   const enErrors = translations.en.importModal.errors;

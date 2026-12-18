@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildPlaylistQualityOptions,
+  formatPlaylistTrackTitle,
   hasVideoAndPlaylistParams,
   joinDownloadPath,
   sanitizeFolderName,
-} from '../src/utils/playlist.ts';
+} from '../src/features/analyzer/domain/playlist.ts';
 
 test('sanitizeFolderName removes invalid filesystem characters and trims trailing dots', () => {
   assert.equal(sanitizeFolderName('Pop Music: Top 50 / 2026?'), 'Pop Music Top 50 2026');
@@ -53,4 +54,11 @@ test('buildPlaylistQualityOptions returns standard batch quality options', () =>
   assert.equal(opts[0].label, 'Best');
   assert.ok(opts.some((o) => o.value === '1080' && o.label === '1080p Full HD'));
   assert.ok(opts.some((o) => o.value === '720' && o.label === '720p HD'));
+});
+
+test('formatPlaylistTrackTitle zero-pads track numbers and avoids double prefixing', () => {
+  assert.equal(formatPlaylistTrackTitle(1, 12, 'Blinding Lights'), '01 - Blinding Lights');
+  assert.equal(formatPlaylistTrackTitle(12, 12, 'Nightcall'), '12 - Nightcall');
+  assert.equal(formatPlaylistTrackTitle(5, 120, 'Track Five'), '005 - Track Five');
+  assert.equal(formatPlaylistTrackTitle(3, 10, '03 - Already Numbered'), '03 - Already Numbered');
 });

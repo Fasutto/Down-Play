@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findActiveLrcIndex, parseLrc } from '../src/utils/lrcParser.ts';
+import { findActiveLrcIndex, parseLrc } from '../src/features/player/domain/lrcParser.ts';
 
 test('parseLrc parses timestamps, multi-tag lines, and skips metadata headers', () => {
   const sample = `[ar:Artist]

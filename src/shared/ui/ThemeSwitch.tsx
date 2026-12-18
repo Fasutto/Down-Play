@@ -1,7 +1,7 @@
 import React from 'react';
 import { Moon, Smartphone, Sun } from 'lucide-react';
 import { ThemeMode } from '../types';
-import { useLanguage } from '../i18n/LanguageContext';
+import { useLanguage } from '../../app/providers/LanguageContext';
 
 interface ThemeSwitchProps {
   theme: ThemeMode;

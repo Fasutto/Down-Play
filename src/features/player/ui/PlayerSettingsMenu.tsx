@@ -1,7 +1,7 @@
 import React from 'react';
 import { Settings, Subtitles, Gauge, ChevronLeft, ChevronRight, Check } from 'lucide-react';
-import { useLanguage } from '../../i18n/LanguageContext';
-import { SidecarSubtitle } from '../../services/platform';
+import { useLanguage } from '../../../app/providers/LanguageContext';
+import { SidecarSubtitle } from '../../../infrastructure/platform/platform';
 import {
   SubtitleStyleConfig,
   DEFAULT_SUBTITLE_STYLE,
@@ -12,7 +12,7 @@ import {
   SUB_FONT_OPACITY_OPTIONS,
   SUB_EDGE_OPTIONS,
   formatSubtitleLangLabel
-} from '../../utils/subtitleStyle';
+} from '../domain/subtitleStyle';
 
 export type SettingsMenuView =
   | null
