@@ -1,13 +1,48 @@
 use crate::application::{downloader, lyrics, playlist_import};
 use crate::infrastructure::{media_protocol, webview as webview_import};
 
-use downloader::{DownloadOptions, EngineStatus, VideoMetadata};
+use downloader::{CachedThumbStatus, DownloadOptions, EngineStatus, VideoMetadata};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryThumbUpdate {
+    pub file_path: String,
+    pub thumbnail: String,
+}
+
+static THUMB_JOB_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn artist_cache() -> &'static Mutex<HashMap<(String, u64, u64), Option<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, u64, u64), Option<String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_cached_audio_artist(path: &Path, clean_title: &str, size_bytes: u64, created_at: u64) -> Option<String> {
+    let key = (path.to_string_lossy().to_string(), size_bytes, created_at);
+    if let Ok(guard) = artist_cache().lock() {
+        if let Some(cached) = guard.get(&key) {
+            return cached.clone();
+        }
+    }
+    let resolved = lyrics::read_mp3_id3_artist(path)
+        .or_else(|| lyrics::infer_artist_from_stem(clean_title));
+    if let Ok(mut guard) = artist_cache().lock() {
+        if guard.len() > 8192 {
+            guard.clear();
+        }
+        guard.insert(key, resolved.clone());
+    }
+    resolved
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,9 +236,9 @@ fn collect_media_from_dir(
         let item_idx = items.len();
 
         let ext_upper = ext_lower.to_uppercase();
+        let size_bytes = meta.len();
         let artist = if !is_video {
-            lyrics::read_mp3_id3_artist(&path)
-                .or_else(|| lyrics::infer_artist_from_stem(&clean_title))
+            get_cached_audio_artist(&path, &clean_title, size_bytes, created_at)
         } else {
             None
         };
@@ -311,51 +346,92 @@ async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibrarySca
         .map(|d| d.join("thumbs"))
         .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
 
+    let app_for_bg = app.clone();
     tokio::task::spawn_blocking(move || {
         let dir = Path::new(&dir_path);
         let mut items = Vec::new();
         let mut thumb_jobs = Vec::new();
         collect_media_from_dir(dir, &mut items, &mut thumb_jobs, true, None);
 
+        let mut missing_jobs = Vec::new();
         if let Some(cache_dir) = thumbs_cache_dir.as_deref() {
-            if !thumb_jobs.is_empty() {
-                let ff_ref = ffmpeg.as_deref();
-                let worker_count = thumb_jobs.len().min(4).max(1);
-                let chunk_size = thumb_jobs.len().div_ceil(worker_count);
-                let mut resolved_thumbs: Vec<(usize, String)> = Vec::with_capacity(thumb_jobs.len());
-                std::thread::scope(|s| {
-                    let handles: Vec<_> = thumb_jobs
-                        .chunks(chunk_size)
-                        .map(|chunk| {
-                            s.spawn(move || {
-                                let mut local_out = Vec::with_capacity(chunk.len());
-                                for job in chunk {
-                                    if let Some(extracted) = downloader::extract_or_get_cached_thumbnail(
-                                        ff_ref,
-                                        &job.path,
-                                        cache_dir,
-                                        job.is_video,
-                                        job.size_bytes,
-                                        job.created_at,
-                                    ) {
-                                        local_out.push((job.index, media_protocol::to_local_media_url(&extracted)));
-                                    }
-                                }
-                                local_out
-                            })
-                        })
-                        .collect();
-                    for h in handles {
-                        if let Ok(part) = h.join() {
-                            resolved_thumbs.extend(part);
+            for job in thumb_jobs {
+                match downloader::check_cached_thumbnail(
+                    &job.path,
+                    cache_dir,
+                    job.is_video,
+                    job.size_bytes,
+                    job.created_at,
+                ) {
+                    CachedThumbStatus::Hit(jpg_path) => {
+                        if let Some(item) = items.get_mut(job.index) {
+                            item.thumbnail = media_protocol::to_local_media_url(&jpg_path);
                         }
                     }
-                });
-                for (idx, url) in resolved_thumbs {
-                    if let Some(item) = items.get_mut(idx) {
-                        item.thumbnail = url;
+                    CachedThumbStatus::Miss => {}
+                    CachedThumbStatus::NeedsExtract => {
+                        if let Some(item) = items.get(job.index) {
+                            missing_jobs.push((
+                                item.file_path.clone(),
+                                job.path,
+                                job.is_video,
+                                job.size_bytes,
+                                job.created_at,
+                            ));
+                        }
                     }
                 }
+            }
+        }
+
+        if !missing_jobs.is_empty() {
+            if let (Some(cache_dir), Some(ff_bin)) = (thumbs_cache_dir, ffmpeg) {
+                let gen_id = THUMB_JOB_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::task::spawn_blocking(move || {
+                    let worker_count = missing_jobs.len().min(2).max(1);
+                    let chunk_size = missing_jobs.len().div_ceil(worker_count);
+                    let ff_ref = Some(ff_bin.as_path());
+                    let cache_ref = cache_dir.as_path();
+                    let app_ref = &app_for_bg;
+                    std::thread::scope(|s| {
+                        for chunk in missing_jobs.chunks(chunk_size) {
+                            s.spawn(move || {
+                                let mut batch: Vec<LibraryThumbUpdate> = Vec::with_capacity(4);
+                                for (file_path, path, is_video, size_bytes, created_at) in chunk {
+                                    if THUMB_JOB_GENERATION.load(Ordering::SeqCst) != gen_id {
+                                        break;
+                                    }
+                                    if let Some(extracted) =
+                                        downloader::extract_or_get_cached_thumbnail(
+                                            ff_ref,
+                                            path,
+                                            cache_ref,
+                                            *is_video,
+                                            *size_bytes,
+                                            *created_at,
+                                        )
+                                    {
+                                        batch.push(LibraryThumbUpdate {
+                                            file_path: file_path.clone(),
+                                            thumbnail: media_protocol::to_local_media_url(&extracted),
+                                        });
+                                        if batch.len() >= 4 {
+                                            let _ = app_ref.emit(
+                                                "library-thumbs-ready",
+                                                std::mem::take(&mut batch),
+                                            );
+                                        }
+                                    }
+                                }
+                                if !batch.is_empty()
+                                    && THUMB_JOB_GENERATION.load(Ordering::SeqCst) == gen_id
+                                {
+                                    let _ = app_ref.emit("library-thumbs-ready", batch);
+                                }
+                            });
+                        }
+                    });
+                });
             }
         }
 

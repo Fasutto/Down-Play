@@ -341,6 +341,43 @@ pub async fn get_engine_status(app: &AppHandle) -> EngineStatus {
     }
 }
 
+pub enum CachedThumbStatus {
+    Hit(PathBuf),
+    Miss,
+    NeedsExtract,
+}
+
+fn thumbnail_cache_key(media_path: &Path, is_video: bool, size_bytes: u64, created_at: u64) -> String {
+    let mut hasher = DefaultHasher::new();
+    media_path.to_string_lossy().hash(&mut hasher);
+    size_bytes.hash(&mut hasher);
+    created_at.hash(&mut hasher);
+    let prefix = if is_video { "thumb" } else { "thumb_a2" };
+    format!("{prefix}_{:016x}", hasher.finish())
+}
+
+pub fn check_cached_thumbnail(
+    media_path: &Path,
+    cache_dir: &Path,
+    is_video: bool,
+    size_bytes: u64,
+    created_at: u64,
+) -> CachedThumbStatus {
+    let key = thumbnail_cache_key(media_path, is_video, size_bytes, created_at);
+    let jpg_path = cache_dir.join(format!("{key}.jpg"));
+    if jpg_path.is_file() {
+        if let Ok(meta) = jpg_path.metadata() {
+            if meta.len() > 0 {
+                return CachedThumbStatus::Hit(jpg_path);
+            }
+        }
+    }
+    if cache_dir.join(format!("{key}.miss")).exists() {
+        return CachedThumbStatus::Miss;
+    }
+    CachedThumbStatus::NeedsExtract
+}
+
 pub fn extract_or_get_cached_thumbnail(
     ffmpeg: Option<&Path>,
     media_path: &Path,
@@ -349,13 +386,7 @@ pub fn extract_or_get_cached_thumbnail(
     size_bytes: u64,
     created_at: u64,
 ) -> Option<PathBuf> {
-    let mut hasher = DefaultHasher::new();
-    media_path.to_string_lossy().hash(&mut hasher);
-    size_bytes.hash(&mut hasher);
-    created_at.hash(&mut hasher);
-    let prefix = if is_video { "thumb" } else { "thumb_a2" };
-    let key = format!("{prefix}_{:016x}", hasher.finish());
-
+    let key = thumbnail_cache_key(media_path, is_video, size_bytes, created_at);
     let jpg_path = cache_dir.join(format!("{key}.jpg"));
     if jpg_path.is_file() {
         if let Ok(meta) = jpg_path.metadata() {
@@ -916,7 +947,8 @@ pub fn validate_subtitle_lang(raw: &str) -> Option<String> {
     }
     static SUB_RE: OnceLock<Regex> = OnceLock::new();
     let re = SUB_RE.get_or_init(|| {
-        Regex::new(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$").expect("valid subtitle lang regex")
+        Regex::new(r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9_]{2,24}){0,3}$")
+            .expect("valid subtitle lang regex")
     });
     let mut parts: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
@@ -2718,6 +2750,11 @@ mod tests {
         assert_eq!(validate_subtitle_lang("es"), Some("es".to_string()));
         assert_eq!(validate_subtitle_lang("pt-BR"), Some("pt-BR".to_string()));
         assert_eq!(validate_subtitle_lang("en-US-orig"), Some("en-US-orig".to_string()));
+        assert_eq!(validate_subtitle_lang("en-0hllRZe4s5s"), Some("en-0hllRZe4s5s".to_string()));
+        assert_eq!(
+            validate_subtitle_lang("zh-Hans-en-0hllRZe4s5s"),
+            Some("zh-Hans-en-0hllRZe4s5s".to_string())
+        );
         assert_eq!(validate_subtitle_lang("en-US, ko, ko-orig"), Some("en-US,ko,ko-orig".to_string()));
         assert_eq!(validate_subtitle_lang("all"), Some("all".to_string()));
         assert_eq!(validate_subtitle_lang("off"), None);

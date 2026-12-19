@@ -119,6 +119,132 @@
   color: #0e7490;
 }
 
+.theme-oled {
+  --bg-app: #000000;
+  --bg-sidebar: #000000;
+  --bg-card: #08080b;
+  --bg-card-subtle: #101015;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --text-primary: #fafafa;
+  --text-secondary: #8e95a5;
+  --accent-pink: #f43f5e;
+  --accent-pink-hover: #e11d48;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+}
+
+.theme-midnight {
+  --bg-app: #060913;
+  --bg-sidebar: #04060d;
+  --bg-card: #0c1222;
+  --bg-card-subtle: #111a30;
+  --border-subtle: rgba(56, 189, 248, 0.14);
+  --text-primary: #f0f9ff;
+  --text-secondary: #94a3b8;
+  --accent-pink: #06b6d4;
+  --accent-pink-hover: #0891b2;
+  --accent-soft: rgba(6, 182, 212, 0.18);
+  --accent-text: #22d3ee;
+  --accent-text-light: #67e8f9;
+  --accent-border: rgba(6, 182, 212, 0.55);
+  --accent-glow: rgba(6, 182, 212, 0.35);
+}
+
+.theme-forest {
+  --bg-app: #09110e;
+  --bg-sidebar: #060c0a;
+  --bg-card: #101d18;
+  --bg-card-subtle: #162821;
+  --border-subtle: rgba(52, 211, 153, 0.14);
+  --text-primary: #ecfdf5;
+  --text-secondary: #94a3b8;
+  --accent-pink: #10b981;
+  --accent-pink-hover: #059669;
+  --accent-soft: rgba(16, 185, 129, 0.18);
+  --accent-text: #34d399;
+  --accent-text-light: #6ee7b7;
+  --accent-border: rgba(16, 185, 129, 0.55);
+  --accent-glow: rgba(16, 185, 129, 0.35);
+}
+
+.theme-amethyst {
+  --bg-app: #110c1a;
+  --bg-sidebar: #0b0812;
+  --bg-card: #1a1228;
+  --bg-card-subtle: #231936;
+  --border-subtle: rgba(167, 139, 250, 0.15);
+  --text-primary: #f5f3ff;
+  --text-secondary: #a1a1aa;
+  --accent-pink: #8b5cf6;
+  --accent-pink-hover: #7c3aed;
+  --accent-soft: rgba(139, 92, 246, 0.18);
+  --accent-text: #a78bfa;
+  --accent-text-light: #c4b5fd;
+  --accent-border: rgba(139, 92, 246, 0.55);
+  --accent-glow: rgba(139, 92, 246, 0.35);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .btn-action-primary {
+  background: linear-gradient(135deg, var(--accent-pink) 0%, var(--accent-pink-hover) 100%);
+  box-shadow: 0 4px 14px var(--accent-glow);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .btn-action-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--accent-text) 0%, var(--accent-pink) 100%);
+  box-shadow: 0 6px 24px var(--accent-glow);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .bg-rose-500 {
+  background-color: var(--accent-pink);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .bg-rose-500.hover\:bg-rose-600:hover {
+  background-color: var(--accent-pink-hover);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .from-rose-500 {
+  --tw-gradient-from: var(--accent-pink) var(--tw-gradient-from-position);
+  --tw-gradient-to: transparent var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .to-pink-500 {
+  --tw-gradient-to: var(--accent-pink-hover) var(--tw-gradient-to-position);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .shadow-rose-500\/25 {
+  box-shadow: 0 10px 15px -3px var(--accent-glow);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .bg-rose-500\/15,
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .bg-rose-500\/20 {
+  background-color: var(--accent-soft);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .text-rose-400 {
+  color: var(--accent-text);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .text-rose-300 {
+  color: var(--accent-text-light);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .border-rose-500\/40,
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .border-rose-500\/50,
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .border-rose-500\/60,
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .border-rose-500\/70,
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .focus\:border-rose-500\/60:focus {
+  border-color: var(--accent-border);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .ring-rose-500\/40 {
+  --tw-ring-color: var(--accent-border);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst) .accent-rose-500 {
+  accent-color: var(--accent-pink);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -160,7 +286,11 @@ body.theme-transition *::after {
   transition: background 0.25s ease, border-color 0.25s ease, color 0.25s ease;
 }
 
-.theme-switch.dark {
+.theme-switch.dark,
+.theme-switch.oled,
+.theme-switch.midnight,
+.theme-switch.forest,
+.theme-switch.amethyst {
   background: rgba(0, 0, 0, 0.4);
 }
 

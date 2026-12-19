@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { PlatformType, VideoMetadata, DownloadTask, PlaylistEntry } from '../../shared/types';
@@ -193,6 +194,23 @@ export class PlatformService {
   public static subscribeEngineStatus(onUpdated: () => void): () => void {
     if (!isTauri()) return () => {};
     const unlistenPromise = listen('engine-status-updated', () => onUpdated());
+    return () => {
+      unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }
+
+  public static subscribeLibraryThumbUpdates(
+    onUpdates: (updates: { filePath: string; thumbnail: string }[]) => void
+  ): () => void {
+    if (!isTauri()) return () => {};
+    const unlistenPromise = listen<{ filePath: string; thumbnail: string }[]>(
+      'library-thumbs-ready',
+      (event) => {
+        if (Array.isArray(event.payload) && event.payload.length > 0) {
+          onUpdates(event.payload);
+        }
+      }
+    );
     return () => {
       unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
     };
@@ -518,6 +536,28 @@ export class PlatformService {
       const msg = await res.text().catch(() => '');
       throw new Error(msg || `HTTP ${res.status}`);
     }
+  }
+
+  public static async setUiZoom(scale: number): Promise<void> {
+    const applyDomFallback = () => {
+      if (typeof document !== 'undefined') {
+        document.documentElement.style.fontSize =
+          scale === 1 ? '' : `${Math.round(scale * 100)}%`;
+      }
+    };
+    if (isTauri()) {
+      try {
+        await getCurrentWebview().setZoom(scale);
+        if (typeof document !== 'undefined') {
+          document.documentElement.style.fontSize = '';
+        }
+        return;
+      } catch {
+        applyDomFallback();
+        return;
+      }
+    }
+    applyDomFallback();
   }
 
   public static async getPlaylistOrderJson(dirPath: string): Promise<string> {

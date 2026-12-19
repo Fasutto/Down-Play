@@ -126,7 +126,7 @@ function validateSubtitleLang(raw: unknown): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /^(off|none)$/i.test(trimmed)) return null;
   if (/^all$/i.test(trimmed)) return 'all';
-  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/;
+  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9_]{2,24}){0,3}$/;
   const parts: string[] = [];
   const seen = new Set<string>();
   for (const seg of trimmed.split(',')) {

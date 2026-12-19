@@ -1,4 +1,28 @@
 import type { Language } from '../types';
+import { zh } from './locales/zh';
+import { hi } from './locales/hi';
+import { ar } from './locales/ar';
+import { fr } from './locales/fr';
+import { pt } from './locales/pt';
+import { ko } from './locales/ko';
+
+export const LANGUAGE_OPTIONS: readonly { id: Language; label: string; badge: string }[] = [
+  { id: 'es', label: 'Español', badge: 'ES' },
+  { id: 'en', label: 'English', badge: 'EN' },
+  { id: 'zh', label: '中文', badge: 'ZH' },
+  { id: 'hi', label: 'हिन्दी', badge: 'HI' },
+  { id: 'ar', label: 'العربية', badge: 'AR' },
+  { id: 'fr', label: 'Français', badge: 'FR' },
+  { id: 'pt', label: 'Português', badge: 'PT' },
+  { id: 'ko', label: '한국어', badge: 'KO' },
+];
+
+export function normalizeLanguage(raw?: string | null): Language {
+  if (raw && LANGUAGE_OPTIONS.some((opt) => opt.id === raw)) {
+    return raw as Language;
+  }
+  return 'es';
+}
 
 export interface TranslationSchema {
   common: {
@@ -260,11 +284,16 @@ export interface TranslationSchema {
     appearanceTitle: string;
     appearanceLightActive: string;
     appearanceDarkActive: string;
+    appearanceThemeActive: (themeLabel: string) => string;
     appearanceSystemActive: (resolvedLabel: string) => string;
     themeTooltip: (label: string) => string;
     themeSwitchAria: (label: string) => string;
     darkLabel: string;
     lightLabel: string;
+    oledLabel: string;
+    midnightLabel: string;
+    forestLabel: string;
+    amethystLabel: string;
     systemLabel: string;
     languageTitle: string;
     languageSubtitle: string;
@@ -445,7 +474,7 @@ export const translations: Record<Language, TranslationSchema> = {
       minimize: 'Minimizar',
       maximize: 'Maximizar',
       close: 'Cerrar',
-      switchLanguageTitle: 'Cambiar idioma (ES / EN)',
+      switchLanguageTitle: 'Cambiar idioma',
     },
     sidebar: {
       navigation: 'Navegación',
@@ -703,11 +732,16 @@ export const translations: Record<Language, TranslationSchema> = {
       appearanceTitle: 'Apariencia',
       appearanceLightActive: 'Modo Claro activo',
       appearanceDarkActive: 'Modo Oscuro activo',
+      appearanceThemeActive: (themeLabel) => `Tema ${themeLabel} activo`,
       appearanceSystemActive: (resolvedLabel) => `Modo Sistema activo (${resolvedLabel})`,
       themeTooltip: (label) => `Tema: ${label}`,
       themeSwitchAria: (label) => `Cambiar tema (actual: ${label})`,
       darkLabel: 'Oscuro',
       lightLabel: 'Claro',
+      oledLabel: 'Negro puro',
+      midnightLabel: 'Medianoche',
+      forestLabel: 'Bosque',
+      amethystLabel: 'Amatista',
       systemLabel: 'Sistema',
       languageTitle: 'Idioma',
       languageSubtitle: 'Elige el idioma de la interfaz',
@@ -900,7 +934,7 @@ export const translations: Record<Language, TranslationSchema> = {
       minimize: 'Minimize',
       maximize: 'Maximize',
       close: 'Close',
-      switchLanguageTitle: 'Switch language (ES / EN)',
+      switchLanguageTitle: 'Switch language',
     },
     sidebar: {
       navigation: 'Navigation',
@@ -1158,11 +1192,16 @@ export const translations: Record<Language, TranslationSchema> = {
       appearanceTitle: 'Appearance',
       appearanceLightActive: 'Light Mode active',
       appearanceDarkActive: 'Dark Mode active',
+      appearanceThemeActive: (themeLabel) => `${themeLabel} theme active`,
       appearanceSystemActive: (resolvedLabel) => `System Mode active (${resolvedLabel})`,
       themeTooltip: (label) => `Theme: ${label}`,
       themeSwitchAria: (label) => `Switch theme (current: ${label})`,
       darkLabel: 'Dark',
       lightLabel: 'Light',
+      oledLabel: 'OLED',
+      midnightLabel: 'Midnight',
+      forestLabel: 'Forest',
+      amethystLabel: 'Amethyst',
       systemLabel: 'System',
       languageTitle: 'Language',
       languageSubtitle: 'Choose the interface language',
@@ -1330,4 +1369,10 @@ export const translations: Record<Language, TranslationSchema> = {
       },
     },
   },
+  zh,
+  hi,
+  ar,
+  fr,
+  pt,
+  ko,
 };

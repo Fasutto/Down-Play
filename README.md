@@ -22,12 +22,13 @@ For detailed technical notes, release procedures, and security boundaries, see:
 3. **Download Queue & Bandwidth Control:**
    - Pause/resume downloads (preserving `.part`/`.ytdl` progress), priority reordering (**Move to top / up / down**), bulk queue actions, configurable concurrency, custom speed limits, EMA-smoothed speed & ETA estimation, and automatic cookie-lock fallback retries.
 4. **Local Library & Integrated Media Player:**
-   - Recursive library scanning with sorting (`Newest`, `Oldest`, `Name`, `Size`), search, custom playlists, cover art resolution, and safe native Recycle Bin deletion (`trash`).
+   - Recursive library scanning with sorting (`Imported order`, `Newest`, `Oldest`, `Name`, `Size`), visual playlist order editing, search, custom playlists, cover art resolution, and safe native Recycle Bin deletion (`trash`).
    - Unified playback across the docked `AudioPlayerBar`, full-screen `MediaModal` + `CustomVideoPlayer`, and on-demand audio Picture-in-Picture (PiP), with shuffle/repeat and global hardware media keys (`MediaTrackPrevious` / `MediaTrackNext`).
    - **Synced Lyrics & Subtitles:** Embedded/sidecar `.lrc` + LRCLIB synced lyrics (`LyricsStage`) with per-track `±0.5s` offset adjustment and manual search, plus customizable embedded/sidecar VTT/SRT subtitles (`SubtitleOverlay`).
-5. **Themes, Languages & Signed Auto-Updates:**
-   - **3-mode theme switcher:** `System`, `Light`, and `Dark`.
-   - **Bilingual UI:** Full **English** (`en`) and **Spanish** (`es`) support.
+5. **Themes, Languages, UI Zoom & Signed Auto-Updates:**
+   - **7-mode theme switcher** in the top bar & Settings: `System`, `Light`, `Dark`, `OLED`, `Midnight`, `Forest`, and `Amethyst`.
+   - **8-language UI:** `Español` (`es`), `English` (`en`), `中文` (`zh`), `हिन्दी` (`hi`), `العربية` (`ar`), `Français` (`fr`), `Português` (`pt`), and `한국어` (`ko`).
+   - **Adjustable UI zoom:** `Ctrl + Mouse Scroll` / `Ctrl + +/-` / `Ctrl + 0` (`70%`–`200%`).
    - In-app signed updates via `tauri-plugin-updater` and silent/manual `yt-dlp` updates in **Settings**.
 
 ---

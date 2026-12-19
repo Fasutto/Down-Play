@@ -1,7 +1,15 @@
-export type ThemeMode = 'light' | 'dark' | 'system';
-export type ResolvedTheme = 'light' | 'dark';
+export type ThemeMode = 'light' | 'dark' | 'oled' | 'midnight' | 'forest' | 'amethyst' | 'system';
+export type ResolvedTheme = 'light' | 'dark' | 'oled' | 'midnight' | 'forest' | 'amethyst';
 
-export const THEME_CYCLE: readonly ThemeMode[] = ['light', 'dark', 'system'];
+export const THEME_CYCLE: readonly ThemeMode[] = [
+  'light',
+  'dark',
+  'oled',
+  'midnight',
+  'forest',
+  'amethyst',
+  'system',
+];
 
 export function getNextTheme(current: ThemeMode): ThemeMode {
   const index = THEME_CYCLE.indexOf(current);
@@ -17,8 +25,8 @@ export function resolveTheme(theme: ThemeMode, prefersDark: boolean): ResolvedTh
 }
 
 export function normalizeThemeMode(raw?: string | null): ThemeMode {
-  if (raw === 'light' || raw === 'dark' || raw === 'system') {
-    return raw;
+  if (raw && THEME_CYCLE.includes(raw as ThemeMode)) {
+    return raw as ThemeMode;
   }
   return 'system';
 }

@@ -175,6 +175,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const hasScannedRef = useRef(false);
   const [localFiles, setLocalFiles] = useState<LibraryScanItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(60);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const handleSetGroupMode = (mode: LibraryGroupMode) => {
     setGroupMode(mode);
@@ -236,6 +238,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useEffect(() => {
     scanFolder(true);
   }, [scanFolder, completedTasks.length]);
+
+  useEffect(() => {
+    return PlatformService.subscribeLibraryThumbUpdates((updates) => {
+      const byPath = new Map<string, string>();
+      for (const u of updates) {
+        if (u.filePath && u.thumbnail) {
+          byPath.set(normalizeMediaPathKey(u.filePath), u.thumbnail);
+        }
+      }
+      if (byPath.size === 0) return;
+      setLocalFiles((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const thumb = item.filePath ? byPath.get(normalizeMediaPathKey(item.filePath)) : undefined;
+          if (thumb && thumb !== item.thumbnail) {
+            changed = true;
+            return { ...item, thumbnail: thumb };
+          }
+          return item;
+        });
+        return changed ? next : prev;
+      });
+    });
+  }, []);
 
   useEffect(() => {
     const handleFocus = () => {
@@ -590,20 +616,51 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
   };
 
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [groupMode, selectedPlaylistFolder, selectedCustomId, viewMode, search, typeFilter, sortMode]);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((prev) => prev + 60);
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
   const renderMediaItems = (
     mediaList: DownloadTask[],
     showFolderBadge: boolean,
     customPlaylistId?: string
   ) => {
+    const visibleList = mediaList.length > visibleCount ? mediaList.slice(0, visibleCount) : mediaList;
+    const hasMore = mediaList.length > visibleCount;
+
     if (viewMode === 'grid') {
       return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {mediaList.map((item) => (
-            <div
-              key={item.id}
-              style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }}
-              className="ws-panel flex flex-col group relative"
-            >
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {visibleList.map((item) => {
+              const popoverOpen =
+                Boolean(item.filePath) &&
+                openPopoverItemKey === normalizeMediaPathKey(item.filePath!);
+              return (
+                <div
+                  key={item.id}
+                  style={
+                    popoverOpen
+                      ? undefined
+                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }
+                  }
+                  className="ws-panel flex flex-col group relative"
+                >
               <div
                 onClick={() => onPlayMedia(item, mediaList)}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden rounded-t-2xl"
@@ -681,20 +738,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   )}
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
+                </div>
+              );
+            })}
+          </div>
+          {hasMore && <div ref={loadMoreRef} className="h-8 w-full" aria-hidden="true" />}
+        </>
       );
     }
 
     return (
-      <div className="space-y-2">
-        {mediaList.map((item) => (
-          <div
-            key={item.id}
-            style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
-            className="ws-panel p-3 flex items-center justify-between gap-3 relative"
-          >
+      <>
+        <div className="space-y-2">
+          {visibleList.map((item) => {
+            const popoverOpen =
+              Boolean(item.filePath) &&
+              openPopoverItemKey === normalizeMediaPathKey(item.filePath!);
+            return (
+              <div
+                key={item.id}
+                style={
+                  popoverOpen
+                    ? undefined
+                    : { contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }
+                }
+                className="ws-panel p-3 flex items-center justify-between gap-3 relative"
+              >
             <div className="flex items-center gap-3 min-w-0">
               <div
                 onClick={() => onPlayMedia(item, mediaList)}
@@ -768,9 +837,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
               )}
             </div>
-          </div>
-        ))}
-      </div>
+              </div>
+            );
+          })}
+        </div>
+        {hasMore && <div ref={loadMoreRef} className="h-8 w-full" aria-hidden="true" />}
+      </>
     );
   };
 

@@ -10,4 +10,5 @@ export const STORAGE_KEYS = {
   playerVolume: 'downplay_player_volume',
   subtitleStyle: 'downplay_subtitle_style',
   subtitleState: 'downplay_subtitle_state',
+  uiZoom: 'downplay_ui_zoom',
 } as const;

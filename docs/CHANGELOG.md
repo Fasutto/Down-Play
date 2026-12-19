@@ -4,6 +4,26 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.0]` — `chang_dev` Branch
+
+### Added
+- **7-Theme System & TopNavbar Theme Selector**:
+  - Added `oled` (pure black `#000000`), `midnight` (ocean cyan), `forest` (emerald pine), and `amethyst` (velvet violet) themes alongside `light`, `dark`, and `system` (`theme.ts`, `index.css`, `App.tsx`, `ThemeSwitch.tsx`, `tests/theme.test.ts`).
+  - Moved the theme selector from `Sidebar.tsx` to a compact dropdown in `TopNavbar.tsx` next to the language dropdown, and added 1-click theme buttons in `SettingsView.tsx`.
+- **8 UI Languages**: Added Simplified Chinese (`zh`), Hindi (`hi`), Arabic (`ar`), French (`fr`), Portuguese (`pt`), and Korean (`ko`) translations (`src/shared/i18n/locales/*.ts`, `translations.ts`, `types/index.ts`, `TopNavbar.tsx`, `SettingsView.tsx`).
+- **UI Zoom (`Ctrl + Mouse Scroll` & Hotkeys)**: Added `70%`–`200%` (`10%` step) UI zoom via `Ctrl + Mouse Scroll`, `Ctrl/Cmd + +/-`, and `Ctrl/Cmd + 0` reset (`uiZoom.ts`, `App.tsx`, `platform.ts`, `storageKeys.ts`, `capabilities/default.json`, `tests/uiZoom.test.ts`), persisted across restarts with a clickable reset HUD pill.
+
+### Changed
+- **Non-blocking library scanning & low-end PC optimizations**:
+  - Updated `scan_library_folder` (`tauri.rs`, `downloader.rs`, `platform.ts`, `LibraryView.tsx`) to return immediately with cached thumbnails (`check_cached_thumbnail`) and stream missing `ffmpeg` thumbnails asynchronously via batched `library-thumbs-ready` events.
+  - Added an in-memory `(path, size, mtime)` MP3 ID3 artist cache (`artist_cache` in `tauri.rs`).
+  - Added progressive chunked rendering (`60` items initially, `+60` via `IntersectionObserver`) and popover-safe `content-visibility: auto` in `LibraryView.tsx` and `PlaylistOrderModal.tsx`.
+
+### Fixed
+- **YouTube named subtitle track IDs**: Updated `validate_subtitle_lang` (`downloader.rs`) and `validateSubtitleLang` (`devApiMiddleware.ts`) to accept longer YouTube track subtags (e.g. `en-0hllRZe4s5s`, `zh-Hans-en-0hllRZe4s5s`).
+
+---
+
 ## `[1.10.4]` — `chang_dev` Branch
 
 ### Added

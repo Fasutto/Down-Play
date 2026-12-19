@@ -24,8 +24,15 @@ import { getAdjacentTask } from '../features/player/domain/playerNavigation';
 import { normalizeMediaPathKey } from '../infrastructure/storage/customPlaylists';
 import { extractRawErrorMessage } from '../features/playlist-import/domain/importErrors';
 import { LanguageProvider } from './providers/LanguageContext';
-import { translations } from '../shared/i18n/translations';
-import { getNextTheme, normalizeThemeMode, resolveTheme, ResolvedTheme } from '../shared/lib/theme';
+import { normalizeLanguage, translations } from '../shared/i18n/translations';
+import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
+import {
+  clampUiZoom,
+  DEFAULT_UI_ZOOM,
+  loadUiZoom,
+  saveUiZoom,
+  stepUiZoom,
+} from '../shared/lib/uiZoom';
 import { joinDownloadPath } from '../features/analyzer/domain/playlist';
 import { deriveFallbackTitleFromUrl } from '../features/analyzer/domain/batchUrls';
 import { movePendingTaskStep, movePendingTaskToTop } from '../features/queue/domain/queueOrder';
@@ -146,7 +153,8 @@ export const App: React.FC = () => {
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
-          theme: normalizeThemeMode(parsed.theme)
+          theme: normalizeThemeMode(parsed.theme),
+          language: normalizeLanguage(parsed.language),
         };
       }
     } catch (e) {
@@ -170,6 +178,81 @@ export const App: React.FC = () => {
   const emaTrackerRef = useRef<DownloadEmaTracker>(new DownloadEmaTracker());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const themeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [uiZoom, setUiZoom] = useState<number>(() => loadUiZoom());
+  const uiZoomRef = useRef<number>(uiZoom);
+  uiZoomRef.current = uiZoom;
+  const [zoomHudVisible, setZoomHudVisible] = useState(false);
+  const zoomHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const updateUiZoom = useCallback((next: number) => {
+    const clamped = clampUiZoom(next);
+    uiZoomRef.current = clamped;
+    setUiZoom(clamped);
+    setZoomHudVisible(true);
+    if (zoomHudTimerRef.current) {
+      clearTimeout(zoomHudTimerRef.current);
+    }
+    zoomHudTimerRef.current = setTimeout(() => {
+      setZoomHudVisible(false);
+      zoomHudTimerRef.current = null;
+    }, 1200);
+  }, []);
+
+  useEffect(() => {
+    saveUiZoom(uiZoom);
+    void PlatformService.setUiZoom(uiZoom);
+  }, [uiZoom]);
+
+  useEffect(() => {
+    let wheelAcc = 0;
+    let wheelResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      e.preventDefault();
+      if (wheelResetTimer) clearTimeout(wheelResetTimer);
+      wheelResetTimer = setTimeout(() => {
+        wheelAcc = 0;
+        wheelResetTimer = null;
+      }, 200);
+
+      if (Math.abs(e.deltaY) >= 40) {
+        wheelAcc = 0;
+        updateUiZoom(stepUiZoom(uiZoomRef.current, e.deltaY < 0 ? 1 : -1));
+        return;
+      }
+
+      wheelAcc += e.deltaY;
+      if (Math.abs(wheelAcc) >= 40) {
+        const dir = wheelAcc < 0 ? 1 : -1;
+        wheelAcc = 0;
+        updateUiZoom(stepUiZoom(uiZoomRef.current, dir));
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        updateUiZoom(stepUiZoom(uiZoomRef.current, 1));
+      } else if (e.key === '-' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        updateUiZoom(stepUiZoom(uiZoomRef.current, -1));
+      } else if (e.key === '0' || e.code === 'Numpad0') {
+        e.preventDefault();
+        updateUiZoom(DEFAULT_UI_ZOOM);
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      if (wheelResetTimer) clearTimeout(wheelResetTimer);
+      if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current);
+    };
+  }, [updateUiZoom]);
 
   const showToast = useCallback((message: string, type: 'error' | 'success' = 'success') => {
     if (toastTimerRef.current) {
@@ -329,11 +412,24 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     settingsRef.current = settings;
-    document.documentElement.lang = settings.language || 'es';
+    document.documentElement.lang = normalizeLanguage(settings.language);
+    document.body.classList.remove(
+      'light-theme',
+      'theme-oled',
+      'theme-midnight',
+      'theme-forest',
+      'theme-amethyst'
+    );
     if (resolvedTheme === 'light') {
       document.body.classList.add('light-theme');
-    } else {
-      document.body.classList.remove('light-theme');
+    } else if (resolvedTheme === 'oled') {
+      document.body.classList.add('theme-oled');
+    } else if (resolvedTheme === 'midnight') {
+      document.body.classList.add('theme-midnight');
+    } else if (resolvedTheme === 'forest') {
+      document.body.classList.add('theme-forest');
+    } else if (resolvedTheme === 'amethyst') {
+      document.body.classList.add('theme-amethyst');
     }
   }, [settings, resolvedTheme]);
 
@@ -934,7 +1030,7 @@ export const App: React.FC = () => {
     return () => clearInterval(id);
   }, [activeDownloadCount]);
 
-  const activeLanguage: Language = settings.language || 'es';
+  const activeLanguage: Language = normalizeLanguage(settings.language);
   const activeT = translations[activeLanguage];
   const activeDownloading = tasks.filter((t) => t.status === 'downloading');
   const queueMetrics = emaTrackerRef.current.getStabilizedQueueMetrics(tasks);
@@ -958,7 +1054,7 @@ export const App: React.FC = () => {
     handleSaveSettings({ ...settingsRef.current, language: lang });
   }, []);
 
-  const handleToggleTheme = () => {
+  const handleSelectTheme = (nextTheme: ThemeMode) => {
     document.body.classList.add('theme-transition');
     if (themeTimerRef.current) {
       clearTimeout(themeTimerRef.current);
@@ -967,13 +1063,26 @@ export const App: React.FC = () => {
       document.body.classList.remove('theme-transition');
       themeTimerRef.current = null;
     }, 380);
-    const nextTheme = getNextTheme(normalizeThemeMode(settingsRef.current.theme));
     handleSaveSettings({ ...settingsRef.current, theme: nextTheme });
   };
 
   return (
     <LanguageProvider language={activeLanguage} onChangeLanguage={handleChangeLanguage}>
       <div className="h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none font-sans">
+        {/* Zoom HUD */}
+        {zoomHudVisible && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 animate-fade-in">
+            <button
+              type="button"
+              onClick={() => updateUiZoom(DEFAULT_UI_ZOOM)}
+              title="Reset zoom (Ctrl+0)"
+              className="px-3 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl text-xs font-mono font-semibold text-[var(--text-primary)] hover:border-rose-500/50 transition-colors"
+            >
+              {Math.round(uiZoom * 100)}%
+            </button>
+          </div>
+        )}
+
         {/* Toast Notification */}
         {toast && (
           <div className="fixed top-14 right-5 z-50 animate-slide-up max-w-[min(32rem,calc(100vw-2.5rem))]">
@@ -1003,7 +1112,12 @@ export const App: React.FC = () => {
         )}
 
         {/* Modern Compact Custom Title Bar */}
-        <TopNavbar platform={platform} globalSpeed={globalSpeed} />
+        <TopNavbar
+          platform={platform}
+          globalSpeed={globalSpeed}
+          theme={activeThemeMode}
+          onSelectTheme={handleSelectTheme}
+        />
 
         {/* Main Workspace Layout */}
         <div className="flex-1 flex overflow-hidden">
@@ -1015,8 +1129,6 @@ export const App: React.FC = () => {
               if (lyricsOpen) closeLyrics();
             }}
             queueCount={pendingCount}
-            theme={activeThemeMode}
-            onToggleTheme={handleToggleTheme}
             engineStatus={engineStatus}
           />
 
@@ -1111,7 +1223,7 @@ export const App: React.FC = () => {
                     settings={settings}
                     theme={activeThemeMode}
                     resolvedTheme={resolvedTheme}
-                    onToggleTheme={handleToggleTheme}
+                    onSelectTheme={handleSelectTheme}
                     onSave={handleSaveSettings}
                     onShowToast={showToast}
                     onEngineUpdated={refreshEngineStatus}

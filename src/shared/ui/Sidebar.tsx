@@ -1,15 +1,12 @@
 import React from 'react';
 import { SlidersHorizontal, ListFilter, Library, Settings, Info } from 'lucide-react';
-import { ActiveTab, ThemeMode } from '../types';
+import { ActiveTab } from '../types';
 import { useLanguage } from '../../app/providers/LanguageContext';
-import { ThemeSwitch } from './ThemeSwitch';
 
 interface SidebarProps {
   currentTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   queueCount: number;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
   engineStatus?: {
     ytDlpVersion: string | null;
     ffmpegReady: boolean;
@@ -20,8 +17,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onSelectTab,
   queueCount,
-  theme,
-  onToggleTheme,
   engineStatus
 }) => {
   const { t } = useLanguage();
@@ -117,10 +112,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="space-y-3">
-        <div className="flex justify-center">
-          <ThemeSwitch theme={theme} onToggle={onToggleTheme} className="w-full justify-start" />
-        </div>
-
         {/* Tarjeta de Estado del Sistema */}
         <div className="ws-panel p-3 space-y-2 rounded-xl">
         <div className="flex items-center justify-between text-[11px]">

@@ -33,7 +33,7 @@
 
 ### 4. Local Media Streaming, Metadata & Library (`features/library`)
 - **Desktop Protocol** ([`src-tauri/src/infrastructure/media_protocol.rs`](../src-tauri/src/infrastructure/media_protocol.rs)): Serves `local-media://localhost/<encoded-path>` with canonicalized root confinement, `ALLOWED_ORIGINS` checks, and async `tokio::fs` HTTP `206 Partial Content` Range streaming.
-- **Library Scanner & Safe Deletion**: Recursively scans `.mp4`, `.mkv`, `.webm`, `.mp3`, `.m4a`, `.flac`, and `.wav` with single-pass embedded FFmpeg metadata reading, $O(1)$ sibling cover art lookup, sorting ([`src/features/library/domain/librarySort.ts`](../src/features/library/domain/librarySort.ts)), custom playlists ([`src/infrastructure/storage/customPlaylists.ts`](../src/infrastructure/storage/customPlaylists.ts)), and safe Recycle Bin deletion via the `trash` crate in `spawn_blocking`.
+- **Library Scanner & Safe Deletion**: Recursively scans `.mp4`, `.mkv`, `.webm`, `.mp3`, `.m4a`, `.flac`, and `.wav` with non-blocking cached thumbnail resolution and background `library-thumbs-ready` streaming, in-memory ID3 artist caching, $O(1)$ sibling cover art lookup, `.downplay-order.json` manifest ordering, sorting ([`src/features/library/domain/librarySort.ts`](../src/features/library/domain/librarySort.ts)), custom playlists ([`src/infrastructure/storage/customPlaylists.ts`](../src/infrastructure/storage/customPlaylists.ts)), and safe Recycle Bin deletion via the `trash` crate in `spawn_blocking`.
 
 ### 5. Unified Media Player, Synced Lyrics & Subtitles (`features/player`)
 - **Shared Playback Surface**: [`MediaModal.tsx`](../src/features/player/ui/MediaModal.tsx), [`CustomVideoPlayer.tsx`](../src/features/player/ui/CustomVideoPlayer.tsx), and the docked [`AudioPlayerBar.tsx`](../src/features/player/ui/AudioPlayerBar.tsx) coordinate video, audio, and on-demand Picture-in-Picture (PiP) generation, persisting playback progress in an in-memory cached store ([`src/infrastructure/storage/playbackProgress.ts`](../src/infrastructure/storage/playbackProgress.ts)).
@@ -44,11 +44,11 @@
 ### 6. Signed Auto-Updater, Versioning, Theming & i18n (`features/settings` & `shared`)
 - **Auto-Updater**: `tauri-plugin-updater` + `tauri-plugin-process` check GitHub Releases `latest.json` from [`AboutView.tsx`](../src/features/settings/ui/AboutView.tsx).
 - **Automated Versioning**: [`scripts/bump-version.mjs`](../scripts/bump-version.mjs) (`pnpm version:bump`) keeps `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock` synchronized; UI reads `package.json` via [`src/shared/lib/appVersion.ts`](../src/shared/lib/appVersion.ts) and Rust uses `env!("CARGO_PKG_VERSION")`.
-- **Theming & i18n**: `system`, `light`, and `dark` themes via CSS custom properties, plus runtime English (`en`) and Spanish (`es`) dictionaries in [`src/shared/i18n/translations.ts`](../src/shared/i18n/translations.ts).
+- **Theming, Zoom & i18n**: 7 themes (`system`, `light`, `dark`, `oled`, `midnight`, `forest`, `amethyst`) via CSS custom properties, persistent WebView UI zoom ([`src/shared/lib/uiZoom.ts`](../src/shared/lib/uiZoom.ts)), and 8 languages (`es`, `en`, `zh`, `hi`, `ar`, `fr`, `pt`, `ko`) across [`src/shared/i18n/translations.ts`](../src/shared/i18n/translations.ts) and `src/shared/i18n/locales/`.
 
 ---
 
 ## Testing
 
-- **Frontend / Domain (`node --test tests/*.test.ts`)**: 67 tests across 20 test files covering EMA speed/ETA, player navigation, playlist sanitization, speed limits, URL validation, themes, video quality, batch URLs, clip time ranges, LRC parsing & offsets, library sorting, queue ordering, duplicate detection, custom playlists, subtitle styles, and playback progress.
+- **Frontend / Domain (`node --test tests/*.test.ts`)**: 69 tests across 21 test files covering EMA speed/ETA, player navigation, playlist sanitization, speed limits, URL validation, themes, UI zoom, video quality, batch URLs, clip time ranges, LRC parsing & offsets, library sorting, queue ordering, duplicate detection, custom playlists, subtitle styles, and playback progress.
 - **Rust Backend (`cargo test --manifest-path src-tauri/Cargo.toml`)**: 45 unit tests covering HTTP Range parsing, SSRF URL/host validation, playlist CSV/M3U/TXT/Deezer parsers, YouTube Music track scoring, WebView login/navigation guards, subtitle/lyrics parsing, and `yt-dlp` progress/error parsing.

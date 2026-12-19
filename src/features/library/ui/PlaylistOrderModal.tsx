@@ -402,6 +402,11 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                       key={row.fileKey}
                       data-order-row={index}
                       onPointerDown={(e) => handleRowPointerDown(e, index)}
+                      style={
+                        dragIndex === null
+                          ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 50px' }
+                          : undefined
+                      }
                       className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-colors select-none cursor-grab active:cursor-grabbing ${
                         isDragging
                           ? 'bg-rose-500/20 border-rose-500/70 shadow-lg ring-1 ring-rose-500/40'
