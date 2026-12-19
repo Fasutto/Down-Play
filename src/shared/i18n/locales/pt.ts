@@ -287,6 +287,7 @@ export const pt: TranslationSchema = {
     themeSwitchAria: (label) => `Mudar tema (atual: ${label})`,
     darkLabel: 'Escuro',
     lightLabel: 'Claro',
+    icecreamLabel: 'Sorvete',
     oledLabel: 'OLED',
     midnightLabel: 'Meia-noite',
     forestLabel: 'Floresta',

@@ -26,8 +26,8 @@ For detailed technical notes, release procedures, and security boundaries, see:
    - Unified playback across the docked `AudioPlayerBar`, full-screen `MediaModal` + `CustomVideoPlayer`, and on-demand audio Picture-in-Picture (PiP), with shuffle/repeat and global hardware media keys (`MediaTrackPrevious` / `MediaTrackNext`).
    - **Synced Lyrics & Subtitles:** Embedded/sidecar `.lrc` + LRCLIB synced lyrics (`LyricsStage`) with per-track `±0.5s` offset adjustment and manual search, plus customizable embedded/sidecar VTT/SRT subtitles (`SubtitleOverlay`).
 5. **Themes, Languages, UI Zoom & Signed Auto-Updates:**
-   - **7-mode theme switcher** in the top bar & Settings: `System`, `Light`, `Dark`, `OLED`, `Midnight`, `Forest`, and `Amethyst`.
-   - **8-language UI:** `Español` (`es`), `English` (`en`), `中文` (`zh`), `हिन्दी` (`hi`), `العربية` (`ar`), `Français` (`fr`), `Português` (`pt`), and `한국어` (`ko`).
+   - **8-mode theme switcher** in the top bar & Settings: `System`, `Light`, `Ice Cream`, `Dark`, `OLED`, `Midnight`, `Forest`, and `Amethyst`.
+   - **9-language UI:** `Español` (`es`), `English` (`en`), `中文` (`zh`), `हिन्दी` (`hi`), `العربية` (`ar`), `Français` (`fr`), `Português` (`pt`), `한국어` (`ko`), and `日本語` (`ja`).
    - **Adjustable UI zoom:** `Ctrl + Mouse Scroll` / `Ctrl + +/-` / `Ctrl + 0` (`70%`–`200%`).
    - In-app signed updates via `tauri-plugin-updater` and silent/manual `yt-dlp` updates in **Settings**.
 

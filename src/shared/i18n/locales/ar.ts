@@ -287,6 +287,7 @@ export const ar: TranslationSchema = {
     themeSwitchAria: (label) => `تبديل السمة (الحالية: ${label})`,
     darkLabel: 'داكن',
     lightLabel: 'فاتح',
+    icecreamLabel: 'آيس كريم',
     oledLabel: 'أسود داكن',
     midnightLabel: 'منتصف الليل',
     forestLabel: 'غابة',

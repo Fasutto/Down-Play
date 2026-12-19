@@ -44,7 +44,7 @@
 ### 6. Signed Auto-Updater, Versioning, Theming & i18n (`features/settings` & `shared`)
 - **Auto-Updater**: `tauri-plugin-updater` + `tauri-plugin-process` check GitHub Releases `latest.json` from [`AboutView.tsx`](../src/features/settings/ui/AboutView.tsx).
 - **Automated Versioning**: [`scripts/bump-version.mjs`](../scripts/bump-version.mjs) (`pnpm version:bump`) keeps `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock` synchronized; UI reads `package.json` via [`src/shared/lib/appVersion.ts`](../src/shared/lib/appVersion.ts) and Rust uses `env!("CARGO_PKG_VERSION")`.
-- **Theming, Zoom & i18n**: 7 themes (`system`, `light`, `dark`, `oled`, `midnight`, `forest`, `amethyst`) via CSS custom properties, persistent WebView UI zoom ([`src/shared/lib/uiZoom.ts`](../src/shared/lib/uiZoom.ts)), and 8 languages (`es`, `en`, `zh`, `hi`, `ar`, `fr`, `pt`, `ko`) across [`src/shared/i18n/translations.ts`](../src/shared/i18n/translations.ts) and `src/shared/i18n/locales/`.
+- **Theming, Zoom & i18n**: 8 themes (`system`, `light`, `icecream`, `dark`, `oled`, `midnight`, `forest`, `amethyst`) via CSS custom properties, persistent WebView UI zoom ([`src/shared/lib/uiZoom.ts`](../src/shared/lib/uiZoom.ts)), and 9 languages (`es`, `en`, `zh`, `hi`, `ar`, `fr`, `pt`, `ko`, `ja`) across [`src/shared/i18n/translations.ts`](../src/shared/i18n/translations.ts) and `src/shared/i18n/locales/`.
 
 ---
 

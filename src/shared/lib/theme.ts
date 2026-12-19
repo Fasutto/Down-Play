@@ -1,8 +1,9 @@
-export type ThemeMode = 'light' | 'dark' | 'oled' | 'midnight' | 'forest' | 'amethyst' | 'system';
-export type ResolvedTheme = 'light' | 'dark' | 'oled' | 'midnight' | 'forest' | 'amethyst';
+export type ThemeMode = 'light' | 'icecream' | 'dark' | 'oled' | 'midnight' | 'forest' | 'amethyst' | 'system';
+export type ResolvedTheme = 'light' | 'icecream' | 'dark' | 'oled' | 'midnight' | 'forest' | 'amethyst';
 
 export const THEME_CYCLE: readonly ThemeMode[] = [
   'light',
+  'icecream',
   'dark',
   'oled',
   'midnight',

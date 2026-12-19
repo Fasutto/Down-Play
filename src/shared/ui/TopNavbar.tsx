@@ -5,6 +5,7 @@ import {
   Eclipse,
   Gauge,
   Gem,
+  IceCreamCone,
   Languages,
   Minus,
   Moon,
@@ -30,6 +31,7 @@ interface TopNavbarProps {
 
 const THEME_SWATCH: Record<ThemeMode, string> = {
   light: '#f8fafc',
+  icecream: 'linear-gradient(135deg, #a8e0cc 0%, #f3b0c3 50%, #f5e49c 100%)',
   dark: '#0f111a',
   oled: '#000000',
   midnight: '#06b6d4',
@@ -70,6 +72,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
 
   const themeOptions: { id: ThemeMode; label: string; icon: React.ReactNode }[] = [
     { id: 'light', label: t.settings.lightLabel, icon: <Sun className="w-3.5 h-3.5" /> },
+    { id: 'icecream', label: t.settings.icecreamLabel, icon: <IceCreamCone className="w-3.5 h-3.5" /> },
     { id: 'dark', label: t.settings.darkLabel, icon: <Moon className="w-3.5 h-3.5" /> },
     { id: 'oled', label: t.settings.oledLabel, icon: <Eclipse className="w-3.5 h-3.5" /> },
     { id: 'midnight', label: t.settings.midnightLabel, icon: <Waves className="w-3.5 h-3.5" /> },
@@ -78,7 +81,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
     { id: 'system', label: t.settings.systemLabel, icon: <Smartphone className="w-3.5 h-3.5" /> },
   ];
 
-  const activeThemeOpt = themeOptions.find((o) => o.id === theme) ?? themeOptions[1];
+  const activeThemeOpt = themeOptions.find((o) => o.id === theme) ?? themeOptions[2];
   const activeLangOpt =
     LANGUAGE_OPTIONS.find((o) => o.id === language) ?? LANGUAGE_OPTIONS[0];
 
@@ -146,7 +149,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               <div
                 role="listbox"
                 aria-label={t.settings.appearanceTitle}
-                className="absolute right-0 top-full mt-1.5 min-w-[164px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1.5 z-50 space-y-0.5"
+                className="absolute right-0 top-full mt-1.5 min-w-[164px] max-h-[70vh] overflow-y-auto rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1.5 z-50 space-y-0.5"
               >
                 {themeOptions.map((opt) => {
                   const active = theme === opt.id;
@@ -205,7 +208,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               <div
                 role="listbox"
                 aria-label={t.settings.languageTitle}
-                className="absolute right-0 top-full mt-1.5 min-w-[168px] rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1.5 z-50 space-y-0.5"
+                className="absolute right-0 top-full mt-1.5 min-w-[168px] max-h-[70vh] overflow-y-auto rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1.5 z-50 space-y-0.5"
               >
                 {LANGUAGE_OPTIONS.map((opt) => {
                   const active = language === opt.id;

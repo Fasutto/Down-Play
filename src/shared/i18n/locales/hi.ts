@@ -287,6 +287,7 @@ export const hi: TranslationSchema = {
     themeSwitchAria: (label) => `थीम बदलें (वर्तमान: ${label})`,
     darkLabel: 'डार्क',
     lightLabel: 'लाइट',
+    icecreamLabel: 'आइसक्रीम',
     oledLabel: 'OLED',
     midnightLabel: 'मिडनाइट',
     forestLabel: 'फ़ॉरेस्ट',

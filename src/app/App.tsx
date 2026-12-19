@@ -415,6 +415,7 @@ export const App: React.FC = () => {
     document.documentElement.lang = normalizeLanguage(settings.language);
     document.body.classList.remove(
       'light-theme',
+      'theme-icecream',
       'theme-oled',
       'theme-midnight',
       'theme-forest',
@@ -422,6 +423,8 @@ export const App: React.FC = () => {
     );
     if (resolvedTheme === 'light') {
       document.body.classList.add('light-theme');
+    } else if (resolvedTheme === 'icecream') {
+      document.body.classList.add('light-theme', 'theme-icecream');
     } else if (resolvedTheme === 'oled') {
       document.body.classList.add('theme-oled');
     } else if (resolvedTheme === 'midnight') {

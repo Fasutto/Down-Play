@@ -4,6 +4,18 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.1]` — `chang_dev` Branch
+
+### Added
+- **`Ice Cream` pastel light theme**: Added `icecream` theme (`theme.ts`, `index.css`, `App.tsx`, `TopNavbar.tsx`, `SettingsView.tsx`, `ThemeSwitch.tsx`, all 9 locales, and `tests/theme.test.ts`) with warm vanilla/whipped-cream surfaces, pastel mint sidebar, buttercream subtle panels, and strawberry-pink accents.
+- **Japanese (`ja`) UI language**: Added `src/shared/i18n/locales/ja.ts` (`日本語`) and registered `ja` in `Language` and `LANGUAGE_OPTIONS` (9 languages total).
+
+### Fixed
+- **Settings Appearance & Language wrapping**: Stacked the Appearance and Language cards in `SettingsView.tsx` so long status labels no longer squeeze theme/language buttons onto a second line.
+- **Light-theme dark overlay contrast**: Preserved white text on dark overlay badges (`.bg-black/60`–`.bg-black/80`) and `.dark-surface.text-white` buttons (including `MediaModal` previous/next arrows) in **Light** and **Ice Cream** themes (`index.css`), and added `max-h-[70vh] overflow-y-auto` to `TopNavbar` dropdowns.
+
+---
+
 ## `[1.11.0]` — `chang_dev` Branch
 
 ### Added

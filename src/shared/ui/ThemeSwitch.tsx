@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eclipse, Gem, Moon, Smartphone, Sun, Trees, Waves } from 'lucide-react';
+import { Eclipse, Gem, IceCreamCone, Moon, Smartphone, Sun, Trees, Waves } from 'lucide-react';
 import { ThemeMode } from '../types';
 import { useLanguage } from '../../app/providers/LanguageContext';
 
@@ -21,7 +21,9 @@ export const ThemeSwitch: React.FC<ThemeSwitchProps> = ({
       ? t.settings.darkLabel
       : theme === 'light'
         ? t.settings.lightLabel
-        : theme === 'oled'
+        : theme === 'icecream'
+          ? t.settings.icecreamLabel
+          : theme === 'oled'
           ? t.settings.oledLabel
           : theme === 'midnight'
           ? t.settings.midnightLabel
@@ -42,6 +44,7 @@ export const ThemeSwitch: React.FC<ThemeSwitchProps> = ({
       <div className="switch-handle">
         {theme === 'dark' && <Moon size={16} />}
         {theme === 'light' && <Sun size={16} />}
+        {theme === 'icecream' && <IceCreamCone size={16} />}
         {theme === 'oled' && <Eclipse size={16} />}
         {theme === 'midnight' && <Waves size={16} />}
         {theme === 'forest' && <Trees size={16} />}

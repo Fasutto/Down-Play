@@ -82,7 +82,7 @@ export interface DownloadTask {
   createdAt: number;
 }
 
-export type Language = 'es' | 'en' | 'zh' | 'hi' | 'ar' | 'fr' | 'pt' | 'ko';
+export type Language = 'es' | 'en' | 'zh' | 'hi' | 'ar' | 'fr' | 'pt' | 'ko' | 'ja';
 export type ResumePlaybackMode = 'off' | 'non-music' | 'on';
 export type SponsorBlockMode = 'off' | 'sponsor' | 'music' | 'all';
 export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox' | 'brave' | 'opera';

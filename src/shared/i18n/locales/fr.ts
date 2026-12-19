@@ -287,6 +287,7 @@ export const fr: TranslationSchema = {
     themeSwitchAria: (label) => `Changer de thème (actuel : ${label})`,
     darkLabel: 'Sombre',
     lightLabel: 'Clair',
+    icecreamLabel: 'Glace',
     oledLabel: 'OLED',
     midnightLabel: 'Minuit',
     forestLabel: 'Forêt',

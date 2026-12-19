@@ -287,6 +287,7 @@ export const ko: TranslationSchema = {
     themeSwitchAria: (label) => `테마 전환 (현재: ${label})`,
     darkLabel: '다크',
     lightLabel: '라이트',
+    icecreamLabel: '아이스크림',
     oledLabel: 'OLED',
     midnightLabel: '미드나잇',
     forestLabel: '포레스트',

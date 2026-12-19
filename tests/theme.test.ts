@@ -6,8 +6,9 @@ import {
   resolveTheme,
 } from '../src/shared/lib/theme.ts';
 
-test('getNextTheme cycles light -> dark -> oled -> midnight -> forest -> amethyst -> system -> light', () => {
-  assert.equal(getNextTheme('light'), 'dark');
+test('getNextTheme cycles light -> icecream -> dark -> oled -> midnight -> forest -> amethyst -> system -> light', () => {
+  assert.equal(getNextTheme('light'), 'icecream');
+  assert.equal(getNextTheme('icecream'), 'dark');
   assert.equal(getNextTheme('dark'), 'oled');
   assert.equal(getNextTheme('oled'), 'midnight');
   assert.equal(getNextTheme('midnight'), 'forest');
@@ -19,6 +20,7 @@ test('getNextTheme cycles light -> dark -> oled -> midnight -> forest -> amethys
 test('resolveTheme maps explicit themes and resolves system via prefersDark', () => {
   assert.equal(resolveTheme('light', true), 'light');
   assert.equal(resolveTheme('light', false), 'light');
+  assert.equal(resolveTheme('icecream', false), 'icecream');
   assert.equal(resolveTheme('dark', true), 'dark');
   assert.equal(resolveTheme('dark', false), 'dark');
   assert.equal(resolveTheme('oled', false), 'oled');
@@ -31,6 +33,7 @@ test('resolveTheme maps explicit themes and resolves system via prefersDark', ()
 
 test('normalizeThemeMode preserves valid modes and migrates legacy/unknown values to system', () => {
   assert.equal(normalizeThemeMode('light'), 'light');
+  assert.equal(normalizeThemeMode('icecream'), 'icecream');
   assert.equal(normalizeThemeMode('dark'), 'dark');
   assert.equal(normalizeThemeMode('oled'), 'oled');
   assert.equal(normalizeThemeMode('midnight'), 'midnight');

@@ -5,6 +5,7 @@ import { ar } from './locales/ar';
 import { fr } from './locales/fr';
 import { pt } from './locales/pt';
 import { ko } from './locales/ko';
+import { ja } from './locales/ja';
 
 export const LANGUAGE_OPTIONS: readonly { id: Language; label: string; badge: string }[] = [
   { id: 'es', label: 'Español', badge: 'ES' },
@@ -15,6 +16,7 @@ export const LANGUAGE_OPTIONS: readonly { id: Language; label: string; badge: st
   { id: 'fr', label: 'Français', badge: 'FR' },
   { id: 'pt', label: 'Português', badge: 'PT' },
   { id: 'ko', label: '한국어', badge: 'KO' },
+  { id: 'ja', label: '日本語', badge: 'JA' },
 ];
 
 export function normalizeLanguage(raw?: string | null): Language {
@@ -290,6 +292,7 @@ export interface TranslationSchema {
     themeSwitchAria: (label: string) => string;
     darkLabel: string;
     lightLabel: string;
+    icecreamLabel: string;
     oledLabel: string;
     midnightLabel: string;
     forestLabel: string;
@@ -738,7 +741,8 @@ export const translations: Record<Language, TranslationSchema> = {
       themeSwitchAria: (label) => `Cambiar tema (actual: ${label})`,
       darkLabel: 'Oscuro',
       lightLabel: 'Claro',
-      oledLabel: 'Negro puro',
+      icecreamLabel: 'Helado',
+      oledLabel: 'OLED',
       midnightLabel: 'Medianoche',
       forestLabel: 'Bosque',
       amethystLabel: 'Amatista',
@@ -1198,6 +1202,7 @@ export const translations: Record<Language, TranslationSchema> = {
       themeSwitchAria: (label) => `Switch theme (current: ${label})`,
       darkLabel: 'Dark',
       lightLabel: 'Light',
+      icecreamLabel: 'Ice Cream',
       oledLabel: 'OLED',
       midnightLabel: 'Midnight',
       forestLabel: 'Forest',
@@ -1375,4 +1380,5 @@ export const translations: Record<Language, TranslationSchema> = {
   fr,
   pt,
   ko,
+  ja,
 };

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, Moon, Eclipse, Waves, Trees, Gem, Smartphone } from 'lucide-react';
+import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone } from 'lucide-react';
 import { AppSettings, CookiesBrowser, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/domain/speedLimit';
@@ -92,6 +92,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const themeLabelMap: Record<ResolvedTheme, string> = {
     light: t.settings.lightLabel,
+    icecream: t.settings.icecreamLabel,
     dark: t.settings.darkLabel,
     oled: t.settings.oledLabel,
     midnight: t.settings.midnightLabel,
@@ -110,6 +111,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const themeOptions: { id: ThemeMode; label: string; icon: React.ReactNode }[] = [
     { id: 'light', label: t.settings.lightLabel, icon: <Sun className="w-3.5 h-3.5" /> },
+    { id: 'icecream', label: t.settings.icecreamLabel, icon: <IceCreamCone className="w-3.5 h-3.5" /> },
     { id: 'dark', label: t.settings.darkLabel, icon: <Moon className="w-3.5 h-3.5" /> },
     { id: 'oled', label: t.settings.oledLabel, icon: <Eclipse className="w-3.5 h-3.5" /> },
     { id: 'midnight', label: t.settings.midnightLabel, icon: <Waves className="w-3.5 h-3.5" /> },
@@ -121,19 +123,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="max-w-3xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Apariencia y Tema */}
-      <div className="ws-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="ws-panel p-5 space-y-3">
         <div>
           <div className="text-sm font-semibold">{t.settings.appearanceTitle}</div>
           <div className="text-xs text-slate-400">{appearanceStatusText}</div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1">
+        <div className="flex flex-wrap items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 w-fit max-w-full">
           {themeOptions.map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => onSelectTheme(opt.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                 theme === opt.id
                   ? 'bg-rose-500 text-white'
                   : 'text-slate-400 hover:text-white'
@@ -147,7 +149,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Idioma */}
-      <div className="ws-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="ws-panel p-5 space-y-3">
         <div className="flex items-center gap-2.5">
           <Languages className="w-4 h-4 text-rose-400 flex-shrink-0" />
           <div>
@@ -156,13 +158,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1">
+        <div className="flex flex-wrap items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 w-fit max-w-full">
           {LANGUAGE_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => setLanguage(opt.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                 language === opt.id
                   ? 'bg-rose-500 text-white'
                   : 'text-slate-400 hover:text-white'

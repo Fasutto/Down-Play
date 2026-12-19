@@ -287,6 +287,7 @@ export const zh: TranslationSchema = {
     themeSwitchAria: (label) => `切换主题（当前：${label}）`,
     darkLabel: '深色',
     lightLabel: '浅色',
+    icecreamLabel: '冰淇淋',
     oledLabel: '纯黑',
     midnightLabel: '午夜',
     forestLabel: '森林',
