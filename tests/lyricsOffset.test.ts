@@ -5,7 +5,7 @@ import {
   formatLyricsOffset,
   MAX_LYRICS_OFFSET_SECS,
   MIN_LYRICS_OFFSET_SECS,
-} from '../src/utils/lyricsOffset.ts';
+} from '../src/infrastructure/storage/lyricsOffset.ts';
 
 test('clampLyricsOffset clamps bounds and normalizes float noise', () => {
   assert.equal(clampLyricsOffset(0.5 + 0.5 + 0.5), 1.5);

@@ -4,6 +4,71 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.1]` — `chang_dev` Branch
+
+### Added
+- **`Ice Cream` pastel light theme**: Added `icecream` theme (`theme.ts`, `index.css`, `App.tsx`, `TopNavbar.tsx`, `SettingsView.tsx`, `ThemeSwitch.tsx`, all 9 locales, and `tests/theme.test.ts`) with warm vanilla/whipped-cream surfaces, pastel mint sidebar, buttercream subtle panels, and strawberry-pink accents.
+- **Japanese (`ja`) UI language**: Added `src/shared/i18n/locales/ja.ts` (`日本語`) and registered `ja` in `Language` and `LANGUAGE_OPTIONS` (9 languages total).
+
+### Fixed
+- **Settings Appearance & Language wrapping**: Stacked the Appearance and Language cards in `SettingsView.tsx` so long status labels no longer squeeze theme/language buttons onto a second line.
+- **Light-theme dark overlay contrast**: Preserved white text on dark overlay badges (`.bg-black/60`–`.bg-black/80`) and `.dark-surface.text-white` buttons (including `MediaModal` previous/next arrows) in **Light** and **Ice Cream** themes (`index.css`), and added `max-h-[70vh] overflow-y-auto` to `TopNavbar` dropdowns.
+
+---
+
+## `[1.11.0]` — `chang_dev` Branch
+
+### Added
+- **7-Theme System & TopNavbar Theme Selector**:
+  - Added `oled` (pure black `#000000`), `midnight` (ocean cyan), `forest` (emerald pine), and `amethyst` (velvet violet) themes alongside `light`, `dark`, and `system` (`theme.ts`, `index.css`, `App.tsx`, `ThemeSwitch.tsx`, `tests/theme.test.ts`).
+  - Moved the theme selector from `Sidebar.tsx` to a compact dropdown in `TopNavbar.tsx` next to the language dropdown, and added 1-click theme buttons in `SettingsView.tsx`.
+- **8 UI Languages**: Added Simplified Chinese (`zh`), Hindi (`hi`), Arabic (`ar`), French (`fr`), Portuguese (`pt`), and Korean (`ko`) translations (`src/shared/i18n/locales/*.ts`, `translations.ts`, `types/index.ts`, `TopNavbar.tsx`, `SettingsView.tsx`).
+- **UI Zoom (`Ctrl + Mouse Scroll` & Hotkeys)**: Added `70%`–`200%` (`10%` step) UI zoom via `Ctrl + Mouse Scroll`, `Ctrl/Cmd + +/-`, and `Ctrl/Cmd + 0` reset (`uiZoom.ts`, `App.tsx`, `platform.ts`, `storageKeys.ts`, `capabilities/default.json`, `tests/uiZoom.test.ts`), persisted across restarts with a clickable reset HUD pill.
+
+### Changed
+- **Non-blocking library scanning & low-end PC optimizations**:
+  - Updated `scan_library_folder` (`tauri.rs`, `downloader.rs`, `platform.ts`, `LibraryView.tsx`) to return immediately with cached thumbnails (`check_cached_thumbnail`) and stream missing `ffmpeg` thumbnails asynchronously via batched `library-thumbs-ready` events.
+  - Added an in-memory `(path, size, mtime)` MP3 ID3 artist cache (`artist_cache` in `tauri.rs`).
+  - Added progressive chunked rendering (`60` items initially, `+60` via `IntersectionObserver`) and popover-safe `content-visibility: auto` in `LibraryView.tsx` and `PlaylistOrderModal.tsx`.
+
+### Fixed
+- **YouTube named subtitle track IDs**: Updated `validate_subtitle_lang` (`downloader.rs`) and `validateSubtitleLang` (`devApiMiddleware.ts`) to accept longer YouTube track subtags (e.g. `en-0hllRZe4s5s`, `zh-Hans-en-0hllRZe4s5s`).
+
+---
+
+## `[1.10.4]` — `chang_dev` Branch
+
+### Added
+- **Hidden `.downplay-order.json` playlist order manifest**:
+  - Replaced numeric filename prefixes (`01 - ...`) with a per-folder `.downplay-order.json` manifest (`record_playlist_order_entry` / `load_playlist_order_map` in `downloader.rs`), wired into `tauri.rs`, `server.rs`, `devApiMiddleware.ts`, `App.tsx`, and `DownloadTask.playlistIndex`.
+  - Added a dedicated **Imported order** / **Orden importado** (`playlist`) sort mode in `librarySort.ts` and `LibraryView.tsx` (including **Single downloads** when a manifest exists), while keeping `newest`/`oldest` strictly date-sorted.
+- **Visual playlist order editor (`PlaylistOrderModal.tsx`)**: Added an **Edit order** modal inside playlist folders (including **Single downloads**) with pointer-event drag-and-drop, move up/down buttons, clickable position numbers, A–Z sort, reverse, and a **JSON** tab; saving writes `.downplay-order.json` atomically via `get_playlist_order_json` / `save_playlist_order_json` (Tauri) and `/api/playlist-order` (dev server), switches the sort selector to **Imported order**, and rescans the library.
+- **Library search clear button**: Added an `X` button inside the library search bar (`LibraryView.tsx`) to clear the query.
+
+### Changed
+- **Playlist import modal persistence**: Kept `PlaylistImportModal` mounted across closes in `AnalyzerView.tsx` and persisted its draft state (including file/text textarea, URL input, loaded playlist, and matches) across closes and tab switches; state now resets only after starting a download or after 5 minutes closed.
+- **Native-script lyrics preference**: Updated LRCLIB scoring (`lyrics.rs`, `devApiMiddleware.ts`) to prefer Hangul/Kana/CJK native-script lyrics over romanized ones and avoid short-circuiting `/api/get` when it returns Latin-only lyrics.
+
+### Fixed
+- **Stale temp media artifacts & task titles**: Added `is_temp_media_file` and `cleanup_stale_temp_artifacts` (`downloader.rs`, `server.rs`, `tauri.rs`) to filter out intermediate/temp files during library scans and clean up stale artifacts; preserved non-empty task titles on completion in `App.tsx`.
+- **Bilingual duplicate detection**: Added mixed CJK/Hangul/Kana + Latin title variant extraction in `importDuplicates.ts` so bilingual local filenames match their imported titles.
+- **Modal backdrop close on text selection**: Required both `mousedown` and `click` on the backdrop (`PlaylistImportModal.tsx`, `PlaylistOrderModal.tsx`) so dragging a selection outside the modal does not close it.
+
+---
+
+## `[1.10.3]` — `chang_dev` Branch
+
+### Changed
+- **Clean Architecture folder migration**: Reorganized `src/` into Feature-Sliced Clean Architecture (`app/`, `shared/`, `infrastructure/`, `features/{analyzer,playlist-import,queue,library,player,settings}/`) and `src-tauri/src/` into layered modules (`application/`, `infrastructure/`, `delivery/`).
+
+### Fixed
+- **Original playlist download & save order**:
+  - Added `formatPlaylistTrackTitle` (`src/features/analyzer/domain/playlist.ts`) and wired `playlistIndex` / `playlistTotal` from `AnalyzerView` and `PlaylistImportModal` (explicitly sorted by `m.index`) into `App.tsx` so playlist tracks save with zero-padded numeric prefixes (`01 - ...`, `02 - ...`) matching their original playlist position.
+  - Updated `buildExistingDuplicateKeySet` (`importDuplicates.ts`) to also match numbered track filenames against source/matched titles.
+  - Updated `sortPlaylistGroups` (`librarySort.ts`) to preserve numeric track order (`01, 02, 03...`) inside numbered playlist folders under the default `newest` sort.
+
+---
+
 ## `[1.10.2]` — `chang_dev` Branch
 
 ### Fixed

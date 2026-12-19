@@ -1,19 +1,20 @@
-use app_lib::downloader::{
+use app_lib::application::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
     enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
-    parse_metadata, parse_progress_line, parse_track_meta_line, sanitize_filename,
+    is_temp_media_file, load_playlist_order_map, parse_metadata, parse_progress_line,
+    parse_track_meta_line, record_playlist_order_entry, sanitize_filename,
     append_cookie_args, append_js_runtime_args, strip_cookies_args, validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
     validate_sponsorblock_mode, validate_subtitle_lang,
 };
-use app_lib::lyrics::{
+use app_lib::application::lyrics::{
     discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
     save_auto_lyrics_for_file,
 };
-use app_lib::playlist_import::{
+use app_lib::application::playlist_import::{
     ImportedTrack, MatchProgressPayload, cancel_match_session, import_external_playlist_url,
     match_tracks_with_yt_dlp, parse_playlist_text as parse_playlist_text_impl,
 };
-use app_lib::media_protocol::{
+use app_lib::infrastructure::media_protocol::{
     ALLOWED_ORIGINS, canonicalize_within_allowed_roots, ensure_and_register_root,
     is_allowed_media_ext, is_audio_ext, is_safe_user_dir, is_video_ext, mime_type_for,
     parse_range, register_existing_root,
@@ -92,6 +93,7 @@ struct DownloadRequest {
     embed_metadata: Option<bool>,
     embed_thumbnails: Option<bool>,
     custom_title: Option<String>,
+    playlist_index: Option<u32>,
     sponsor_block: Option<String>,
     cookies_browser: Option<String>,
     cookies_file: Option<String>,
@@ -658,6 +660,13 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                             .await;
                         }
                     }
+                    if let Some(pl_idx) = req.playlist_index {
+                        let fp_order = final_path.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            record_playlist_order_entry(Path::new(&fp_order), pl_idx);
+                        })
+                        .await;
+                    }
                     let payload = serde_json::json!({
                         "type": "complete",
                         "filePath": final_path,
@@ -704,6 +713,7 @@ fn scan_server_dir(
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    let order_map = load_playlist_order_map(dir);
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
@@ -718,6 +728,13 @@ fn scan_server_dir(
             continue;
         }
         if !ft.is_file() {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_temp_media_file)
+        {
             continue;
         }
         let ext = path
@@ -737,16 +754,19 @@ fn scan_server_dir(
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let playlist_index = order_map.get(&file_name.to_lowercase()).copied();
         items.push(serde_json::json!({
             "id": format!("local_{created_at}_{}", items.len()),
             "title": path.file_stem().and_then(|s| s.to_str()).unwrap_or_default(),
-            "fileName": path.file_name().and_then(|s| s.to_str()).unwrap_or_default(),
+            "fileName": file_name,
             "filePath": path.to_string_lossy(),
             "format": if is_video { "video" } else { "audio" },
             "ext": ext.to_uppercase(),
             "sizeBytes": meta.len(),
             "createdAt": created_at,
             "folderName": folder_name,
+            "playlistIndex": playlist_index,
         }));
     }
 }

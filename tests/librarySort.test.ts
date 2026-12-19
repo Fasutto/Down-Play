@@ -4,9 +4,10 @@ import {
   normalizeLibrarySortMode,
   sortLibraryItems,
   sortPlaylistGroups,
-} from '../src/utils/librarySort.ts';
+} from '../src/features/library/domain/librarySort.ts';
 
 test('normalizeLibrarySortMode falls back to newest for invalid values', () => {
+  assert.equal(normalizeLibrarySortMode('playlist'), 'playlist');
   assert.equal(normalizeLibrarySortMode('newest'), 'newest');
   assert.equal(normalizeLibrarySortMode('oldest'), 'oldest');
   assert.equal(normalizeLibrarySortMode('name'), 'name');
@@ -72,4 +73,30 @@ test('sortPlaylistGroups keeps single downloads last and sorts items inside each
 
   const bySize = sortPlaylistGroups(groups, 'size');
   assert.deepEqual(bySize.map((g) => g.name), ['Acoustic', 'Chill', 'Single Downloads']);
+});
+
+test('sortPlaylistGroups preserves original playlistIndex order under playlist mode while newest/oldest sort strictly by date', () => {
+  const groups = [
+    {
+      isSingle: false,
+      name: 'My Playlist',
+      items: [
+        { title: 'Third Song', createdAt: 100, totalBytes: 300, playlistIndex: 3 },
+        { title: 'First Song', createdAt: 300, totalBytes: 100, playlistIndex: 1 },
+        { title: 'Second Song', createdAt: 500, totalBytes: 200, playlistIndex: 2 },
+      ],
+    },
+  ];
+  assert.deepEqual(
+    sortPlaylistGroups(groups, 'playlist')[0].items.map((i) => i.title),
+    ['First Song', 'Second Song', 'Third Song'],
+  );
+  assert.deepEqual(
+    sortPlaylistGroups(groups, 'newest')[0].items.map((i) => i.title),
+    ['Second Song', 'First Song', 'Third Song'],
+  );
+  assert.deepEqual(
+    sortPlaylistGroups(groups, 'oldest')[0].items.map((i) => i.title),
+    ['Third Song', 'First Song', 'Second Song'],
+  );
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSupportedAutoPasteUrl } from '../src/utils/supportedPlatforms.ts';
+import { isSupportedAutoPasteUrl } from '../src/features/analyzer/domain/supportedPlatforms.ts';
 
 test('accepts valid video/media URLs from supported platforms', () => {
   const validUrls = [

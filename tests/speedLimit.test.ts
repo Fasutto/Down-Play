@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSpeedLimit, serializeSpeedLimit } from '../src/utils/speedLimit.ts';
+import { parseSpeedLimit, serializeSpeedLimit } from '../src/features/queue/domain/speedLimit.ts';
 
 test('parses unlimited and empty speed limits', () => {
   assert.deepEqual(parseSpeedLimit(undefined), { isUnlimited: true, amount: '', unit: 'mb' });

@@ -126,7 +126,7 @@ function validateSubtitleLang(raw: unknown): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /^(off|none)$/i.test(trimmed)) return null;
   if (/^all$/i.test(trimmed)) return 'all';
-  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/;
+  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9_]{2,24}){0,3}$/;
   const parts: string[] = [];
   const seen = new Set<string>();
   for (const seg of trimmed.split(',')) {
@@ -266,6 +266,8 @@ function discoverSidecarsNode(mediaPath: string): { subtitles: { lang: string; f
   return { subtitles, lrcPath };
 }
 
+const CJK_OR_HANGUL_RE = /[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
+
 function pickBestLrclibNode(list: any[], cleanTrack: string, cleanArtist: string, durationSecs?: number): string | null {
   const norm = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -303,7 +305,8 @@ function pickBestLrclibNode(list: any[], cleanTrack: string, cleanArtist: string
     const candDur = typeof rec?.duration === 'number' && rec.duration > 0 ? rec.duration : undefined;
     const diff = durationSecs && durationSecs > 0 && candDur ? Math.abs(durationSecs - candDur) : undefined;
     if (diff !== undefined && (diff > 12 || (!cleanArtist && diff > 4))) continue;
-    const score = trackRatio * 50 + (cleanArtist ? 30 : 0) - (diff ?? 5);
+    const scriptBonus = CJK_OR_HANGUL_RE.test(synced) ? 8 : 0;
+    const score = trackRatio * 50 + (cleanArtist ? 30 : 0) + scriptBonus - (diff ?? 5);
     if (score > bestScore) { bestScore = score; bestLyrics = synced; }
   }
   return bestLyrics;
@@ -318,6 +321,7 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
   const cleanArtist = artist.trim().replace(/\s*-\s*Topic$/, '').trim();
   const headers = { 'User-Agent': `Down-Play/${APP_VERSION}` };
   const signal = AbortSignal.timeout(10000);
+  let getFallback: any = null;
   if (cleanArtist) {
     try {
       const qs = new URLSearchParams({ track_name: cleanTrack, artist_name: cleanArtist });
@@ -326,7 +330,10 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
       if (resp.ok) {
         const data: any = await resp.json();
         if (typeof data?.syncedLyrics === 'string' && data.syncedLyrics.trim()) {
-          return data.syncedLyrics;
+          if (CJK_OR_HANGUL_RE.test(data.syncedLyrics)) {
+            return data.syncedLyrics;
+          }
+          getFallback = data;
         }
       }
     } catch {}
@@ -336,7 +343,8 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
       if (resp.ok) {
         const list: any[] = await resp.json();
         if (Array.isArray(list)) {
-          const hit = pickBestLrclibNode(list, cleanTrack, cleanArtist, durationSecs);
+          const candidates = getFallback ? [...list, getFallback] : list;
+          const hit = pickBestLrclibNode(candidates, cleanTrack, cleanArtist, durationSecs);
           if (hit) return hit;
         }
       }
@@ -345,13 +353,18 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
   try {
     const q = cleanArtist ? `${cleanArtist} ${cleanTrack}` : cleanTrack;
     const resp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, { headers, signal });
-    if (!resp.ok) return null;
-    const list: any[] = await resp.json();
-    if (!Array.isArray(list)) return null;
-    return pickBestLrclibNode(list, cleanTrack, cleanArtist, durationSecs);
-  } catch {
-    return null;
-  }
+    if (resp.ok) {
+      const list: any[] = await resp.json();
+      if (Array.isArray(list)) {
+        const candidates = getFallback ? [...list, getFallback] : list;
+        const hit = pickBestLrclibNode(candidates, cleanTrack, cleanArtist, durationSecs);
+        if (hit) return hit;
+      }
+    }
+  } catch {}
+  return typeof getFallback?.syncedLyrics === 'string' && getFallback.syncedLyrics.trim()
+    ? getFallback.syncedLyrics
+    : null;
 }
 
 function mediaCacheHashNode(mediaPath: string): string {
@@ -2611,6 +2624,83 @@ export function ytDownloaderApiPlugin(): Plugin {
         });
       });
 
+      server.middlewares.use('/api/playlist-order', (req, res) => {
+        if (!checkLocalRequest(req, res, true)) return;
+        const manifestName = '.downplay-order.json';
+        if (req.method === 'GET') {
+          const urlObj = new URL(req.url || '', 'http://localhost');
+          const dirPath = urlObj.searchParams.get('dirPath') || '';
+          res.setHeader('Content-Type', 'application/json');
+          if (!dirPath.trim() || !fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Invalid directory path' }));
+            return;
+          }
+          const manifestPath = path.join(dirPath, manifestName);
+          if (!fs.existsSync(manifestPath)) {
+            res.end(JSON.stringify({ json: '{\n}\n' }));
+            return;
+          }
+          try {
+            const content = fs.readFileSync(manifestPath, 'utf-8');
+            res.end(JSON.stringify({ json: content }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || 'Failed to read playlist order' }));
+          }
+          return;
+        }
+        if (req.method === 'POST') {
+          let body = '';
+          req.on('data', (c) => { if (body.length < 1024 * 1024) body += c; });
+          req.on('end', () => {
+            res.setHeader('Content-Type', 'application/json');
+            try {
+              const { dirPath, json } = JSON.parse(body);
+              if (!dirPath || typeof dirPath !== 'string' || !fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Invalid directory path' }));
+                return;
+              }
+              if (typeof json !== 'string') {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Missing json string' }));
+                return;
+              }
+              const parsed = JSON.parse(json);
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Invalid JSON object' }));
+                return;
+              }
+              const entries: [string, number][] = [];
+              for (const [k, v] of Object.entries(parsed)) {
+                if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ error: `Invalid index for "${k}": expected non-negative integer` }));
+                  return;
+                }
+                entries.push([k.toLowerCase(), v]);
+              }
+              entries.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+              const sortedObj: Record<string, number> = {};
+              for (const [k, v] of entries) sortedObj[k] = v;
+              const manifestPath = path.join(dirPath, manifestName);
+              const tmpPath = path.join(dirPath, '.downplay-order.json.tmp');
+              fs.writeFileSync(tmpPath, JSON.stringify(sortedObj, null, 2) + '\n', 'utf-8');
+              fs.renameSync(tmpPath, manifestPath);
+              res.end(JSON.stringify({ ok: true }));
+            } catch (err: any) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: err?.message || 'Failed to save playlist order' }));
+            }
+          });
+          return;
+        }
+        res.statusCode = 405;
+        res.end('Method Not Allowed');
+      });
+
       server.middlewares.use('/api/delete-file', (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
@@ -2687,6 +2777,22 @@ export function ytDownloaderApiPlugin(): Plugin {
           const items: any[] = [];
 
           const scanDir = (currentDir: string, recurseSubdirs: boolean, subfolderName?: string) => {
+            let orderMap: Record<string, number> = {};
+            try {
+              const orderPath = path.join(currentDir, '.downplay-order.json');
+              if (fs.existsSync(orderPath)) {
+                const raw = JSON.parse(fs.readFileSync(orderPath, 'utf-8'));
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                  for (const [k, v] of Object.entries(raw)) {
+                    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) {
+                      orderMap[k.toLowerCase()] = v;
+                    }
+                  }
+                }
+              }
+            } catch {
+              // ignore invalid manifest
+            }
             const entries = fs.readdirSync(currentDir, { withFileTypes: true });
             for (const entry of entries) {
               if (entry.isSymbolicLink()) continue;
@@ -2748,6 +2854,11 @@ export function ytDownloaderApiPlugin(): Plugin {
                     ? (readMp3Id3ArtistNode(fullPath) || inferArtistFromStemNode(cleanTitle))
                     : undefined;
 
+                  const orderKey = entry.name.toLowerCase();
+                  const playlistIndex = Object.prototype.hasOwnProperty.call(orderMap, orderKey)
+                    ? orderMap[orderKey]
+                    : undefined;
+
                   items.push({
                     id: `local_${stat.ino || Math.random().toString(36).slice(2, 11)}_${stat.mtimeMs}_${items.length}`,
                     title: cleanTitle,
@@ -2756,6 +2867,7 @@ export function ytDownloaderApiPlugin(): Plugin {
                     filePath: fullPath,
                     thumbnail: thumbUrl,
                     format: isVideo ? 'video' : 'audio',
+                    playlistIndex,
                     quality: isVideo ? ext.replace('.', '').toUpperCase() : 'Audio',
                     ext: ext.replace('.', '').toUpperCase(),
                     sizeBytes: stat.size,
