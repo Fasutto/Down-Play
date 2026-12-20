@@ -1,4 +1,5 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
+import { ZoomIn, ZoomOut } from 'lucide-react';
 import {
   formatSecondsToTimestamp,
   partsToSeconds,
@@ -104,11 +105,20 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
   onChange
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const [zoomed, setZoomed] = useState(false);
   const safeDuration = duration > 0 ? duration : Math.max(endSec, startSec, 1);
   const showHours = safeDuration >= 3600 || startSec >= 3600 || endSec >= 3600;
 
-  const startPct = clamp((startSec / safeDuration) * 100, 0, 100);
-  const endPct = clamp((endSec / safeDuration) * 100, 0, 100);
+  const selectionSpan = Math.max(0.1, endSec - startSec);
+  const zoomPad = Math.max(1.5, selectionSpan * 0.5);
+  const canZoom = safeDuration > selectionSpan + 1;
+  const isZoomed = zoomed && canZoom;
+  const windowStart = isZoomed ? Math.max(0, startSec - zoomPad) : 0;
+  const windowEnd = isZoomed ? Math.min(safeDuration, endSec + zoomPad) : safeDuration;
+  const windowSpan = Math.max(0.1, windowEnd - windowStart);
+
+  const startPct = clamp(((startSec - windowStart) / windowSpan) * 100, 0, 100);
+  const endPct = clamp(((endSec - windowStart) / windowSpan) * 100, 0, 100);
 
   const startPointerDrag = (handle: 'start' | 'end') => (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -119,7 +129,7 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
       const rect = track.getBoundingClientRect();
       if (rect.width <= 0) return;
       const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
-      const sec = Number((ratio * safeDuration).toFixed(3));
+      const sec = Number((windowStart + ratio * windowSpan).toFixed(3));
       if (handle === 'start') {
         const nextStart = Math.min(sec, Math.max(0, endSec - 0.05));
         onChange(Number(nextStart.toFixed(3)), endSec);
@@ -147,9 +157,9 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
         <div className="space-y-1.5">
           <div
             ref={trackRef}
-            className="relative h-5 flex items-center select-none touch-none"
+            className="relative h-4 flex items-center select-none touch-none"
           >
-            <div className="w-full h-1.5 rounded-full bg-white/[0.1] overflow-hidden relative">
+            <div className="w-full h-1.5 rounded-full bg-[var(--scrollbar-thumb)] overflow-hidden relative">
               <div
                 className="absolute top-0 bottom-0 bg-rose-500 rounded-full"
                 style={{
@@ -162,23 +172,40 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
               type="button"
               aria-label={startLabel}
               onPointerDown={startPointerDrag('start')}
-              className="absolute -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-rose-500 shadow cursor-ew-resize hover:scale-110 transition-transform"
+              className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-rose-500 shadow cursor-ew-resize hover:scale-110 transition-transform"
               style={{ left: `${startPct}%` }}
             />
             <button
               type="button"
               aria-label={endLabel}
               onPointerDown={startPointerDrag('end')}
-              className="absolute -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-rose-500 shadow cursor-ew-resize hover:scale-110 transition-transform"
+              className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-rose-500 shadow cursor-ew-resize hover:scale-110 transition-transform"
               style={{ left: `${endPct}%` }}
             />
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 tabular-nums">
-            <span>{formatSecondsToTimestamp(0, true)}</span>
-            <span className="text-rose-400 font-semibold">
-              {formatSecondsToTimestamp(Math.max(0, endSec - startSec), true)}
-            </span>
-            <span>{formatSecondsToTimestamp(duration, true)}</span>
+            <span>{formatSecondsToTimestamp(windowStart, true)}</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-rose-400 font-semibold">
+                {formatSecondsToTimestamp(Math.max(0, endSec - startSec), true)}
+              </span>
+              {canZoom && (
+                <button
+                  type="button"
+                  onClick={() => setZoomed((z) => !z)}
+                  title={isZoomed ? 'Reset zoom' : 'Zoom to selection'}
+                  aria-label={isZoomed ? 'Reset zoom' : 'Zoom to selection'}
+                  className={`p-0.5 rounded border transition-colors ${
+                    isZoomed
+                      ? 'bg-rose-500/20 border-rose-500/50 text-rose-400'
+                      : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {isZoomed ? <ZoomOut className="w-3 h-3" /> : <ZoomIn className="w-3 h-3" />}
+                </button>
+              )}
+            </div>
+            <span>{formatSecondsToTimestamp(windowEnd, true)}</span>
           </div>
         </div>
       )}

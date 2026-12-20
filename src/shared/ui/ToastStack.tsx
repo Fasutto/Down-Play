@@ -32,7 +32,12 @@ export const ToastStack: React.FC<ToastStackProps> = ({
   const [heights, setHeights] = useState<Record<string, number>>({});
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const isExpanded = visibleToasts.length > 1 && (isHovered || isPinned);
+  const isExpanded = visibleToasts.length > 1 && isPinned;
+  const topToastId = visibleToasts[0]?.id;
+
+  useEffect(() => {
+    setIsPinned(false);
+  }, [topToastId]);
 
   useEffect(() => {
     if (visibleToasts.length <= 1 && isPinned) {
@@ -86,7 +91,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({
 
   return (
     <div
-      className="fixed top-14 right-5 z-50 w-[min(24rem,calc(100vw-2.5rem))] select-none"
+      className="fixed top-14 right-5 z-30 w-[min(24rem,calc(100vw-2.5rem))] select-none"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
@@ -131,7 +136,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({
                 transition:
                   'transform 360ms var(--ease-out), opacity 280ms var(--ease-out)'
               }}
-              className={`dark-surface flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl animate-slide-up ${
+              className={`dark-surface flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
                 visibleToasts.length > 1 && !isExpanded ? 'cursor-pointer' : ''
               } ${
                 item.type === 'success'

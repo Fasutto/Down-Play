@@ -1151,18 +1151,83 @@ fn dedupe_error_lines(raw: &str) -> String {
     lines.join("\n")
 }
 
-/// Deduplicates repeated `yt-dlp` error lines and appends an actionable hint when Chromium locks Windows cookies.
+/// Deduplicates repeated `yt-dlp` error lines and returns a single concise user-facing message.
 pub fn enrich_yt_dlp_error(raw: &str) -> String {
     let deduped = dedupe_error_lines(raw);
     if deduped.is_empty() {
         return String::new();
     }
     if is_cookie_db_lock_error(&deduped) {
-        format!(
-            "{deduped}\n\nTip: Close the browser temporarily, set Browser Cookies to None for public links, or use Firefox in Settings -> Browser Cookies."
-        )
+        return "Browser cookie database is locked or encrypted. Close the browser, use Firefox, or select a cookies.txt file.".to_string();
+    }
+    let lower = deduped.to_ascii_lowercase();
+    if lower.contains("timed out") || lower.contains("connect timeout") {
+        return "Connection timed out. Check the URL or your internet connection.".to_string();
+    }
+    if lower.contains("getaddrinfo failed")
+        || lower.contains("failed to resolve")
+        || lower.contains("name or service not known")
+    {
+        return "Could not reach this website. Check that the URL is valid.".to_string();
+    }
+    if lower.contains("[ssl:") || lower.contains("ssl:") || lower.contains("unexpected_eof") {
+        return "Secure connection (SSL) failed. Check that the URL is valid.".to_string();
+    }
+    if lower.contains("playlists that require authentication") || lower.contains("skip=authcheck") {
+        return "Could not load playlist. Check that the URL is valid or your cookies are active.".to_string();
+    }
+    if lower.contains("sign in to confirm") || lower.contains("private video") || lower.contains("members-only") {
+        return "This content requires sign-in or valid cookies.".to_string();
+    }
+    if lower.contains("video unavailable") {
+        return "Video unavailable.".to_string();
+    }
+    if lower.contains("http error 404") || lower.contains("404: not found") {
+        return "Page not found (404). Check that the URL is valid.".to_string();
+    }
+    if lower.contains("http error 403") || lower.contains("403: forbidden") {
+        return "Access denied (403).".to_string();
+    }
+    if lower.contains("unsupported url") {
+        return "This URL is not supported.".to_string();
+    }
+    if lower.contains("unable to download webpage") {
+        return "Could not access this URL. Check that the link is valid.".to_string();
+    }
+
+    let first_line = deduped.lines().next().unwrap_or(&deduped).trim();
+    let without_prefix = if let Some(rest) = first_line.strip_prefix("ERROR:") {
+        let rest = rest.trim();
+        if let Some(after_bracket) = rest.strip_prefix('[') {
+            if let Some(close_idx) = after_bracket.find("]:") {
+                after_bracket[close_idx + 2..].trim()
+            } else if let Some(close_idx) = after_bracket.find(']') {
+                let after = after_bracket[close_idx + 1..].trim();
+                after.split_once(": ").map(|(_, msg)| msg.trim()).unwrap_or(after)
+            } else {
+                rest
+            }
+        } else {
+            rest
+        }
     } else {
-        deduped
+        first_line
+    };
+
+    let clean = without_prefix
+        .split(" (caused by ")
+        .next()
+        .unwrap_or(without_prefix)
+        .split("; please report")
+        .next()
+        .unwrap_or(without_prefix)
+        .trim();
+
+    if clean.chars().count() > 140 {
+        let truncated: String = clean.chars().take(137).collect();
+        format!("{truncated}...")
+    } else {
+        clean.to_string()
     }
 }
 
@@ -2766,6 +2831,13 @@ mod tests {
 
         let enriched = enrich_yt_dlp_error("ERROR: Could not copy Chrome cookie database");
         assert!(enriched.contains("Firefox"));
+        assert!(!enriched.contains("ERROR:"));
+
+        let ssl_err = enrich_yt_dlp_error("ERROR: [generic] 12w34e: Unable to download webpage: [SSL: UNEXPECTED_EOF_WHILE_READING]");
+        assert_eq!(ssl_err, "Secure connection (SSL) failed. Check that the URL is valid.");
+
+        let auth_err = enrich_yt_dlp_error("ERROR: [youtube:tab] 12w34e: Playlists that require authentication may not extract correctly");
+        assert_eq!(auth_err, "Could not load playlist. Check that the URL is valid or your cookies are active.");
     }
 
     #[test]
@@ -2778,8 +2850,8 @@ mod tests {
 
         let duped = "ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271\nERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271\n";
         let enriched = enrich_yt_dlp_error(duped);
-        assert_eq!(enriched.matches("Could not copy Chrome cookie database").count(), 1);
         assert!(enriched.contains("Firefox"));
+        assert!(!enriched.contains("github.com"));
 
         let args = vec![
             "--newline".to_string(),

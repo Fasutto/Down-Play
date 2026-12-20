@@ -116,9 +116,47 @@ function enrichYtDlpError(raw: string): string {
   const deduped = lines.join('\n');
   if (!deduped) return '';
   if (isCookieDbLockError(deduped)) {
-    return `${deduped}\n\nTip: Close the browser temporarily, set Browser Cookies to None for public links, or use Firefox in Settings -> Browser Cookies.`;
+    return 'Browser cookie database is locked or encrypted. Close the browser, use Firefox, or select a cookies.txt file.';
   }
-  return deduped;
+  const lower = deduped.toLowerCase();
+  if (lower.includes('timed out') || lower.includes('connect timeout')) {
+    return 'Connection timed out. Check the URL or your internet connection.';
+  }
+  if (
+    lower.includes('getaddrinfo failed') ||
+    lower.includes('failed to resolve') ||
+    lower.includes('name or service not known')
+  ) {
+    return 'Could not reach this website. Check that the URL is valid.';
+  }
+  if (lower.includes('[ssl:') || lower.includes('ssl:') || lower.includes('unexpected_eof')) {
+    return 'Secure connection (SSL) failed. Check that the URL is valid.';
+  }
+  if (lower.includes('playlists that require authentication') || lower.includes('skip=authcheck')) {
+    return 'Could not load playlist. Check that the URL is valid or your cookies are active.';
+  }
+  if (lower.includes('sign in to confirm') || lower.includes('private video') || lower.includes('members-only')) {
+    return 'This content requires sign-in or valid cookies.';
+  }
+  if (lower.includes('video unavailable')) {
+    return 'Video unavailable.';
+  }
+  if (lower.includes('http error 404') || lower.includes('404: not found')) {
+    return 'Page not found (404). Check that the URL is valid.';
+  }
+  if (lower.includes('http error 403') || lower.includes('403: forbidden')) {
+    return 'Access denied (403).';
+  }
+  if (lower.includes('unsupported url')) {
+    return 'This URL is not supported.';
+  }
+  if (lower.includes('unable to download webpage')) {
+    return 'Could not access this URL. Check that the link is valid.';
+  }
+  const firstLine = deduped.split('\n')[0]?.trim() || deduped;
+  const withoutPrefix = firstLine.replace(/^ERROR:\s*(?:\[[^\]]+\]\s*(?:[^:]+:\s*)?)?/i, '').trim();
+  const clean = withoutPrefix.split(' (caused by ')[0].split('; please report')[0].trim();
+  return clean.length > 140 ? `${clean.slice(0, 137)}...` : clean;
 }
 
 function validateSubtitleLang(raw: unknown): string | null {

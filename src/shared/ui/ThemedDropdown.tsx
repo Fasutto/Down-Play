@@ -92,7 +92,7 @@ export function ThemedDropdown<T extends string>({
           style={{ transformOrigin: align === 'right' ? 'top right' : 'top left' }}
           className={`absolute ${
             align === 'right' ? 'right-0' : 'left-0'
-          } mt-1.5 min-w-full w-max max-w-[260px] max-h-60 overflow-y-auto rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1 z-40 space-y-0.5 animate-dropdown-in ${menuClassName}`.trim()}
+          } mt-1.5 min-w-full w-max max-w-[260px] max-h-60 overflow-y-auto rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1 z-[60] space-y-0.5 animate-dropdown-in ${menuClassName}`.trim()}
         >
           {options.map((opt) => {
             const active = opt.value === value;
