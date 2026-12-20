@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from '../constants/storageKeys';
+import { STORAGE_KEYS } from '../constants/storageKeys.ts';
 
 export const MIN_UI_ZOOM = 0.7;
 export const MAX_UI_ZOOM = 2.0;
