@@ -9,7 +9,7 @@ use app_lib::application::downloader::{
 };
 use app_lib::application::lyrics::{
     discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
-    save_auto_lyrics_for_file,
+    save_auto_lyrics_for_file, translate_lyrics_lines,
 };
 use app_lib::application::playlist_import::{
     ImportedTrack, MatchProgressPayload, cancel_match_session, import_external_playlist_url,
@@ -18,7 +18,7 @@ use app_lib::application::playlist_import::{
 use app_lib::infrastructure::media_protocol::{
     ALLOWED_ORIGINS, canonicalize_within_allowed_roots, ensure_and_register_root,
     is_allowed_media_ext, is_audio_ext, is_safe_user_dir, is_video_ext, mime_type_for,
-    parse_range, register_existing_root,
+    move_media_file_to_dir, parse_range, register_existing_root,
 };
 use axum::{
     Router,
@@ -242,6 +242,24 @@ async fn test_cookies_handler(Json(body): Json<TestCookiesBody>) -> impl IntoRes
     )
     .await;
     Json(serde_json::json!(result))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranslateLyricsBody {
+    lines: Vec<String>,
+    target_lang: String,
+}
+
+async fn translate_lyrics_handler(Json(body): Json<TranslateLyricsBody>) -> Response {
+    match translate_lyrics_lines(&body.lines, &body.target_lang).await {
+        Ok(translated) => Json(serde_json::json!({ "lines": translated })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 async fn info(Query(q): Query<InfoQuery>) -> Response {
@@ -827,6 +845,36 @@ async fn delete_folder_endpoint(Json(req): Json<DeleteFileRequest>) -> impl Into
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveFileRequest {
+    path: String,
+    target_folder: String,
+}
+
+async fn move_file_endpoint(Json(req): Json<MoveFileRequest>) -> impl IntoResponse {
+    let raw = Path::new(&req.path);
+    if !is_allowed_media_ext(raw) {
+        return (StatusCode::FORBIDDEN, "Forbidden file type").into_response();
+    }
+    let Some(src_canonical) = canonicalize_within_allowed_roots(raw) else {
+        return (StatusCode::FORBIDDEN, "Path outside allowed media directories").into_response();
+    };
+    let Some(dest_canonical) = canonicalize_within_allowed_roots(Path::new(&req.target_folder)) else {
+        return (StatusCode::FORBIDDEN, "Destination outside allowed media directories").into_response();
+    };
+    let res = tokio::task::spawn_blocking(move || {
+        move_media_file_to_dir(&src_canonical, &dest_canonical)
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await;
+    match res {
+        Ok(Ok(new_path)) => Json(serde_json::json!({ "ok": true, "path": new_path })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Move task failed: {e}")).into_response(),
+    }
+}
+
 async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoResponse {
     let raw = Path::new(&req.path);
     if !is_allowed_media_ext(raw) {
@@ -1167,10 +1215,12 @@ async fn main() {
         .route("/api/download", post(download))
         .route("/api/library", get(library))
         .route("/api/delete-file", post(delete_file_endpoint))
+        .route("/api/move-file", post(move_file_endpoint))
         .route("/api/delete-folder", post(delete_folder_endpoint))
         .route("/api/stream", get(stream))
         .route("/api/sidecars", get(sidecars))
         .route("/api/lyrics", get(lyrics_for_file))
+        .route("/api/translate-lyrics", post(translate_lyrics_handler))
         .route("/api/import-playlist", post(import_playlist_handler))
         .route("/api/parse-playlist-text", post(parse_playlist_text_handler))
         .route("/api/match-tracks", post(match_tracks_handler))

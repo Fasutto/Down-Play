@@ -605,6 +605,26 @@ async fn prepare_audio_pip_video(app: AppHandle, file_path: String) -> Result<Op
 }
 
 #[tauri::command]
+async fn move_media_file(file_path: String, target_folder: String) -> Result<String, String> {
+    let raw_file = Path::new(&file_path);
+    if !media_protocol::is_allowed_media_ext(raw_file) {
+        return Err("Tipo de archivo no permitido.".to_string());
+    }
+    let Some(src_canonical) = media_protocol::canonicalize_within_allowed_roots(raw_file) else {
+        return Err("El archivo está fuera de las carpetas multimedia autorizadas o no existe.".to_string());
+    };
+    let Some(dest_canonical) = media_protocol::canonicalize_within_allowed_roots(Path::new(&target_folder)) else {
+        return Err("La carpeta de destino está fuera de las rutas multimedia autorizadas o no existe.".to_string());
+    };
+    tokio::task::spawn_blocking(move || {
+        media_protocol::move_media_file_to_dir(&src_canonical, &dest_canonical)
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Error moviendo archivo: {e}"))?
+}
+
+#[tauri::command]
 async fn delete_media_file(file_path: String) -> Result<(), String> {
     let raw = Path::new(&file_path);
     if !media_protocol::is_allowed_media_ext(raw) {
@@ -671,6 +691,11 @@ async fn search_lyrics_candidates(
     artist: Option<String>,
 ) -> Result<Vec<lyrics::LyricsSearchCandidate>, String> {
     lyrics::search_lrclib_candidates(&query, artist.as_deref()).await
+}
+
+#[tauri::command]
+async fn translate_lyrics(lines: Vec<String>, target_lang: String) -> Result<Vec<String>, String> {
+    lyrics::translate_lyrics_lines(&lines, &target_lang).await
 }
 
 #[tauri::command]
@@ -977,8 +1002,10 @@ pub fn run() {
             fetch_lyrics_for_file,
             search_lyrics_candidates,
             save_manual_lyrics_for_file,
+            translate_lyrics,
             set_media_nav_shortcuts_enabled,
             delete_media_file,
+            move_media_file,
             delete_media_folder,
             focus_main_window,
             prepare_audio_pip_video,

@@ -191,6 +191,8 @@ export interface TranslationSchema {
     holdToDeleteHint: string;
     selectModeBtn: string;
     selectModeCancel: string;
+    moveFolderBtn: string;
+    moveFolderRoot: string;
     selectAllBtn: string;
     selectNoneBtn: string;
     selectCountLabel: (count: number) => string;
@@ -267,6 +269,11 @@ export interface TranslationSchema {
     lyricsOffsetPlusTitle: string;
     lyricsOffsetResetTitle: string;
     lyricsManualSearchTitle: string;
+    lyricsTranslateTitle: string;
+    lyricsTranslateOriginal: string;
+    lyricsTranslateDual: string;
+    lyricsTranslateOnly: string;
+    lyricsTranslating: string;
     lyricsSearchPlaceholder: string;
     lyricsSearchBtn: string;
     lyricsSearchEmpty: string;
@@ -630,6 +637,8 @@ export const translations: Record<Language, TranslationSchema> = {
       holdToDeleteHint: 'Mantén 3s',
       selectModeBtn: 'Seleccionar',
       selectModeCancel: 'Cancelar',
+      moveFolderBtn: 'Mover a carpeta',
+      moveFolderRoot: 'Carpeta principal',
       selectAllBtn: 'Seleccionar todo',
       selectNoneBtn: 'Deseleccionar',
       selectCountLabel: (count: number) => `${count} seleccionados`,
@@ -707,6 +716,11 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsOffsetPlusTitle: 'Adelantar letra 0.5 s',
       lyricsOffsetResetTitle: 'Restablecer desfase de letra',
       lyricsManualSearchTitle: 'Buscar otra letra en LRCLIB',
+      lyricsTranslateTitle: 'Traducir letra',
+      lyricsTranslateOriginal: 'Original',
+      lyricsTranslateDual: 'Ambos',
+      lyricsTranslateOnly: 'Traducida',
+      lyricsTranslating: 'Traduciendo...',
       lyricsSearchPlaceholder: 'Título o artista...',
       lyricsSearchBtn: 'Buscar',
       lyricsSearchEmpty: 'No se encontraron letras sincronizadas.',
@@ -1103,6 +1117,8 @@ export const translations: Record<Language, TranslationSchema> = {
       holdToDeleteHint: 'Hold 3s',
       selectModeBtn: 'Select',
       selectModeCancel: 'Cancel',
+      moveFolderBtn: 'Move to folder',
+      moveFolderRoot: 'Main folder',
       selectAllBtn: 'Select all',
       selectNoneBtn: 'Deselect all',
       selectCountLabel: (count: number) => `${count} selected`,
@@ -1180,6 +1196,11 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsOffsetPlusTitle: 'Advance lyrics by 0.5s',
       lyricsOffsetResetTitle: 'Reset lyrics offset',
       lyricsManualSearchTitle: 'Search other lyrics on LRCLIB',
+      lyricsTranslateTitle: 'Translate lyrics',
+      lyricsTranslateOriginal: 'Original',
+      lyricsTranslateDual: 'Dual',
+      lyricsTranslateOnly: 'Translated',
+      lyricsTranslating: 'Translating...',
       lyricsSearchPlaceholder: 'Track title or artist...',
       lyricsSearchBtn: 'Search',
       lyricsSearchEmpty: 'No synced lyrics found.',

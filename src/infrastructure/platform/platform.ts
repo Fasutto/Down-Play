@@ -636,6 +636,22 @@ export class PlatformService {
     }
   }
 
+  public static async moveMediaFile(filePath: string, targetFolder: string): Promise<string> {
+    if (isTauri()) {
+      return await invoke<string>('move_media_file', { filePath, targetFolder });
+    }
+    const res = await fetch('/api/move-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath, targetFolder })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    return data.path || filePath;
+  }
+
   public static async pickCookiesFile(dialogTitle = 'Seleccionar cookies.txt'): Promise<string | null> {
     if (isTauri()) {
       const selected = await openDialog({
@@ -798,6 +814,28 @@ export class PlatformService {
       });
     }
     return null;
+  }
+
+  public static async translateLyrics(
+    lines: string[],
+    targetLang: string
+  ): Promise<string[]> {
+    if (this.getPlatform() === 'tauri') {
+      return await invoke<string[]>('translate_lyrics', {
+        lines,
+        targetLang
+      });
+    }
+    const res = await fetch('/api/translate-lyrics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines, targetLang })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(data.lines)) {
+      throw new Error(data.error || 'Could not translate lyrics');
+    }
+    return data.lines;
   }
 
   public static async setMediaNavShortcutsEnabled(enabled: boolean): Promise<void> {

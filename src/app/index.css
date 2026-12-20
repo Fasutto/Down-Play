@@ -154,6 +154,40 @@
   color: #22d3ee;
 }
 
+.lyrics-popover {
+  background-color: color-mix(in srgb, var(--bg-card) 84%, transparent);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.lyrics-popover-subtle {
+  background-color: color-mix(in srgb, var(--bg-card-subtle) 78%, transparent);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.lyrics-popover-muted {
+  color: var(--text-secondary);
+}
+
+.light-theme .dark-surface .lyrics-popover,
+.light-theme .dark-surface .lyrics-popover .text-slate-200,
+.light-theme .dark-surface .lyrics-popover .text-slate-300,
+.light-theme .dark-surface .lyrics-popover .text-white,
+.theme-icecream .dark-surface .lyrics-popover,
+.theme-icecream .dark-surface .lyrics-popover .text-slate-200,
+.theme-icecream .dark-surface .lyrics-popover .text-slate-300,
+.theme-icecream .dark-surface .lyrics-popover .text-white {
+  color: var(--text-primary) !important;
+}
+
+.light-theme .dark-surface .lyrics-popover .bg-rose-500,
+.theme-icecream .dark-surface .lyrics-popover .bg-rose-500 {
+  color: #ffffff !important;
+}
+
 .light-theme .speed-pill {
   background-color: rgba(8, 145, 178, 0.1);
   border-color: rgba(8, 145, 178, 0.28);
@@ -319,11 +353,11 @@
 
 :is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .from-rose-500 {
   --tw-gradient-from: var(--accent-pink) var(--tw-gradient-from-position);
-  --tw-gradient-to: transparent var(--tw-gradient-to-position);
-  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to, var(--accent-pink-hover));
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .to-pink-500 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .to-pink-500,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .to-red-500 {
   --tw-gradient-to: var(--accent-pink-hover) var(--tw-gradient-to-position);
 }
 

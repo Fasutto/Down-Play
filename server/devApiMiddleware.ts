@@ -1695,6 +1695,86 @@ export function ytDownloaderApiPlugin(): Plugin {
         res.end(JSON.stringify({ ytDlpVersion, ffmpegReady: Boolean(ffmpegPath) }));
       });
 
+      server.middlewares.use('/api/translate-lyrics', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', async () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const lines: string[] = Array.isArray(parsed.lines) ? parsed.lines.map((l: unknown) => String(l ?? '')) : [];
+            const rawLang = typeof parsed.targetLang === 'string' ? parsed.targetLang.trim() : '';
+            const tl = rawLang.toLowerCase() === 'zh' ? 'zh-CN' : rawLang;
+            if (!tl || !/^[a-zA-Z0-9-]{2,10}$/.test(tl)) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Invalid target language.' }));
+              return;
+            }
+            const result = [...lines];
+            const nonEmpty = lines
+              .map((text, idx) => ({ idx, text: text.trim() }))
+              .filter((e) => e.text.length > 0);
+            let cursor = 0;
+            while (cursor < nonEmpty.length) {
+              const chunk: { idx: number; text: string }[] = [];
+              let chars = 0;
+              while (cursor < nonEmpty.length && chunk.length < 60) {
+                const entry = nonEmpty[cursor];
+                if (chunk.length > 0 && chars + entry.text.length + 1 > 2500) break;
+                chunk.push(entry);
+                chars += entry.text.length + 1;
+                cursor++;
+              }
+              const joined = chunk.map((c) => c.text).join('\n');
+              const headers = {
+                'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+              };
+              const formBody = new URLSearchParams({ q: joined }).toString();
+              let blob = '';
+              try {
+                const c5Resp = await fetch(
+                  `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${encodeURIComponent(tl)}`,
+                  { method: 'POST', headers, body: formBody }
+                );
+                if (c5Resp.ok) {
+                  const data = await c5Resp.json();
+                  const first = Array.isArray(data) ? data[0] : null;
+                  if (typeof first === 'string') blob = first;
+                  else if (Array.isArray(first) && typeof first[0] === 'string') blob = first[0];
+                }
+              } catch {}
+              if (!blob) {
+                const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t`;
+                const resp = await fetch(url, { method: 'POST', headers, body: formBody });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const data = await resp.json();
+                const sentences = Array.isArray(data?.[0]) ? data[0] : [];
+                blob = sentences.map((s: unknown) => (Array.isArray(s) && typeof s[0] === 'string' ? s[0] : '')).join('');
+              }
+              const translatedLines = blob.split('\n');
+              chunk.forEach((entry, pos) => {
+                const tLine = translatedLines[pos]?.trim();
+                if (tLine) result[entry.idx] = tLine;
+              });
+            }
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ lines: result }));
+          } catch (err: unknown) {
+            res.statusCode = 502;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Translation failed' }));
+          }
+        });
+      });
+
       server.middlewares.use('/api/test-cookies', (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
@@ -2834,6 +2914,70 @@ export function ytDownloaderApiPlugin(): Plugin {
         }
         res.statusCode = 405;
         res.end('Method Not Allowed');
+      });
+
+      server.middlewares.use('/api/move-file', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (c) => { if (body.length < 4096) body += c; });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const { path: filePath, targetFolder } = JSON.parse(body);
+            if (!filePath || typeof filePath !== 'string' || !targetFolder || typeof targetFolder !== 'string') {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'Missing path or targetFolder' }));
+              return;
+            }
+            const ext = path.extname(filePath).toLowerCase();
+            if (!['.mp4', '.mkv', '.webm', '.avi', '.mp3', '.m4a', '.wav', '.flac', '.opus', '.ogg'].includes(ext)) {
+              res.statusCode = 403;
+              res.end(JSON.stringify({ error: 'Forbidden file type' }));
+              return;
+            }
+            if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'File not found' }));
+              return;
+            }
+            if (!fs.existsSync(targetFolder) || !fs.statSync(targetFolder).isDirectory()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'Target folder not found' }));
+              return;
+            }
+            if (path.resolve(path.dirname(filePath)) === path.resolve(targetFolder)) {
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true, path: filePath }));
+              return;
+            }
+            const stem = path.basename(filePath, ext);
+            let destPath = path.join(targetFolder, `${stem}${ext}`);
+            let counter = 1;
+            while (fs.existsSync(destPath)) {
+              destPath = path.join(targetFolder, `${stem} (${counter})${ext}`);
+              counter++;
+            }
+            fs.renameSync(filePath, destPath);
+            for (const sideExt of ['.lrc', '.jpg', '.jpeg', '.png', '.webp']) {
+              const sideSrc = path.join(path.dirname(filePath), `${stem}${sideExt}`);
+              if (fs.existsSync(sideSrc) && fs.statSync(sideSrc).isFile()) {
+                const destStem = path.basename(destPath, ext);
+                const sideDst = path.join(targetFolder, `${destStem}${sideExt}`);
+                try { fs.renameSync(sideSrc, sideDst); } catch {}
+              }
+            }
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, path: destPath }));
+          } catch (err: unknown) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Move failed' }));
+          }
+        });
       });
 
       server.middlewares.use('/api/delete-file', (req, res) => {

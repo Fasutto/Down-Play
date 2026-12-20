@@ -4,6 +4,7 @@ import {
   LayoutGrid,
   List,
   Folder,
+  FolderInput,
   FolderOpen,
   Play,
   RotateCw,
@@ -182,6 +183,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
   const [selectedCustomIds, setSelectedCustomIds] = useState<Set<string>>(() => new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [isMovingFiles, setIsMovingFiles] = useState(false);
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const gridNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevGridRectsRef = useRef<Map<string, DOMRect>>(new Map());
   const shouldFlipGridRef = useRef(false);
@@ -539,8 +542,58 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onFileDeleted?.(fp);
         }
       }
-    } finally {
+      } finally {
       setIsBulkDeleting(false);
+    }
+  };
+
+  const executeBulkMove = async (
+    mediaList: DownloadTask[],
+    targetFolder: string,
+    targetGroupKey: string
+  ) => {
+    if (isMovingFiles || isBulkDeleting || selectedFileKeys.size === 0 || !targetFolder) return;
+    const targets = mediaList.filter(
+      (item) => item.filePath && selectedFileKeys.has(normalizeMediaPathKey(item.filePath))
+    );
+    if (targets.length === 0) return;
+
+    setMoveMenuOpen(false);
+    setIsMovingFiles(true);
+    setDeleteError(null);
+    const movedMap = new Map<string, string>();
+    const movedKeys = new Set<string>();
+
+    try {
+      for (const item of targets) {
+        if (!item.filePath) continue;
+        try {
+          const newPath = await PlatformService.moveMediaFile(item.filePath, targetFolder);
+          const oldKey = normalizeMediaPathKey(item.filePath);
+          movedMap.set(oldKey, newPath);
+          movedKeys.add(oldKey);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setDeleteError(msg || 'Error');
+        }
+      }
+
+      if (movedMap.size > 0) {
+        setCustomPlaylists((prev) =>
+          prev.map((pl) => ({
+            ...pl,
+            filePaths: pl.filePaths.map((p) => movedMap.get(normalizeMediaPathKey(p)) ?? p)
+          }))
+        );
+        setIsSelectMode(false);
+        clearAllSelections();
+        await scanFolder(true);
+        setGroupMode('playlist');
+        setSelectedCustomId(null);
+        setSelectedPlaylistFolder(targetGroupKey);
+      }
+    } finally {
+      setIsMovingFiles(false);
     }
   };
 
@@ -944,11 +997,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     selectableKeys: string[],
     selectedSet: Set<string>,
     onUpdateSelected: React.Dispatch<React.SetStateAction<Set<string>>>,
-    onBulkDelete: () => void
+    onBulkDelete: () => void,
+    onMoveToFolder?: (targetFolder: string, targetGroupKey: string) => void
   ) => {
     if (!isSelectMode || selectableKeys.length === 0) return null;
     const selectedCount = selectableKeys.filter((k) => selectedSet.has(k)).length;
     const allSelected = selectedCount === selectableKeys.length;
+    const moveTargets = onMoveToFolder
+      ? [
+          ...(downloadPath
+            ? [{ key: SINGLE_GROUP_KEY, label: t.library.moveFolderRoot, folderPath: downloadPath }]
+            : []),
+          ...playlistGroups
+            .filter((g) => !g.isSingle && Boolean(g.folderPath))
+            .map((g) => ({ key: g.key, label: g.label, folderPath: g.folderPath! }))
+        ]
+      : [];
 
     return (
       <div className="ws-panel px-3.5 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -984,10 +1048,40 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {onMoveToFolder && moveTargets.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                disabled={selectedCount === 0 || isMovingFiles || isBulkDeleting}
+                onClick={() => setMoveMenuOpen((prev) => !prev)}
+                className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              >
+                <FolderInput className="w-3.5 h-3.5 text-amber-400" />
+                <span>{t.library.moveFolderBtn}</span>
+                <ChevronDown className="w-3 h-3 text-slate-400" />
+              </button>
+              {moveMenuOpen && selectedCount > 0 && (
+                <div className="absolute right-0 top-full mt-1.5 min-w-[200px] max-w-[260px] max-h-64 overflow-y-auto rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-1 z-50 space-y-0.5">
+                  {moveTargets.map((target) => (
+                    <button
+                      key={target.key}
+                      type="button"
+                      onClick={() => onMoveToFolder(target.folderPath, target.key)}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs hover:bg-white/[0.08] flex items-center gap-2 transition-colors truncate"
+                    >
+                      <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                      <span className="truncate">{target.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => {
+              setMoveMenuOpen(false);
               setIsSelectMode(false);
               clearAllSelections();
             }}
@@ -998,7 +1092,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <HoldToConfirmButton
             durationMs={3000}
             showCountdownInline
-            disabled={selectedCount === 0 || isBulkDeleting}
+            disabled={selectedCount === 0 || isBulkDeleting || isMovingFiles}
             onConfirm={onBulkDelete}
             holdHint={t.library.holdToDeleteHint}
             className="px-3 py-1.5 rounded-[7px] bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors"
@@ -1026,7 +1120,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       selectableKeys,
       selectedFileKeys,
       setSelectedFileKeys,
-      () => void executeBulkDelete(mediaList)
+      () => void executeBulkDelete(mediaList),
+      (targetFolder, targetGroupKey) => void executeBulkMove(mediaList, targetFolder, targetGroupKey)
     );
 
     if (viewMode === 'grid') {

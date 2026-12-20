@@ -1353,6 +1353,185 @@ pub fn infer_artist_from_stem(stem: &str) -> Option<String> {
     None
 }
 
+pub fn normalize_translate_lang(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 10 {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("zh") {
+        return Some("zh-CN".to_string());
+    }
+    let valid = trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if valid {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+const BROWSER_TRANSLATE_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+fn parse_clients5_translate_response(json: &serde_json::Value) -> Option<String> {
+    let arr = json.as_array()?;
+    let first = arr.first()?;
+    if let Some(s) = first.as_str() {
+        return (!s.is_empty()).then(|| s.to_string());
+    }
+    if let Some(inner) = first.as_array() {
+        if let Some(s) = inner.first().and_then(|v| v.as_str()) {
+            return (!s.is_empty()).then(|| s.to_string());
+        }
+    }
+    None
+}
+
+fn parse_google_translate_response(json: &serde_json::Value) -> Option<String> {
+    let sentences = json.as_array()?.first()?.as_array()?;
+    let mut combined = String::new();
+    for seg in sentences {
+        if let Some(piece) = seg.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()) {
+            combined.push_str(piece);
+        }
+    }
+    if combined.is_empty() {
+        None
+    } else {
+        Some(combined)
+    }
+}
+
+/// Translates lyric lines 1-to-1 into `target_lang` using chunked requests.
+pub async fn translate_lyrics_lines(
+    lines: &[String],
+    target_lang: &str,
+) -> Result<Vec<String>, String> {
+    let tl = normalize_translate_lang(target_lang)
+        .ok_or_else(|| "Invalid target language.".to_string())?;
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let client = lyrics_http_client()
+        .ok_or_else(|| "HTTP client unavailable.".to_string())?;
+
+    let mut result = lines.to_vec();
+    let non_empty: Vec<(usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            let t = s.trim();
+            if t.is_empty() { None } else { Some((i, t)) }
+        })
+        .collect();
+
+    if non_empty.is_empty() {
+        return Ok(result);
+    }
+
+    const MAX_CHUNK_CHARS: usize = 2500;
+    const MAX_CHUNK_LINES: usize = 60;
+    let mut cursor = 0;
+
+    while cursor < non_empty.len() {
+        let mut chunk: Vec<(usize, &str)> = Vec::new();
+        let mut chars = 0usize;
+        while cursor < non_empty.len() && chunk.len() < MAX_CHUNK_LINES {
+            let entry = non_empty[cursor];
+            let next_len = entry.1.len() + 1;
+            if !chunk.is_empty() && chars + next_len > MAX_CHUNK_CHARS {
+                break;
+            }
+            chunk.push(entry);
+            chars += next_len;
+            cursor += 1;
+        }
+
+        let joined = chunk
+            .iter()
+            .map(|(_, text)| *text)
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let mut translated_blob: Option<String> = None;
+        let mut last_err = String::new();
+
+        match client
+            .post("https://clients5.google.com/translate_a/t")
+            .header(reqwest::header::USER_AGENT, BROWSER_TRANSLATE_UA)
+            .query(&[
+                ("client", "dict-chrome-ex"),
+                ("sl", "auto"),
+                ("tl", tl.as_str()),
+            ])
+            .form(&[("q", joined.as_str())])
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    translated_blob = parse_clients5_translate_response(&json);
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("Translation service returned HTTP {}", resp.status());
+            }
+            Err(e) => {
+                last_err = format!("Translation request failed: {e}");
+            }
+        }
+
+        if translated_blob.is_none() {
+            match client
+                .post("https://translate.googleapis.com/translate_a/single")
+                .header(reqwest::header::USER_AGENT, BROWSER_TRANSLATE_UA)
+                .query(&[
+                    ("client", "gtx"),
+                    ("sl", "auto"),
+                    ("tl", tl.as_str()),
+                    ("dt", "t"),
+                ])
+                .form(&[("q", joined.as_str())])
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        translated_blob = parse_google_translate_response(&json);
+                    }
+                }
+                Ok(resp) => {
+                    last_err = format!("Translation service returned HTTP {}", resp.status());
+                }
+                Err(e) => {
+                    last_err = format!("Translation request failed: {e}");
+                }
+            }
+        }
+
+        let translated_blob = translated_blob.ok_or_else(|| {
+            if last_err.is_empty() {
+                "Empty translation response.".to_string()
+            } else {
+                last_err
+            }
+        })?;
+
+        let translated_lines: Vec<&str> = translated_blob.split('\n').collect();
+        for (pos, (orig_idx, _)) in chunk.iter().enumerate() {
+            if let Some(t_line) = translated_lines.get(pos) {
+                let cleaned = t_line.trim();
+                if !cleaned.is_empty() {
+                    result[*orig_idx] = cleaned.to_string();
+                }
+            }
+        }
+    }
+
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1562,5 +1741,33 @@ mod tests {
         assert_eq!(out[0].album_name.as_deref(), Some("Album X"));
         assert_eq!(out[0].preview, "First line / Second line");
         assert!(out[0].synced_lyrics.ends_with('\n'));
+    }
+
+    #[test]
+    fn normalize_translate_lang_and_parse_response_handle_valid_and_invalid_inputs() {
+        assert_eq!(normalize_translate_lang("es"), Some("es".to_string()));
+        assert_eq!(normalize_translate_lang("zh"), Some("zh-CN".to_string()));
+        assert_eq!(normalize_translate_lang("pt-BR"), Some("pt-BR".to_string()));
+        assert_eq!(normalize_translate_lang(""), None);
+        assert_eq!(normalize_translate_lang("en;drop"), None);
+
+        let sample = serde_json::json!([
+            [
+                ["Hola mundo\n", "Hello world\n", null, null, 1],
+                ["Segunda línea", "Second line", null, null, 1]
+            ],
+            null,
+            "en"
+        ]);
+        assert_eq!(
+            parse_google_translate_response(&sample).as_deref(),
+            Some("Hola mundo\nSegunda línea")
+        );
+
+        let clients5_sample = serde_json::json!([["Hola mundo\nSegunda línea", "en"]]);
+        assert_eq!(
+            parse_clients5_translate_response(&clients5_sample).as_deref(),
+            Some("Hola mundo\nSegunda línea")
+        );
     }
 }

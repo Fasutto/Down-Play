@@ -1,12 +1,14 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, X } from 'lucide-react';
+import { Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, X } from 'lucide-react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
+import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
 import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
 import { PlatformService, LyricsSearchCandidate } from '../../../infrastructure/platform/platform';
 import { formatLyricsOffset, LYRICS_OFFSET_STEP_SECS } from '../../../infrastructure/storage/lyricsOffset';
 import { formatDuration } from '../../analyzer/domain/timeRange';
 import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
 import { savePlayerVolume } from '../../../infrastructure/storage/playerVolume';
+import { ThemedDropdown } from '../../../shared/ui/ThemedDropdown';
 
 export interface LyricsStageTrack extends LyricsTaskLike {
   thumbnail?: string;
@@ -28,6 +30,21 @@ interface LyricsStageProps {
 type Rgb = [number, number, number];
 const DEFAULT_RGB: Rgb = [58, 46, 72];
 const paletteCache = new Map<string, Rgb>();
+
+type LyricsTranslateMode = 'original' | 'dual' | 'translated';
+const TRANSLATE_MODE_STORAGE_KEY = 'downplay_lyrics_translate_mode';
+const TRANSLATE_LANG_STORAGE_KEY = 'downplay_lyrics_translate_lang';
+const translatedLyricsCache = new Map<string, string[]>();
+
+function loadTranslateMode(): LyricsTranslateMode {
+  try {
+    const raw = localStorage.getItem(TRANSLATE_MODE_STORAGE_KEY);
+    if (raw === 'dual' || raw === 'translated' || raw === 'original') return raw;
+  } catch {
+    // ignore
+  }
+  return 'original';
+}
 
 function splitTitleArtist(track: LyricsStageTrack): { song: string; artist: string } {
   const raw = track.title || '';
@@ -83,7 +100,7 @@ const formatTime = (s: number) => formatDuration(s);
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
   ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, className = '' }, ref) => {
-    const { t } = useLanguage();
+    const { language, t } = useLanguage();
     const lyrics = useSyncedLyrics({ task: track, videoRef, enabled: true });
     const localRef = useRef<HTMLDivElement | null>(null);
     const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +117,76 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
     const [searchError, setSearchError] = useState<string | null>(null);
     const [searchResults, setSearchResults] = useState<LyricsSearchCandidate[] | null>(null);
     const [applyingCandidateId, setApplyingCandidateId] = useState<number | null>(null);
+    const [translateOpen, setTranslateOpen] = useState(false);
+    const [translateMode, setTranslateMode] = useState<LyricsTranslateMode>(loadTranslateMode);
+    const [translateLang, setTranslateLang] = useState<string>(() => {
+      try {
+        return localStorage.getItem(TRANSLATE_LANG_STORAGE_KEY) || language || 'es';
+      } catch {
+        return language || 'es';
+      }
+    });
+    const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
+    const [translating, setTranslating] = useState(false);
+    const [translateError, setTranslateError] = useState<string | null>(null);
+
+    const handleSetTranslateMode = (next: LyricsTranslateMode) => {
+      setTranslateMode(next);
+      try {
+        localStorage.setItem(TRANSLATE_MODE_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+    };
+
+    const handleSetTranslateLang = (nextLang: string) => {
+      setTranslateLang(nextLang);
+      try {
+        localStorage.setItem(TRANSLATE_LANG_STORAGE_KEY, nextLang);
+      } catch {
+        // ignore
+      }
+    };
+
+    useEffect(() => {
+      if (translateMode === 'original' || lyrics.lines.length === 0) {
+        setTranslating(false);
+        setTranslateError(null);
+        return;
+      }
+      const cacheKey = `${track.filePath || track.title}|${translateLang}|${lyrics.lines.length}|${lyrics.lines[0]?.text ?? ''}`;
+      const cached = translatedLyricsCache.get(cacheKey);
+      if (cached && cached.length === lyrics.lines.length) {
+        setTranslatedLines(cached);
+        setTranslating(false);
+        setTranslateError(null);
+        return;
+      }
+
+      let cancelled = false;
+      setTranslating(true);
+      setTranslateError(null);
+      PlatformService.translateLyrics(
+        lyrics.lines.map((l) => l.text),
+        translateLang
+      )
+        .then((res) => {
+          if (cancelled) return;
+          translatedLyricsCache.set(cacheKey, res);
+          setTranslatedLines(res);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setTranslateError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (!cancelled) setTranslating(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [translateMode, translateLang, lyrics.lines, track.filePath, track.title]);
 
     const setRefs = useCallback(
       (el: HTMLDivElement | null) => {
@@ -353,6 +440,13 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       () =>
         lyrics.lines.map((line, idx) => {
           const isActive = idx === lyrics.activeIndex;
+          const translated = translatedLines?.[idx];
+          const showDualSub =
+            translateMode === 'dual' &&
+            Boolean(translated) &&
+            translated!.trim().toLowerCase() !== line.text.trim().toLowerCase();
+          const mainText =
+            translateMode === 'translated' && translated ? translated : line.text;
           return (
             <button
               key={`${line.time}_${idx}`}
@@ -369,11 +463,29 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                   : `${lineSize} text-white/40 hover:text-white/75`
               }`}
             >
-              {line.text}
+              <span>{mainText}</span>
+              {showDualSub && (
+                <span
+                  className={`block mt-1 font-medium leading-snug ${
+                    isActive ? 'text-[0.52em] text-white/75' : 'text-[0.58em] text-white/35'
+                  }`}
+                >
+                  {translated}
+                </span>
+              )}
             </button>
           );
         }),
-      [lyrics.lines, lyrics.activeIndex, lyrics.offsetSecs, lyrics.seekTo, activeSize, lineSize]
+      [
+        lyrics.lines,
+        lyrics.activeIndex,
+        lyrics.offsetSecs,
+        lyrics.seekTo,
+        activeSize,
+        lineSize,
+        translateMode,
+        translatedLines
+      ]
     );
     const progress = duration > 0 ? Math.min(100, (lyrics.currentTime / duration) * 100) : 0;
 
@@ -445,7 +557,27 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
 
           <button
             type="button"
-            onClick={openManualSearch}
+            onClick={() => {
+              setTranslateOpen((prev) => !prev);
+              setSearchOpen(false);
+            }}
+            title={t.player.lyricsTranslateTitle}
+            aria-label={t.player.lyricsTranslateTitle}
+            className={`w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center transition-colors ${
+              translateOpen || translateMode !== 'original'
+                ? 'bg-rose-500/80 text-white'
+                : 'bg-black/30 hover:bg-black/45 text-white/80 hover:text-white'
+            }`}
+          >
+            {translating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Languages className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTranslateOpen(false);
+              openManualSearch();
+            }}
             title={t.player.lyricsManualSearchTitle}
             aria-label={t.player.lyricsManualSearchTitle}
             className={`w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center transition-colors ${
@@ -480,12 +612,72 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
           )}
         </div>
 
+        {/* Lyrics translation popover */}
+        {translateOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            className={`lyrics-popover absolute ${embedded ? 'top-[5.5rem] right-3' : 'top-14 right-3'} z-40 w-[min(19rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">{t.player.lyricsTranslateTitle}</span>
+              {translating && (
+                <span className="lyrics-popover-muted inline-flex items-center gap-1 text-[11px]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>{t.player.lyricsTranslating}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="lyrics-popover-subtle grid grid-cols-3 gap-1 p-1 rounded-xl">
+              {(
+                [
+                  { id: 'original', label: t.player.lyricsTranslateOriginal },
+                  { id: 'dual', label: t.player.lyricsTranslateDual },
+                  { id: 'translated', label: t.player.lyricsTranslateOnly }
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSetTranslateMode(opt.id)}
+                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                    translateMode === opt.id
+                      ? 'bg-rose-500 text-white shadow'
+                      : 'lyrics-popover-muted hover:opacity-100 opacity-80'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <ThemedDropdown
+              value={translateLang}
+              onChange={handleSetTranslateLang}
+              ariaLabel={t.player.lyricsTranslateTitle}
+              align="left"
+              className="w-full"
+              buttonClassName="!bg-[var(--bg-card)] !border-[var(--border-subtle)] !text-[var(--text-primary)]"
+              menuClassName="!bg-[var(--bg-card)] !border-[var(--border-subtle)] !text-[var(--text-primary)]"
+              options={LANGUAGE_OPTIONS.map((opt) => ({
+                value: opt.id,
+                label: `${opt.label} (${opt.badge})`
+              }))}
+            />
+
+            {translateError && (
+              <p className="text-[11px] text-rose-500 font-medium">{translateError}</p>
+            )}
+          </div>
+        )}
+
         {/* Manual LRCLIB search popover */}
         {searchOpen && (
           <div
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
-            className={`absolute ${embedded ? 'top-[5.5rem] right-3' : 'top-14 right-3'} z-40 w-[min(24rem,calc(100%-1.5rem))] rounded-2xl bg-slate-950/92 backdrop-blur-xl border border-white/15 shadow-2xl p-3 space-y-2.5 text-white`}
+            className={`lyrics-popover absolute ${embedded ? 'top-[5.5rem] right-3' : 'top-14 right-3'} z-40 w-[min(24rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
           >
             <form
               onSubmit={(e) => {
@@ -507,41 +699,41 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                 }}
                 placeholder={t.player.lyricsSearchPlaceholder}
                 autoFocus
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/15 text-xs text-white placeholder-white/45 focus:outline-none focus:border-rose-400"
+                className="lyrics-popover-subtle flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs placeholder:opacity-60 focus:outline-none focus:border-rose-400"
               />
               <button
                 type="submit"
                 disabled={searching || !searchQuery.trim()}
-                className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-xs font-semibold transition-colors flex-shrink-0"
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-xs font-semibold transition-colors flex-shrink-0"
               >
                 {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t.player.lyricsSearchBtn}
               </button>
             </form>
 
             {searchError && (
-              <p className="text-[11px] text-rose-300 px-1">{searchError}</p>
+              <p className="text-[11px] text-rose-500 font-medium px-1">{searchError}</p>
             )}
 
             <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
               {searching && !searchResults?.length ? (
-                <div className="py-5 flex items-center justify-center text-white/60 text-xs gap-2">
+                <div className="lyrics-popover-muted py-5 flex items-center justify-center text-xs gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{t.player.lyricsLoading}</span>
                 </div>
               ) : searchResults && searchResults.length === 0 ? (
-                <p className="py-4 text-center text-xs text-white/60">{t.player.lyricsSearchEmpty}</p>
+                <p className="lyrics-popover-muted py-4 text-center text-xs">{t.player.lyricsSearchEmpty}</p>
               ) : (
                 (searchResults || []).map((cand) => (
                   <div
                     key={cand.id}
-                    className="p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 flex items-center justify-between gap-2"
+                    className="lyrics-popover-subtle p-2 rounded-xl flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-white truncate">
+                      <p className="text-xs font-semibold truncate">
                         {cand.trackName}
                         {cand.artistName ? ` — ${cand.artistName}` : ''}
                       </p>
-                      <p className="text-[11px] text-white/60 truncate">
+                      <p className="lyrics-popover-muted text-[11px] truncate">
                         {cand.duration ? `${formatDuration(cand.duration)} · ` : ''}
                         {cand.preview}
                       </p>
@@ -550,7 +742,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                       type="button"
                       disabled={applyingCandidateId !== null}
                       onClick={() => void handleApplyCandidate(cand)}
-                      className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-[11px] font-semibold flex-shrink-0 transition-colors"
+                      className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-[11px] font-semibold flex-shrink-0 transition-colors"
                     >
                       {applyingCandidateId === cand.id ? <Loader2 className="w-3 h-3 animate-spin" /> : t.player.lyricsApplyBtn}
                     </button>

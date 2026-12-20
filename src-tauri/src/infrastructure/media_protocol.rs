@@ -406,6 +406,63 @@ pub fn handle_request<R: tauri::Runtime>(
         .unwrap_or_default()
 }
 
+fn move_single_file(src: &Path, dst: &Path) -> Result<(), String> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(src, dst).map_err(|e| format!("No se pudo copiar el archivo: {e}"))?;
+    std::fs::remove_file(src).map_err(|e| format!("No se pudo eliminar el archivo original: {e}"))?;
+    Ok(())
+}
+
+/// Moves a media file (and matching `.lrc` / thumbnail sidecars) into `dest_dir`, avoiding overwrites.
+pub fn move_media_file_to_dir(src_file: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    if !src_file.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    if !dest_dir.is_dir() {
+        return Err("La carpeta de destino no existe.".to_string());
+    }
+    if src_file.parent() == Some(dest_dir) {
+        return Ok(src_file.to_path_buf());
+    }
+    let file_name = src_file
+        .file_name()
+        .ok_or_else(|| "Nombre de archivo inválido.".to_string())?;
+    let stem = src_file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("media");
+    let ext = src_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+
+    let mut dest_file = dest_dir.join(file_name);
+    let mut counter = 1u32;
+    while dest_file.exists() {
+        let candidate = if ext.is_empty() {
+            format!("{stem} ({counter})")
+        } else {
+            format!("{stem} ({counter}).{ext}")
+        };
+        dest_file = dest_dir.join(candidate);
+        counter += 1;
+    }
+
+    move_single_file(src_file, &dest_file)?;
+
+    for sidecar_ext in ["lrc", "jpg", "jpeg", "png", "webp"] {
+        let sidecar_src = src_file.with_extension(sidecar_ext);
+        if sidecar_src.is_file() {
+            let sidecar_dst = dest_file.with_extension(sidecar_ext);
+            let _ = move_single_file(&sidecar_src, &sidecar_dst);
+        }
+    }
+
+    Ok(dest_file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +489,32 @@ mod tests {
         assert!(!is_safe_user_dir(Path::new("C:\\Users\\user\\AppData\\Local")));
         assert!(is_safe_user_dir(Path::new("C:\\Users\\user\\Downloads")));
         assert!(is_safe_user_dir(Path::new("D:\\Media\\Playlists")));
+    }
+
+    #[test]
+    fn move_media_file_to_dir_moves_media_and_lrc_and_avoids_overwrite() {
+        let base = std::env::temp_dir().join(format!("downplay_move_test_{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let src = dir_a.join("song.mp3");
+        let src_lrc = dir_a.join("song.lrc");
+        let existing = dir_b.join("song.mp3");
+        std::fs::write(&src, b"audio").unwrap();
+        std::fs::write(&src_lrc, b"[00:01.00] hi").unwrap();
+        std::fs::write(&existing, b"old").unwrap();
+
+        let moved = move_media_file_to_dir(&src, &dir_b).expect("move succeeds");
+        assert_eq!(moved, dir_b.join("song (1).mp3"));
+        assert!(moved.is_file());
+        assert!(dir_b.join("song (1).lrc").is_file());
+        assert!(!src.exists());
+        assert!(!src_lrc.exists());
+        assert!(existing.is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
