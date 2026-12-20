@@ -187,6 +187,13 @@ export interface TranslationSchema {
     deleteFileTitle: string;
     deleteFileConfirm: (title: string) => string;
     deleteFileConfirmBtn: string;
+    holdToDeleteHint: string;
+    selectModeBtn: string;
+    selectModeCancel: string;
+    selectAllBtn: string;
+    selectNoneBtn: string;
+    selectCountLabel: (count: number) => string;
+    bulkDeleteSelected: (count: number) => string;
     deleteFileCancelBtn: string;
     customRename: string;
     customAddTo: string;
@@ -614,6 +621,13 @@ export const translations: Record<Language, TranslationSchema> = {
       deleteFileTitle: 'Eliminar archivo',
       deleteFileConfirm: (title: string) => `¿Mover "${title}" a la papelera de reciclaje?`,
       deleteFileConfirmBtn: 'Eliminar',
+      holdToDeleteHint: 'Mantén 5s',
+      selectModeBtn: 'Seleccionar',
+      selectModeCancel: 'Cancelar',
+      selectAllBtn: 'Seleccionar todo',
+      selectNoneBtn: 'Deseleccionar',
+      selectCountLabel: (count: number) => `${count} seleccionados`,
+      bulkDeleteSelected: (count: number) => `Eliminar (${count})`,
       deleteFileCancelBtn: 'Cancelar',
       customRename: 'Renombrar lista',
       customAddTo: 'Añadir a lista personalizada',
@@ -1075,6 +1089,13 @@ export const translations: Record<Language, TranslationSchema> = {
       deleteFileTitle: 'Delete file',
       deleteFileConfirm: (title: string) => `Move "${title}" to the Recycle Bin?`,
       deleteFileConfirmBtn: 'Delete',
+      holdToDeleteHint: 'Hold 5s',
+      selectModeBtn: 'Select',
+      selectModeCancel: 'Cancel',
+      selectAllBtn: 'Select all',
+      selectNoneBtn: 'Deselect all',
+      selectCountLabel: (count: number) => `${count} selected`,
+      bulkDeleteSelected: (count: number) => `Delete (${count})`,
       deleteFileCancelBtn: 'Cancel',
       customRename: 'Rename playlist',
       customAddTo: 'Add to custom playlist',

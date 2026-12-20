@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.6]` — `chang_dev` Branch
+
+### Added
+- **5-second hold-to-confirm deletion (`HoldToConfirmButton.tsx`)**: Replaced the delete confirmation modal in `LibraryView` with a `5000ms` linear `clip-path` hold-to-confirm button with tabular `5s`–`1s` countdown, quick-tap `"Hold 5s"` hint, and keyboard support.
+- **Delete collapse, grid FLIP reflow, and multi-select bulk deletion (`LibraryView.tsx`)**: Added smooth `240ms` row collapse in list view, `220ms` scale-fade + `260ms` FLIP grid reflow on item removal, and a **Select** mode with Select All / Deselect All and 5-second hold-to-confirm bulk deletion across all 9 languages.
+
+---
+
 ## `[1.11.5]` — `chang_dev` Branch
 
 ### Added

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Search,
   LayoutGrid,
@@ -18,10 +18,13 @@ import {
   Trash2,
   X,
   Check,
+  CheckSquare,
+  Square,
   ArrowUpDown,
   ChevronDown,
   ListOrdered
 } from 'lucide-react';
+import { HoldToConfirmButton } from '../../../shared/ui/HoldToConfirmButton';
 import { DownloadTask } from '../../../shared/types';
 import { PlatformService, LibraryScanItem } from '../../../infrastructure/platform/platform';
 import { useLanguage } from '../../../app/providers/LanguageContext';
@@ -172,11 +175,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [renameDraft, setRenameDraft] = useState('');
   const [openPopoverItemKey, setOpenPopoverItemKey] = useState<string | null>(null);
   const [popoverNewName, setPopoverNewName] = useState('');
-  const [pendingDelete, setPendingDelete] = useState<
-    { kind: 'file'; item: DownloadTask } | { kind: 'folder'; group: PlaylistGroup } | null
-  >(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [collapsingKeys, setCollapsingKeys] = useState<Set<string>>(() => new Set());
+  const [isSelectMode, setIsSelectMode] = useState(false);
+  const [selectedFileKeys, setSelectedFileKeys] = useState<Set<string>>(() => new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const gridNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const prevGridRectsRef = useRef<Map<string, DOMRect>>(new Map());
+  const shouldFlipGridRef = useRef(false);
   const [orderEditorTarget, setOrderEditorTarget] = useState<{
     groupKey: string;
     folderPath: string;
@@ -297,70 +303,218 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
-  const handleDeleteFile = (item: DownloadTask) => {
-    if (!item.filePath) return;
-    setDeleteError(null);
-    setPendingDelete({ kind: 'file', item });
-  };
-
-  const handleDeleteFolder = (group: PlaylistGroup) => {
-    if (group.isSingle || !group.folderPath) return;
-    setDeleteError(null);
-    setPendingDelete({ kind: 'folder', group });
-  };
-
-  const confirmDelete = async () => {
-    if (!pendingDelete || isDeleting) return;
-    setIsDeleting(true);
-    setDeleteError(null);
-    try {
-      if (pendingDelete.kind === 'file') {
-        const fp = pendingDelete.item.filePath;
-        if (!fp) return;
-        await PlatformService.deleteMediaFile(fp);
-        const deletedKey = normalizeMediaPathKey(fp);
-        setLocalFiles((prev) =>
-          prev.filter((f) => !f.filePath || normalizeMediaPathKey(f.filePath) !== deletedKey)
-        );
-        setCustomPlaylists((prev) =>
-          prev.map((pl) => ({
-            ...pl,
-            filePaths: pl.filePaths.filter((p) => normalizeMediaPathKey(p) !== deletedKey)
-          }))
-        );
-        onFileDeleted?.(fp);
-      } else {
-        const folderPath = pendingDelete.group.folderPath;
-        if (!folderPath) return;
-        await PlatformService.deleteMediaFolder(folderPath);
-        const deletedSet = new Set(
-          pendingDelete.group.items
-            .map((it) => it.filePath)
-            .filter((fp): fp is string => Boolean(fp))
-            .map((fp) => normalizeMediaPathKey(fp))
-        );
-        setLocalFiles((prev) =>
-          prev.filter((f) => !f.filePath || !deletedSet.has(normalizeMediaPathKey(f.filePath)))
-        );
-        setCustomPlaylists((prev) =>
-          prev.map((pl) => ({
-            ...pl,
-            filePaths: pl.filePaths.filter((p) => !deletedSet.has(normalizeMediaPathKey(p)))
-          }))
-        );
-        if (selectedPlaylistFolder === pendingDelete.group.key) {
-          setSelectedPlaylistFolder(null);
-        }
-        for (const it of pendingDelete.group.items) {
-          if (it.filePath) onFileDeleted?.(it.filePath);
-        }
+  const snapshotGridRects = () => {
+    if (viewMode !== 'grid') return;
+    const rects = new Map<string, DOMRect>();
+    gridNodeRefs.current.forEach((node, key) => {
+      if (node.isConnected) {
+        rects.set(key, node.getBoundingClientRect());
       }
-      setPendingDelete(null);
+    });
+    prevGridRectsRef.current = rects;
+    shouldFlipGridRef.current = true;
+  };
+
+  useLayoutEffect(() => {
+    if (!shouldFlipGridRef.current) return;
+    shouldFlipGridRef.current = false;
+    if (
+      viewMode !== 'grid' ||
+      (typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    ) {
+      prevGridRectsRef.current.clear();
+      return;
+    }
+
+    const prevRects = prevGridRectsRef.current;
+    gridNodeRefs.current.forEach((node, key) => {
+      const prev = prevRects.get(key);
+      if (!prev || !node.isConnected) return;
+      const curr = node.getBoundingClientRect();
+      const dx = prev.left - curr.left;
+      const dy = prev.top - curr.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+      node.style.transition = 'none';
+      node.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      node.getBoundingClientRect();
+      node.style.transition = 'transform 260ms var(--ease-out)';
+      node.style.transform = 'translate3d(0, 0, 0)';
+      const clearAfter = () => {
+        node.style.transition = '';
+        node.style.transform = '';
+      };
+      node.addEventListener('transitionend', clearAfter, { once: true });
+    });
+    prevGridRectsRef.current.clear();
+  });
+
+  useEffect(() => {
+    setSelectedFileKeys(new Set());
+  }, [groupMode, selectedPlaylistFolder, selectedCustomId]);
+
+  const toggleSelectedKey = (fileKey: string) => {
+    setSelectedFileKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(fileKey)) next.delete(fileKey);
+      else next.add(fileKey);
+      return next;
+    });
+  };
+
+  const executeDeleteFile = async (item: DownloadTask) => {
+    const fp = item.filePath;
+    if (!fp) return;
+    setDeleteError(null);
+    const deletedKey = normalizeMediaPathKey(fp);
+    try {
+      await PlatformService.deleteMediaFile(fp);
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduced) {
+        setCollapsingKeys((prev) => new Set(prev).add(deletedKey));
+        await new Promise((resolve) => window.setTimeout(resolve, 240));
+      }
+      snapshotGridRects();
+      setLocalFiles((prev) =>
+        prev.filter((f) => !f.filePath || normalizeMediaPathKey(f.filePath) !== deletedKey)
+      );
+      setCustomPlaylists((prev) =>
+        prev.map((pl) => ({
+          ...pl,
+          filePaths: pl.filePaths.filter((p) => normalizeMediaPathKey(p) !== deletedKey)
+        }))
+      );
+      setSelectedFileKeys((prev) => {
+        if (!prev.has(deletedKey)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedKey);
+        return next;
+      });
+      setCollapsingKeys((prev) => {
+        if (!prev.has(deletedKey)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedKey);
+        return next;
+      });
+      onFileDeleted?.(fp);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setDeleteError(msg || 'Error');
+    }
+  };
+
+  const executeDeleteFolder = async (group: PlaylistGroup) => {
+    const folderPath = group.folderPath;
+    if (group.isSingle || !folderPath) return;
+    setDeleteError(null);
+    try {
+      await PlatformService.deleteMediaFolder(folderPath);
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduced) {
+        setCollapsingKeys((prev) => new Set(prev).add(group.key));
+        await new Promise((resolve) => window.setTimeout(resolve, 240));
+      }
+      snapshotGridRects();
+      const deletedSet = new Set(
+        group.items
+          .map((it) => it.filePath)
+          .filter((fp): fp is string => Boolean(fp))
+          .map((fp) => normalizeMediaPathKey(fp))
+      );
+      setLocalFiles((prev) =>
+        prev.filter((f) => !f.filePath || !deletedSet.has(normalizeMediaPathKey(f.filePath)))
+      );
+      setCustomPlaylists((prev) =>
+        prev.map((pl) => ({
+          ...pl,
+          filePaths: pl.filePaths.filter((p) => !deletedSet.has(normalizeMediaPathKey(p)))
+        }))
+      );
+      setCollapsingKeys((prev) => {
+        if (!prev.has(group.key)) return prev;
+        const next = new Set(prev);
+        next.delete(group.key);
+        return next;
+      });
+      if (selectedPlaylistFolder === group.key) {
+        setSelectedPlaylistFolder(null);
+      }
+      for (const it of group.items) {
+        if (it.filePath) onFileDeleted?.(it.filePath);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setDeleteError(msg || 'Error');
+    }
+  };
+
+  const executeBulkDelete = async (mediaList: DownloadTask[]) => {
+    if (isBulkDeleting || selectedFileKeys.size === 0) return;
+    const targets = mediaList.filter(
+      (item) => item.filePath && selectedFileKeys.has(normalizeMediaPathKey(item.filePath))
+    );
+    if (targets.length === 0) return;
+
+    setIsBulkDeleting(true);
+    setDeleteError(null);
+    const deletedKeys = new Set<string>();
+    const deletedPaths: string[] = [];
+
+    try {
+      for (const item of targets) {
+        if (!item.filePath) continue;
+        try {
+          await PlatformService.deleteMediaFile(item.filePath);
+          deletedKeys.add(normalizeMediaPathKey(item.filePath));
+          deletedPaths.push(item.filePath);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setDeleteError(msg || 'Error');
+        }
+      }
+
+      if (deletedKeys.size > 0) {
+        const reduced =
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduced) {
+          setCollapsingKeys((prev) => {
+            const next = new Set(prev);
+            deletedKeys.forEach((k) => next.add(k));
+            return next;
+          });
+          await new Promise((resolve) => window.setTimeout(resolve, 240));
+        }
+        snapshotGridRects();
+        setLocalFiles((prev) =>
+          prev.filter((f) => !f.filePath || !deletedKeys.has(normalizeMediaPathKey(f.filePath)))
+        );
+        setCustomPlaylists((prev) =>
+          prev.map((pl) => ({
+            ...pl,
+            filePaths: pl.filePaths.filter((p) => !deletedKeys.has(normalizeMediaPathKey(p)))
+          }))
+        );
+        setCollapsingKeys((prev) => {
+          const next = new Set(prev);
+          deletedKeys.forEach((k) => next.delete(k));
+          return next;
+        });
+        setSelectedFileKeys((prev) => {
+          const next = new Set(prev);
+          deletedKeys.forEach((k) => next.delete(k));
+          return next;
+        });
+        for (const fp of deletedPaths) {
+          onFileDeleted?.(fp);
+        }
+      }
     } finally {
-      setIsDeleting(false);
+      setIsBulkDeleting(false);
     }
   };
 
@@ -652,41 +806,157 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   ) => {
     const visibleList = mediaList.length > visibleCount ? mediaList.slice(0, visibleCount) : mediaList;
     const hasMore = mediaList.length > visibleCount;
+    const selectableKeys = mediaList
+      .map((it) => (it.filePath ? normalizeMediaPathKey(it.filePath) : ''))
+      .filter(Boolean);
+    const selectedInViewCount = selectableKeys.filter((k) => selectedFileKeys.has(k)).length;
+    const allInViewSelected =
+      selectableKeys.length > 0 && selectedInViewCount === selectableKeys.length;
+
+    const bulkActionBar = isSelectMode && selectableKeys.length > 0 && (
+      <div className="ws-panel px-3.5 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (allInViewSelected) {
+                setSelectedFileKeys((prev) => {
+                  const next = new Set(prev);
+                  selectableKeys.forEach((k) => next.delete(k));
+                  return next;
+                });
+              } else {
+                setSelectedFileKeys((prev) => {
+                  const next = new Set(prev);
+                  selectableKeys.forEach((k) => next.add(k));
+                  return next;
+                });
+              }
+            }}
+            className="px-2.5 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
+          >
+            {allInViewSelected ? (
+              <CheckSquare className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <Square className="w-3.5 h-3.5 text-slate-400" />
+            )}
+            <span>
+              {allInViewSelected ? t.library.selectNoneBtn : t.library.selectAllBtn}
+            </span>
+          </button>
+          <span className="text-xs text-slate-400 font-medium tabular-nums">
+            {t.library.selectCountLabel(selectedInViewCount)}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setIsSelectMode(false);
+              setSelectedFileKeys(new Set());
+            }}
+            className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
+          >
+            {t.library.selectModeCancel}
+          </button>
+          <HoldToConfirmButton
+            durationMs={5000}
+            showCountdownInline
+            disabled={selectedInViewCount === 0 || isBulkDeleting}
+            onConfirm={() => void executeBulkDelete(mediaList)}
+            holdHint={t.library.holdToDeleteHint}
+            className="px-3 py-1.5 rounded-[7px] bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{t.library.bulkDeleteSelected(selectedInViewCount)}</span>
+          </HoldToConfirmButton>
+        </div>
+      </div>
+    );
 
     if (viewMode === 'grid') {
       return (
         <>
+          {bulkActionBar}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {visibleList.map((item) => {
-              const popoverOpen =
-                Boolean(item.filePath) &&
-                openPopoverItemKey === normalizeMediaPathKey(item.filePath!);
+              const fileKey = item.filePath ? normalizeMediaPathKey(item.filePath) : '';
+              const popoverOpen = Boolean(fileKey) && openPopoverItemKey === fileKey;
+              const isCollapsing = Boolean(fileKey) && collapsingKeys.has(fileKey);
+              const isSelected = Boolean(fileKey) && selectedFileKeys.has(fileKey);
               return (
                 <div
                   key={item.id}
-                  style={
-                    popoverOpen
-                      ? undefined
-                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }
+                  data-grid-card={fileKey || item.id}
+                  ref={(el) => {
+                    const refKey = fileKey || item.id;
+                    if (el) gridNodeRefs.current.set(refKey, el);
+                    else gridNodeRefs.current.delete(refKey);
+                  }}
+                  onClick={
+                    isSelectMode && fileKey
+                      ? () => toggleSelectedKey(fileKey)
+                      : undefined
                   }
-                  className="ws-panel flex flex-col group relative"
+                  style={{
+                    ...(popoverOpen || isCollapsing
+                      ? {}
+                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }),
+                    ...(isCollapsing
+                      ? {
+                          transform: 'scale(0.92)',
+                          opacity: 0,
+                          pointerEvents: 'none' as const,
+                          transition:
+                            'transform 220ms var(--ease-out), opacity 180ms var(--ease-out)'
+                        }
+                      : {})
+                  }}
+                  className={`ws-panel flex flex-col group relative ${
+                    isSelectMode && fileKey ? 'cursor-pointer' : ''
+                  } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
                 >
               <div
-                onClick={() => onPlayMedia(item, mediaList)}
+                onClick={(e) => {
+                  if (isSelectMode && fileKey) {
+                    e.stopPropagation();
+                    toggleSelectedKey(fileKey);
+                    return;
+                  }
+                  onPlayMedia(item, mediaList);
+                }}
                 className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden rounded-t-[19px]"
               >
                 <MediaThumbnail item={item} mode="grid" />
+                {isSelectMode && fileKey && (
+                  <div
+                    className={`absolute top-2 right-2 z-10 w-6 h-6 rounded-[7px] border flex items-center justify-center shadow-md transition-colors ${
+                      isSelected
+                        ? 'bg-rose-500 border-rose-400 text-white'
+                        : 'bg-black/65 border-white/25 text-white/75'
+                    }`}
+                  >
+                    {isSelected ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5" />
+                    )}
+                  </div>
+                )}
                 {showFolderBadge && item.folderName && (
                   <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-[10px] font-medium text-white flex items-center gap-1 max-w-[80%]">
                     <Folder className="w-3 h-3 text-amber-400 flex-shrink-0" />
                     <span className="truncate">{item.folderName}</span>
                   </div>
                 )}
-                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
-                    <Play className="w-5 h-5 ml-0.5" />
+                {!isSelectMode && (
+                  <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="w-11 h-11 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
+                      <Play className="w-5 h-5 ml-0.5" />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
@@ -702,7 +972,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div
+                  className="flex items-center gap-2"
+                  onClick={(e) => {
+                    if (isSelectMode) e.stopPropagation();
+                  }}
+                >
                   <button
                     type="button"
                     onClick={() => onPlayMedia(item, mediaList)}
@@ -736,15 +1011,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
                   {item.filePath && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFile(item)}
+                    <HoldToConfirmButton
+                      durationMs={5000}
+                      onConfirm={() => void executeDeleteFile(item)}
+                      holdHint={t.library.holdToDeleteHint}
                       title={t.library.deleteFileTitle}
-                      aria-label={t.library.deleteFileTitle}
+                      ariaLabel={t.library.deleteFileTitle}
                       className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </HoldToConfirmButton>
                   )}
                 </div>
               </div>
@@ -759,24 +1035,66 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
     return (
       <>
+        {bulkActionBar}
         <div className="space-y-2">
           {visibleList.map((item) => {
-            const popoverOpen =
-              Boolean(item.filePath) &&
-              openPopoverItemKey === normalizeMediaPathKey(item.filePath!);
+            const fileKey = item.filePath ? normalizeMediaPathKey(item.filePath) : '';
+            const popoverOpen = Boolean(fileKey) && openPopoverItemKey === fileKey;
+            const isCollapsing = Boolean(fileKey) && collapsingKeys.has(fileKey);
+            const isSelected = Boolean(fileKey) && selectedFileKeys.has(fileKey);
             return (
               <div
                 key={item.id}
-                style={
-                  popoverOpen
-                    ? undefined
-                    : { contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }
+                onClick={
+                  isSelectMode && fileKey ? () => toggleSelectedKey(fileKey) : undefined
                 }
-                className="ws-panel p-3 flex items-center justify-between gap-3 relative"
+                style={{
+                  ...(popoverOpen || isCollapsing
+                    ? {}
+                    : { contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }),
+                  ...(isCollapsing
+                    ? {
+                        maxHeight: '0px',
+                        opacity: 0,
+                        paddingTop: 0,
+                        paddingBottom: 0,
+                        marginTop: 0,
+                        marginBottom: 0,
+                        borderWidth: 0,
+                        overflow: 'hidden',
+                        pointerEvents: 'none' as const,
+                        transition:
+                          'max-height 240ms var(--ease-out), opacity 180ms var(--ease-out), padding 240ms var(--ease-out), margin 240ms var(--ease-out)'
+                      }
+                    : {
+                        maxHeight: '120px'
+                      })
+                }}
+                className={`ws-panel p-3 flex items-center justify-between gap-3 relative ${
+                  isSelectMode && fileKey ? 'cursor-pointer' : ''
+                } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
               >
             <div className="flex items-center gap-3 min-w-0">
+              {isSelectMode && fileKey && (
+                <div
+                  className={`w-5 h-5 rounded-[7px] border flex items-center justify-center flex-shrink-0 transition-colors ${
+                    isSelected
+                      ? 'bg-rose-500 border-rose-400 text-white'
+                      : 'bg-white/[0.05] border-white/20 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3" />
+                </div>
+              )}
               <div
-                onClick={() => onPlayMedia(item, mediaList)}
+                onClick={(e) => {
+                  if (isSelectMode && fileKey) {
+                    e.stopPropagation();
+                    toggleSelectedKey(fileKey);
+                    return;
+                  }
+                  onPlayMedia(item, mediaList);
+                }}
                 className="w-16 h-10 rounded-[7px] bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
               >
                 <MediaThumbnail item={item} mode="list" />
@@ -802,7 +1120,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div
+              className="flex items-center gap-2 flex-shrink-0"
+              onClick={(e) => {
+                if (isSelectMode) e.stopPropagation();
+              }}
+            >
               <button
                 type="button"
                 onClick={() => onPlayMedia(item, mediaList)}
@@ -820,7 +1143,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     )
                   }
                   title={t.library.customRemoveFromPlaylist}
-                  className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                  className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -836,15 +1159,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <FolderOpen className="w-3.5 h-3.5" />
               </button>
               {item.filePath && (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteFile(item)}
+                <HoldToConfirmButton
+                  durationMs={5000}
+                  onConfirm={() => void executeDeleteFile(item)}
+                  holdHint={t.library.holdToDeleteHint}
                   title={t.library.deleteFileTitle}
-                  aria-label={t.library.deleteFileTitle}
-                  className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                  ariaLabel={t.library.deleteFileTitle}
+                  className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                </HoldToConfirmButton>
               )}
             </div>
               </div>
@@ -1004,6 +1328,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               )}
             </div>
 
+            <button
+              type="button"
+              onClick={() => {
+                setIsSelectMode((prev) => {
+                  if (prev) setSelectedFileKeys(new Set());
+                  return !prev;
+                });
+              }}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                isSelectMode
+                  ? 'bg-rose-500/20 border-rose-500/40 text-rose-200'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06] text-slate-300'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>{isSelectMode ? t.library.selectModeCancel : t.library.selectModeBtn}</span>
+            </button>
+
             <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
               <button
                 type="button"
@@ -1029,6 +1371,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         </div>
       </div>
+
+      {deleteError && (
+        <div className="ws-panel px-3.5 py-2.5 border-rose-500/40 bg-rose-500/10 flex items-center justify-between gap-2 text-xs text-rose-200">
+          <span className="truncate">{deleteError}</span>
+          <button
+            type="button"
+            onClick={() => setDeleteError(null)}
+            className="p-1 rounded-[7px] hover:bg-white/10 text-rose-200"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Contenido */}
       {groupMode === 'custom' ? (
@@ -1342,15 +1697,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
                   {!activeGroup.isSingle && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFolder(activeGroup)}
+                    <HoldToConfirmButton
+                      durationMs={5000}
+                      onConfirm={() => void executeDeleteFolder(activeGroup)}
+                      holdHint={t.library.holdToDeleteHint}
                       title={t.library.deleteFileTitle}
-                      aria-label={t.library.deleteFileTitle}
+                      ariaLabel={t.library.deleteFileTitle}
                       className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </HoldToConfirmButton>
                   )}
                 </>
               )}
@@ -1416,15 +1772,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
                   {!group.isSingle && group.folderPath && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFolder(group)}
+                    <HoldToConfirmButton
+                      durationMs={5000}
+                      onConfirm={() => void executeDeleteFolder(group)}
+                      holdHint={t.library.holdToDeleteHint}
                       title={t.library.deleteFileTitle}
-                      aria-label={t.library.deleteFileTitle}
+                      ariaLabel={t.library.deleteFileTitle}
                       className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </HoldToConfirmButton>
                   )}
                 </div>
               </div>
@@ -1475,68 +1832,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <FolderOpen className="w-3.5 h-3.5" />
                 </button>
                 {!group.isSingle && group.folderPath && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteFolder(group)}
+                  <HoldToConfirmButton
+                    durationMs={5000}
+                    onConfirm={() => void executeDeleteFolder(group)}
+                    holdHint={t.library.holdToDeleteHint}
                     title={t.library.deleteFileTitle}
-                    aria-label={t.library.deleteFileTitle}
-                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                    ariaLabel={t.library.deleteFileTitle}
+                    className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </HoldToConfirmButton>
                 )}
               </div>
             </div>
           ))}
-        </div>
-      )}
-
-      {pendingDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-          onClick={() => !isDeleting && setPendingDelete(null)}
-        >
-          <div
-            className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 flex-shrink-0">
-                <Trash2 className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold">{t.library.deleteFileTitle}</h3>
-                <p className="text-xs text-slate-400 mt-1 break-words">
-                  {t.library.deleteFileConfirm(
-                    pendingDelete.kind === 'file'
-                      ? pendingDelete.item.title
-                      : pendingDelete.group.label
-                  )}
-                </p>
-                {deleteError && (
-                  <p className="text-xs text-rose-400 mt-2 break-words">{deleteError}</p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setPendingDelete(null)}
-                className="px-3.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors disabled:opacity-40"
-              >
-                {t.library.deleteFileCancelBtn}
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={confirmDelete}
-                className="px-3.5 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-colors disabled:opacity-40"
-              >
-                {t.library.deleteFileConfirmBtn}
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
