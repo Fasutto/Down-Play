@@ -7,7 +7,7 @@ import {
   formatEtaSeconds,
   formatSpeedBps,
   parseSpeedStringToBps,
-} from '../src/utils/downloadEma.ts';
+} from '../src/features/queue/domain/downloadEma.ts';
 
 test('initializes EMA directly to first valid speed sample without zero lag', () => {
   const tracker = new DownloadEmaTracker();

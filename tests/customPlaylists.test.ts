@@ -10,7 +10,7 @@ import {
   removeFileFromPlaylist,
   pruneMissingFiles,
   type StorageAdapter
-} from '../src/utils/customPlaylists.ts';
+} from '../src/infrastructure/storage/customPlaylists.ts';
 
 function createMemoryStorage(): StorageAdapter {
   const data = new Map<string, string>();

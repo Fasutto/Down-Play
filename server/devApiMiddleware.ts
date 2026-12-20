@@ -116,9 +116,47 @@ function enrichYtDlpError(raw: string): string {
   const deduped = lines.join('\n');
   if (!deduped) return '';
   if (isCookieDbLockError(deduped)) {
-    return `${deduped}\n\nTip: Close the browser temporarily, set Browser Cookies to None for public links, or use Firefox in Settings -> Browser Cookies.`;
+    return 'Browser cookie database is locked or encrypted. Close the browser, use Firefox, or select a cookies.txt file.';
   }
-  return deduped;
+  const lower = deduped.toLowerCase();
+  if (lower.includes('timed out') || lower.includes('connect timeout')) {
+    return 'Connection timed out. Check the URL or your internet connection.';
+  }
+  if (
+    lower.includes('getaddrinfo failed') ||
+    lower.includes('failed to resolve') ||
+    lower.includes('name or service not known')
+  ) {
+    return 'Could not reach this website. Check that the URL is valid.';
+  }
+  if (lower.includes('[ssl:') || lower.includes('ssl:') || lower.includes('unexpected_eof')) {
+    return 'Secure connection (SSL) failed. Check that the URL is valid.';
+  }
+  if (lower.includes('playlists that require authentication') || lower.includes('skip=authcheck')) {
+    return 'Could not load playlist. Check that the URL is valid or your cookies are active.';
+  }
+  if (lower.includes('sign in to confirm') || lower.includes('private video') || lower.includes('members-only')) {
+    return 'This content requires sign-in or valid cookies.';
+  }
+  if (lower.includes('video unavailable')) {
+    return 'Video unavailable.';
+  }
+  if (lower.includes('http error 404') || lower.includes('404: not found')) {
+    return 'Page not found (404). Check that the URL is valid.';
+  }
+  if (lower.includes('http error 403') || lower.includes('403: forbidden')) {
+    return 'Access denied (403).';
+  }
+  if (lower.includes('unsupported url')) {
+    return 'This URL is not supported.';
+  }
+  if (lower.includes('unable to download webpage')) {
+    return 'Could not access this URL. Check that the link is valid.';
+  }
+  const firstLine = deduped.split('\n')[0]?.trim() || deduped;
+  const withoutPrefix = firstLine.replace(/^ERROR:\s*(?:\[[^\]]+\]\s*(?:[^:]+:\s*)?)?/i, '').trim();
+  const clean = withoutPrefix.split(' (caused by ')[0].split('; please report')[0].trim();
+  return clean.length > 140 ? `${clean.slice(0, 137)}...` : clean;
 }
 
 function validateSubtitleLang(raw: unknown): string | null {
@@ -126,7 +164,7 @@ function validateSubtitleLang(raw: unknown): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /^(off|none)$/i.test(trimmed)) return null;
   if (/^all$/i.test(trimmed)) return 'all';
-  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/;
+  const re = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9_]{2,24}){0,3}$/;
   const parts: string[] = [];
   const seen = new Set<string>();
   for (const seg of trimmed.split(',')) {
@@ -266,6 +304,8 @@ function discoverSidecarsNode(mediaPath: string): { subtitles: { lang: string; f
   return { subtitles, lrcPath };
 }
 
+const CJK_OR_HANGUL_RE = /[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
+
 function pickBestLrclibNode(list: any[], cleanTrack: string, cleanArtist: string, durationSecs?: number): string | null {
   const norm = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -303,7 +343,8 @@ function pickBestLrclibNode(list: any[], cleanTrack: string, cleanArtist: string
     const candDur = typeof rec?.duration === 'number' && rec.duration > 0 ? rec.duration : undefined;
     const diff = durationSecs && durationSecs > 0 && candDur ? Math.abs(durationSecs - candDur) : undefined;
     if (diff !== undefined && (diff > 12 || (!cleanArtist && diff > 4))) continue;
-    const score = trackRatio * 50 + (cleanArtist ? 30 : 0) - (diff ?? 5);
+    const scriptBonus = CJK_OR_HANGUL_RE.test(synced) ? 8 : 0;
+    const score = trackRatio * 50 + (cleanArtist ? 30 : 0) + scriptBonus - (diff ?? 5);
     if (score > bestScore) { bestScore = score; bestLyrics = synced; }
   }
   return bestLyrics;
@@ -318,6 +359,7 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
   const cleanArtist = artist.trim().replace(/\s*-\s*Topic$/, '').trim();
   const headers = { 'User-Agent': `Down-Play/${APP_VERSION}` };
   const signal = AbortSignal.timeout(10000);
+  let getFallback: any = null;
   if (cleanArtist) {
     try {
       const qs = new URLSearchParams({ track_name: cleanTrack, artist_name: cleanArtist });
@@ -326,7 +368,10 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
       if (resp.ok) {
         const data: any = await resp.json();
         if (typeof data?.syncedLyrics === 'string' && data.syncedLyrics.trim()) {
-          return data.syncedLyrics;
+          if (CJK_OR_HANGUL_RE.test(data.syncedLyrics)) {
+            return data.syncedLyrics;
+          }
+          getFallback = data;
         }
       }
     } catch {}
@@ -336,7 +381,8 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
       if (resp.ok) {
         const list: any[] = await resp.json();
         if (Array.isArray(list)) {
-          const hit = pickBestLrclibNode(list, cleanTrack, cleanArtist, durationSecs);
+          const candidates = getFallback ? [...list, getFallback] : list;
+          const hit = pickBestLrclibNode(candidates, cleanTrack, cleanArtist, durationSecs);
           if (hit) return hit;
         }
       }
@@ -345,13 +391,18 @@ async function fetchLrclibSyncedNode(track: string, artist: string, durationSecs
   try {
     const q = cleanArtist ? `${cleanArtist} ${cleanTrack}` : cleanTrack;
     const resp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, { headers, signal });
-    if (!resp.ok) return null;
-    const list: any[] = await resp.json();
-    if (!Array.isArray(list)) return null;
-    return pickBestLrclibNode(list, cleanTrack, cleanArtist, durationSecs);
-  } catch {
-    return null;
-  }
+    if (resp.ok) {
+      const list: any[] = await resp.json();
+      if (Array.isArray(list)) {
+        const candidates = getFallback ? [...list, getFallback] : list;
+        const hit = pickBestLrclibNode(candidates, cleanTrack, cleanArtist, durationSecs);
+        if (hit) return hit;
+      }
+    }
+  } catch {}
+  return typeof getFallback?.syncedLyrics === 'string' && getFallback.syncedLyrics.trim()
+    ? getFallback.syncedLyrics
+    : null;
 }
 
 function mediaCacheHashNode(mediaPath: string): string {
@@ -1644,6 +1695,185 @@ export function ytDownloaderApiPlugin(): Plugin {
         res.end(JSON.stringify({ ytDlpVersion, ffmpegReady: Boolean(ffmpegPath) }));
       });
 
+      server.middlewares.use('/api/translate-lyrics', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', async () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const lines: string[] = Array.isArray(parsed.lines) ? parsed.lines.map((l: unknown) => String(l ?? '')) : [];
+            const rawLang = typeof parsed.targetLang === 'string' ? parsed.targetLang.trim() : '';
+            const tl = rawLang.toLowerCase() === 'zh' ? 'zh-CN' : rawLang;
+            if (!tl || !/^[a-zA-Z0-9-]{2,10}$/.test(tl)) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Invalid target language.' }));
+              return;
+            }
+            const result = [...lines];
+            const nonEmpty = lines
+              .map((text, idx) => ({ idx, text: text.trim() }))
+              .filter((e) => e.text.length > 0);
+            let cursor = 0;
+            while (cursor < nonEmpty.length) {
+              const chunk: { idx: number; text: string }[] = [];
+              let chars = 0;
+              while (cursor < nonEmpty.length && chunk.length < 60) {
+                const entry = nonEmpty[cursor];
+                if (chunk.length > 0 && chars + entry.text.length + 1 > 2500) break;
+                chunk.push(entry);
+                chars += entry.text.length + 1;
+                cursor++;
+              }
+              const joined = chunk.map((c) => c.text).join('\n');
+              const headers = {
+                'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+              };
+              const formBody = new URLSearchParams({ q: joined }).toString();
+              let blob = '';
+              try {
+                const c5Resp = await fetch(
+                  `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${encodeURIComponent(tl)}`,
+                  { method: 'POST', headers, body: formBody }
+                );
+                if (c5Resp.ok) {
+                  const data = await c5Resp.json();
+                  const first = Array.isArray(data) ? data[0] : null;
+                  if (typeof first === 'string') blob = first;
+                  else if (Array.isArray(first) && typeof first[0] === 'string') blob = first[0];
+                }
+              } catch {}
+              if (!blob) {
+                const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t`;
+                const resp = await fetch(url, { method: 'POST', headers, body: formBody });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const data = await resp.json();
+                const sentences = Array.isArray(data?.[0]) ? data[0] : [];
+                blob = sentences.map((s: unknown) => (Array.isArray(s) && typeof s[0] === 'string' ? s[0] : '')).join('');
+              }
+              const translatedLines = blob.split('\n');
+              chunk.forEach((entry, pos) => {
+                const tLine = translatedLines[pos]?.trim();
+                if (tLine) result[entry.idx] = tLine;
+              });
+            }
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ lines: result }));
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : '';
+            const isNetErr = /fetch failed|enotfound|econnrefused|network|etimedout/i.test(msg);
+            res.statusCode = 502;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: isNetErr ? 'ERR_NO_INTERNET' : (msg || 'Translation failed') }));
+          }
+        });
+      });
+
+      server.middlewares.use('/api/test-cookies', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => {
+          let cookiesBrowser: unknown;
+          let cookiesFile: unknown;
+          try {
+            const parsed = JSON.parse(body || '{}');
+            cookiesBrowser = parsed.cookiesBrowser;
+            cookiesFile = parsed.cookiesFile;
+          } catch {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, source: 'none', message: 'Invalid JSON body' }));
+            return;
+          }
+
+          if (!ytDlpPath) {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, source: 'none', message: 'yt-dlp binary not found.' }));
+            return;
+          }
+
+          const rawFile = typeof cookiesFile === 'string' ? cookiesFile.trim() : '';
+          let source = 'none';
+          const cookieArgs: string[] = [];
+          if (rawFile) {
+            const validFile = validateCookiesFile(rawFile);
+            if (!validFile) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, source: 'file', message: 'Invalid or missing .txt cookies file.' }));
+              return;
+            }
+            source = 'file';
+            cookieArgs.push('--cookies', validFile);
+          } else {
+            const validBrowser = validateCookiesBrowser(cookiesBrowser);
+            if (!validBrowser) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, source: 'none', message: 'No browser or cookies.txt configured.' }));
+              return;
+            }
+            source = validBrowser;
+            cookieArgs.push('--cookies-from-browser', validBrowser);
+          }
+
+          const child = spawn(
+            ytDlpPath,
+            [
+              '--simulate',
+              '--skip-download',
+              '--no-playlist',
+              '--no-warnings',
+              '--js-runtimes',
+              `node:${process.execPath}`,
+              ...cookieArgs,
+              '--',
+              'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+            ],
+            { windowsHide: true }
+          );
+          let stderr = '';
+          let stdout = '';
+          child.stdout?.on('data', (d) => { stdout += String(d); });
+          child.stderr?.on('data', (d) => { stderr += String(d); });
+          child.on('error', (err) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, source, message: `Failed to run yt-dlp: ${err.message}` }));
+          });
+          child.on('close', (code) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            if (code === 0) {
+              res.end(JSON.stringify({ ok: true, source, message: '' }));
+            } else {
+              const rawErr = stderr.trim() ? stderr : stdout;
+              const enriched = enrichYtDlpError(rawErr);
+              res.end(JSON.stringify({
+                ok: false,
+                source,
+                message: enriched || `yt-dlp exited with code ${code}`
+              }));
+            }
+          });
+        });
+      });
+
       server.middlewares.use('/api/update-engine', (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
@@ -2611,6 +2841,160 @@ export function ytDownloaderApiPlugin(): Plugin {
         });
       });
 
+      server.middlewares.use('/api/playlist-order', (req, res) => {
+        if (!checkLocalRequest(req, res, true)) return;
+        const manifestName = '.downplay-order.json';
+        if (req.method === 'GET') {
+          const urlObj = new URL(req.url || '', 'http://localhost');
+          const dirPath = urlObj.searchParams.get('dirPath') || '';
+          res.setHeader('Content-Type', 'application/json');
+          if (!dirPath.trim() || !fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Invalid directory path' }));
+            return;
+          }
+          const manifestPath = path.join(dirPath, manifestName);
+          if (!fs.existsSync(manifestPath)) {
+            res.end(JSON.stringify({ json: '{\n}\n' }));
+            return;
+          }
+          try {
+            const content = fs.readFileSync(manifestPath, 'utf-8');
+            res.end(JSON.stringify({ json: content }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || 'Failed to read playlist order' }));
+          }
+          return;
+        }
+        if (req.method === 'POST') {
+          let body = '';
+          req.on('data', (c) => { if (body.length < 1024 * 1024) body += c; });
+          req.on('end', () => {
+            res.setHeader('Content-Type', 'application/json');
+            try {
+              const { dirPath, json } = JSON.parse(body);
+              if (!dirPath || typeof dirPath !== 'string' || !fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Invalid directory path' }));
+                return;
+              }
+              if (typeof json !== 'string') {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Missing json string' }));
+                return;
+              }
+              const parsed = JSON.parse(json);
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: 'Invalid JSON object' }));
+                return;
+              }
+              const entries: [string, number][] = [];
+              for (const [k, v] of Object.entries(parsed)) {
+                if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ error: `Invalid index for "${k}": expected non-negative integer` }));
+                  return;
+                }
+                entries.push([k.toLowerCase(), v]);
+              }
+              entries.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+              const sortedObj: Record<string, number> = {};
+              for (const [k, v] of entries) sortedObj[k] = v;
+              const manifestPath = path.join(dirPath, manifestName);
+              const tmpPath = path.join(dirPath, '.downplay-order.json.tmp');
+              fs.writeFileSync(tmpPath, JSON.stringify(sortedObj, null, 2) + '\n', 'utf-8');
+              fs.renameSync(tmpPath, manifestPath);
+              res.end(JSON.stringify({ ok: true }));
+            } catch (err: any) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: err?.message || 'Failed to save playlist order' }));
+            }
+          });
+          return;
+        }
+        res.statusCode = 405;
+        res.end('Method Not Allowed');
+      });
+
+      server.middlewares.use('/api/move-file', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (c) => { if (body.length < 4096) body += c; });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const { path: filePath, targetFolder } = JSON.parse(body);
+            if (!filePath || typeof filePath !== 'string' || !targetFolder || typeof targetFolder !== 'string') {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'Missing path or targetFolder' }));
+              return;
+            }
+            const ext = path.extname(filePath).toLowerCase();
+            if (!['.mp4', '.mkv', '.webm', '.avi', '.mp3', '.m4a', '.wav', '.flac', '.opus', '.ogg'].includes(ext)) {
+              res.statusCode = 403;
+              res.end(JSON.stringify({ error: 'Forbidden file type' }));
+              return;
+            }
+            if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'File not found' }));
+              return;
+            }
+            if (!fs.existsSync(targetFolder) || !fs.statSync(targetFolder).isDirectory()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: 'Target folder not found' }));
+              return;
+            }
+            if (path.resolve(path.dirname(filePath)) === path.resolve(targetFolder)) {
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: true, path: filePath }));
+              return;
+            }
+            const stem = path.basename(filePath, ext);
+            let destPath = path.join(targetFolder, `${stem}${ext}`);
+            let counter = 1;
+            while (fs.existsSync(destPath)) {
+              destPath = path.join(targetFolder, `${stem} (${counter})${ext}`);
+              counter++;
+            }
+            const removeOrderEntry = (fp: string) => {
+              try {
+                const manifest = path.join(path.dirname(fp), '.downplay-order.json');
+                if (!fs.existsSync(manifest)) return;
+                const map = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+                const key = path.basename(fp).toLowerCase();
+                if (map && typeof map === 'object' && key in map) {
+                  delete map[key];
+                  fs.writeFileSync(manifest, JSON.stringify(map, null, 2) + '\n', 'utf8');
+                }
+              } catch {}
+            };
+            fs.renameSync(filePath, destPath);
+            removeOrderEntry(filePath);
+            for (const sideExt of ['.lrc', '.jpg', '.jpeg', '.png', '.webp']) {
+              const sideSrc = path.join(path.dirname(filePath), `${stem}${sideExt}`);
+              if (fs.existsSync(sideSrc) && fs.statSync(sideSrc).isFile()) {
+                const destStem = path.basename(destPath, ext);
+                const sideDst = path.join(targetFolder, `${destStem}${sideExt}`);
+                try { fs.renameSync(sideSrc, sideDst); } catch {}
+              }
+            }
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, path: destPath }));
+          } catch (err: unknown) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Move failed' }));
+          }
+        });
+      });
+
       server.middlewares.use('/api/delete-file', (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
@@ -2687,6 +3071,22 @@ export function ytDownloaderApiPlugin(): Plugin {
           const items: any[] = [];
 
           const scanDir = (currentDir: string, recurseSubdirs: boolean, subfolderName?: string) => {
+            let orderMap: Record<string, number> = {};
+            try {
+              const orderPath = path.join(currentDir, '.downplay-order.json');
+              if (fs.existsSync(orderPath)) {
+                const raw = JSON.parse(fs.readFileSync(orderPath, 'utf-8'));
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                  for (const [k, v] of Object.entries(raw)) {
+                    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) {
+                      orderMap[k.toLowerCase()] = v;
+                    }
+                  }
+                }
+              }
+            } catch {
+              // ignore invalid manifest
+            }
             const entries = fs.readdirSync(currentDir, { withFileTypes: true });
             for (const entry of entries) {
               if (entry.isSymbolicLink()) continue;
@@ -2748,6 +3148,11 @@ export function ytDownloaderApiPlugin(): Plugin {
                     ? (readMp3Id3ArtistNode(fullPath) || inferArtistFromStemNode(cleanTitle))
                     : undefined;
 
+                  const orderKey = entry.name.toLowerCase();
+                  const playlistIndex = Object.prototype.hasOwnProperty.call(orderMap, orderKey)
+                    ? orderMap[orderKey]
+                    : undefined;
+
                   items.push({
                     id: `local_${stat.ino || Math.random().toString(36).slice(2, 11)}_${stat.mtimeMs}_${items.length}`,
                     title: cleanTitle,
@@ -2756,6 +3161,7 @@ export function ytDownloaderApiPlugin(): Plugin {
                     filePath: fullPath,
                     thumbnail: thumbUrl,
                     format: isVideo ? 'video' : 'audio',
+                    playlistIndex,
                     quality: isVideo ? ext.replace('.', '').toUpperCase() : 'Audio',
                     ext: ext.replace('.', '').toUpperCase(),
                     sizeBytes: stat.size,

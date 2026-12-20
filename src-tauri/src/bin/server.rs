@@ -1,22 +1,24 @@
-use app_lib::downloader::{
+use app_lib::application::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
     enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
-    parse_metadata, parse_progress_line, parse_track_meta_line, sanitize_filename,
-    append_cookie_args, append_js_runtime_args, strip_cookies_args, validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
+    is_temp_media_file, load_playlist_order_map, parse_metadata, parse_progress_line,
+    parse_track_meta_line, record_playlist_order_entry, remove_playlist_order_entry, sanitize_filename,
+    append_cookie_args, append_js_runtime_args, strip_cookies_args, test_cookies_with_binary,
+    validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
     validate_sponsorblock_mode, validate_subtitle_lang,
 };
-use app_lib::lyrics::{
+use app_lib::application::lyrics::{
     discover_sidecars, fetch_yt_captions_fallback, infer_track_artist_from_stem,
-    save_auto_lyrics_for_file,
+    save_auto_lyrics_for_file, translate_lyrics_lines,
 };
-use app_lib::playlist_import::{
+use app_lib::application::playlist_import::{
     ImportedTrack, MatchProgressPayload, cancel_match_session, import_external_playlist_url,
     match_tracks_with_yt_dlp, parse_playlist_text as parse_playlist_text_impl,
 };
-use app_lib::media_protocol::{
+use app_lib::infrastructure::media_protocol::{
     ALLOWED_ORIGINS, canonicalize_within_allowed_roots, ensure_and_register_root,
     is_allowed_media_ext, is_audio_ext, is_safe_user_dir, is_video_ext, mime_type_for,
-    parse_range, register_existing_root,
+    move_media_file_to_dir, parse_range, register_existing_root,
 };
 use axum::{
     Router,
@@ -92,6 +94,7 @@ struct DownloadRequest {
     embed_metadata: Option<bool>,
     embed_thumbnails: Option<bool>,
     custom_title: Option<String>,
+    playlist_index: Option<u32>,
     sponsor_block: Option<String>,
     cookies_browser: Option<String>,
     cookies_file: Option<String>,
@@ -215,6 +218,48 @@ async fn engine_status() -> impl IntoResponse {
         "ytDlpVersion": yt_dlp_version,
         "ffmpegReady": ffmpeg_ready
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TestCookiesBody {
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
+}
+
+async fn test_cookies_handler(Json(body): Json<TestCookiesBody>) -> impl IntoResponse {
+    let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "source": "none",
+            "message": "yt-dlp binary not found."
+        }));
+    };
+    let result = test_cookies_with_binary(
+        &yt_dlp,
+        body.cookies_browser.as_deref(),
+        body.cookies_file.as_deref(),
+    )
+    .await;
+    Json(serde_json::json!(result))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranslateLyricsBody {
+    lines: Vec<String>,
+    target_lang: String,
+}
+
+async fn translate_lyrics_handler(Json(body): Json<TranslateLyricsBody>) -> Response {
+    match translate_lyrics_lines(&body.lines, &body.target_lang).await {
+        Ok(translated) => Json(serde_json::json!({ "lines": translated })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 async fn info(Query(q): Query<InfoQuery>) -> Response {
@@ -658,6 +703,13 @@ async fn download(Json(req): Json<DownloadRequest>) -> impl IntoResponse {
                             .await;
                         }
                     }
+                    if let Some(pl_idx) = req.playlist_index {
+                        let fp_order = final_path.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            record_playlist_order_entry(Path::new(&fp_order), pl_idx);
+                        })
+                        .await;
+                    }
                     let payload = serde_json::json!({
                         "type": "complete",
                         "filePath": final_path,
@@ -704,6 +756,7 @@ fn scan_server_dir(
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    let order_map = load_playlist_order_map(dir);
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_symlink() {
@@ -718,6 +771,13 @@ fn scan_server_dir(
             continue;
         }
         if !ft.is_file() {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_temp_media_file)
+        {
             continue;
         }
         let ext = path
@@ -737,16 +797,20 @@ fn scan_server_dir(
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let playlist_index = order_map.get(&file_name.to_lowercase()).copied();
         items.push(serde_json::json!({
             "id": format!("local_{created_at}_{}", items.len()),
             "title": path.file_stem().and_then(|s| s.to_str()).unwrap_or_default(),
-            "fileName": path.file_name().and_then(|s| s.to_str()).unwrap_or_default(),
+            "fileName": file_name,
             "filePath": path.to_string_lossy(),
             "format": if is_video { "video" } else { "audio" },
             "ext": ext.to_uppercase(),
             "sizeBytes": meta.len(),
             "createdAt": created_at,
             "folderName": folder_name,
+            "playlistIndex": playlist_index,
+            "hasLyrics": if is_video { serde_json::Value::Null } else { serde_json::Value::Bool(path.with_extension("lrc").is_file()) },
         }));
     }
 }
@@ -782,6 +846,37 @@ async fn delete_folder_endpoint(Json(req): Json<DeleteFileRequest>) -> impl Into
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveFileRequest {
+    path: String,
+    target_folder: String,
+}
+
+async fn move_file_endpoint(Json(req): Json<MoveFileRequest>) -> impl IntoResponse {
+    let raw = Path::new(&req.path);
+    if !is_allowed_media_ext(raw) {
+        return (StatusCode::FORBIDDEN, "Forbidden file type").into_response();
+    }
+    let Some(src_canonical) = canonicalize_within_allowed_roots(raw) else {
+        return (StatusCode::FORBIDDEN, "Path outside allowed media directories").into_response();
+    };
+    let Some(dest_canonical) = canonicalize_within_allowed_roots(Path::new(&req.target_folder)) else {
+        return (StatusCode::FORBIDDEN, "Destination outside allowed media directories").into_response();
+    };
+    let res = tokio::task::spawn_blocking(move || {
+        let moved = move_media_file_to_dir(&src_canonical, &dest_canonical)?;
+        remove_playlist_order_entry(&src_canonical);
+        Ok::<String, String>(moved.to_string_lossy().to_string())
+    })
+    .await;
+    match res {
+        Ok(Ok(new_path)) => Json(serde_json::json!({ "ok": true, "path": new_path })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Move task failed: {e}")).into_response(),
+    }
+}
+
 async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoResponse {
     let raw = Path::new(&req.path);
     if !is_allowed_media_ext(raw) {
@@ -799,7 +894,9 @@ async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoRe
         if lrc.is_file() {
             to_trash.push(lrc);
         }
-        trash::delete_all(&to_trash).map_err(|e| format!("Recycle failed: {e}"))
+        trash::delete_all(&to_trash).map_err(|e| format!("Recycle failed: {e}"))?;
+        remove_playlist_order_entry(&canonical);
+        Ok::<(), String>(())
     })
     .await;
     match res {
@@ -1117,14 +1214,17 @@ async fn main() {
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/engine-status", get(engine_status))
+        .route("/api/test-cookies", post(test_cookies_handler))
         .route("/api/info", get(info))
         .route("/api/download", post(download))
         .route("/api/library", get(library))
         .route("/api/delete-file", post(delete_file_endpoint))
+        .route("/api/move-file", post(move_file_endpoint))
         .route("/api/delete-folder", post(delete_folder_endpoint))
         .route("/api/stream", get(stream))
         .route("/api/sidecars", get(sidecars))
         .route("/api/lyrics", get(lyrics_for_file))
+        .route("/api/translate-lyrics", post(translate_lyrics_handler))
         .route("/api/import-playlist", post(import_playlist_handler))
         .route("/api/parse-playlist-text", post(parse_playlist_text_handler))
         .route("/api/match-tracks", post(match_tracks_handler))

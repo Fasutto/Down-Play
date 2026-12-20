@@ -5,7 +5,7 @@ import {
   hasVideoAndPlaylistParams,
   joinDownloadPath,
   sanitizeFolderName,
-} from '../src/utils/playlist.ts';
+} from '../src/features/analyzer/domain/playlist.ts';
 
 test('sanitizeFolderName removes invalid filesystem characters and trims trailing dots', () => {
   assert.equal(sanitizeFolderName('Pop Music: Top 50 / 2026?'), 'Pop Music Top 50 2026');

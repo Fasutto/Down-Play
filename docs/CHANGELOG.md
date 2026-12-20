@@ -4,6 +4,129 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.7]` — `chang_dev` Branch
+
+### Added
+- **Playlist & custom playlist multi-select (`LibraryView.tsx`)**: Enabled Select mode with checkboxes, Select all / Deselect all, and 3-second hold-to-confirm bulk deletion in both **By playlist** (grid & list) and **Custom** overviews.
+- **Theme palette reference (`docs/THEMES.md`)**: Documented CSS tokens and color values for all 7 themes plus System auto-resolution.
+
+### Changed
+- **3-second hold-to-delete & tooltip polish (`HoldToConfirmButton.tsx`, `LibraryView.tsx`, all 9 locales)**: Shortened hold confirmation from `5s` to `3s` (including custom playlists), matched trash button heights, and portaled a centered theme-aware `Hold 3s` tooltip directly above the button.
+- **Format-aware duplicate check (`PlaylistImportModal.tsx`)**: Matched each track against audio or video library entries based on its effective download format (`video` for Official MV, `audio` for Audio or `audio-fallback` YT Music tracks).
+- **Light & Ice Cream contrast, hover, and spacing (`index.css`, `index.html`, `LibraryView.tsx`, `SegmentedPills.tsx`)**: Tuned Ice Cream strawberry pink palette and button contrast, made text `::selection` follow `--accent-pink`, fixed player prev/next arrow hover on light/accent themes, normalized library toolbar `12px` gaps, and applied concentric radii to import mode cards.
+- **Smooth motion & modal compositing (`SegmentedPills.tsx`, `index.css`, `PlaylistImportModal.tsx`, `PlaylistOrderModal.tsx`)**: Preserved smooth pill glide across tab & Appearance theme switches, added tactile `scale: 0.965` button press feedback, and isolated modal `backdrop-blur-sm` scrims to prevent diagonal WebView2 compositing seams.
+
+---
+
+## `[1.11.6]` — `chang_dev` Branch
+
+### Added
+- **5-second hold-to-confirm deletion (`HoldToConfirmButton.tsx`)**: Replaced the delete confirmation modal in `LibraryView` with a `5000ms` linear `clip-path` hold-to-confirm button with tabular `5s`–`1s` countdown, quick-tap `"Hold 5s"` hint, and keyboard support.
+- **Delete collapse, grid FLIP reflow, and multi-select bulk deletion (`LibraryView.tsx`)**: Added smooth `240ms` row collapse in list view, `220ms` scale-fade + `260ms` FLIP grid reflow on item removal, and a **Select** mode with Select All / Deselect All and 5-second hold-to-confirm bulk deletion across all 9 languages.
+
+---
+
+## `[1.11.5]` — `chang_dev` Branch
+
+### Added
+- **Expandable notification toast stack (`ToastStack.tsx`)**: Replaced single-toast replacement with a compressed layered stack (up to 5 toasts) that fans out smoothly (`360ms`) on hover or click/tap using measured card heights, pauses auto-dismiss timers while expanded, and supports per-toast dismiss or Clear All.
+
+### Changed
+- **Drag-lift & list parting (`PlaylistOrderModal.tsx`)**: Replaced live array splicing during pointer drag with direct DOM `translate3d` + `scale(1.025)` lift, growing elevated shadow, `200ms` sibling list parting around the dragged slot, edge auto-scroll, and a `180ms` settle-to-slot transition before committing the reorder.
+
+---
+
+## `[1.11.4]` — `chang_dev` Branch
+
+### Added
+- **Tap-pill-glide segmented controls (`SegmentedPills.tsx`)**: Added a directional sliding pill indicator where the leading edge launches immediately (`180ms`) and the trailing edge catches up (`280ms + 35ms` delay), wired into `LibraryView` (type & grouping filters), `QueueView` (status filters), `SettingsView` (Appearance, Language, SponsorBlock, Resume Playback), `PlaylistImportModal` (URL / Text tabs), and `PlaylistOrderModal` (Visual / JSON tabs).
+- **Skeleton-handoff shimmer reveals (`SkeletonHandoff.tsx`)**: Replaced hard loading swaps with a continuous shimmer skeleton that sweeps off via a `380ms` `clip-path` wipe directly revealing live content in `AnalyzerView`, `LibraryView` (initial scan & async thumbnails), and `PlaylistImportModal`.
+
+---
+
+## `[1.11.3]` — `chang_dev` Branch
+
+### Added
+- **Themed Settings dropdowns (`ThemedDropdown.tsx`)**: Replaced all 3 native `<select>` elements in `SettingsView.tsx` (Simultaneous downloads, Speed limit unit, Browser cookies) with custom theme-styled dropdowns matching the library sort selector, complete with origin-aware `180ms` entrance, keyboard navigation, and active checkmark.
+
+### Changed
+- **Concentric card & button border radii**: Updated `.ws-panel` to `20px`, `.btn-action-primary` to `7px`, and card buttons/inputs/thumbnails across `LibraryView`, `QueueView`, `AnalyzerView`, `SettingsView`, `AboutView`, `PlaylistImportModal`, and `PlaylistOrderModal` to concentric `rounded-[7px]` (and `rounded-t-[19px]` on flush grid card media).
+
+---
+
+## `[1.11.2]` — `chang_dev` Branch
+
+### Fixed
+- **Import modal top backdrop gap**: Portaled `PlaylistImportModal` and `PlaylistOrderModal` to `document.body` via `createPortal` so `fixed inset-0` covers `100vw × 100vh` without inheriting `space-y-5` top margin.
+- **Light-theme contrast in `PlaylistOrderModal`**: Added `.light-theme .text-slate-100` contrast rule in `index.css` and switched row text, tab switcher, position input, and JSON `<textarea>` in `PlaylistOrderModal.tsx` to theme variables (`--text-primary`, `--text-secondary`, `--bg-card-subtle`, `--border-subtle`) so text and editor backgrounds render clearly in **Light** and **Ice Cream** themes.
+
+---
+
+## `[1.11.1]` — `chang_dev` Branch
+
+### Added
+- **`Ice Cream` pastel light theme**: Added `icecream` theme (`theme.ts`, `index.css`, `App.tsx`, `TopNavbar.tsx`, `SettingsView.tsx`, `ThemeSwitch.tsx`, all 9 locales, and `tests/theme.test.ts`) with warm vanilla/whipped-cream surfaces, pastel mint sidebar, buttercream subtle panels, and strawberry-pink accents.
+- **Japanese (`ja`) UI language**: Added `src/shared/i18n/locales/ja.ts` (`日本語`) and registered `ja` in `Language` and `LANGUAGE_OPTIONS` (9 languages total).
+
+### Fixed
+- **Settings Appearance & Language wrapping**: Stacked the Appearance and Language cards in `SettingsView.tsx` so long status labels no longer squeeze theme/language buttons onto a second line.
+- **Light-theme dark overlay contrast**: Preserved white text on dark overlay badges (`.bg-black/60`–`.bg-black/80`) and `.dark-surface.text-white` buttons (including `MediaModal` previous/next arrows) in **Light** and **Ice Cream** themes (`index.css`), and added `max-h-[70vh] overflow-y-auto` to `TopNavbar` dropdowns.
+
+---
+
+## `[1.11.0]` — `chang_dev` Branch
+
+### Added
+- **7-Theme System & TopNavbar Theme Selector**:
+  - Added `oled` (pure black `#000000`), `midnight` (ocean cyan), `forest` (emerald pine), and `amethyst` (velvet violet) themes alongside `light`, `dark`, and `system` (`theme.ts`, `index.css`, `App.tsx`, `ThemeSwitch.tsx`, `tests/theme.test.ts`).
+  - Moved the theme selector from `Sidebar.tsx` to a compact dropdown in `TopNavbar.tsx` next to the language dropdown, and added 1-click theme buttons in `SettingsView.tsx`.
+- **8 UI Languages**: Added Simplified Chinese (`zh`), Hindi (`hi`), Arabic (`ar`), French (`fr`), Portuguese (`pt`), and Korean (`ko`) translations (`src/shared/i18n/locales/*.ts`, `translations.ts`, `types/index.ts`, `TopNavbar.tsx`, `SettingsView.tsx`).
+- **UI Zoom (`Ctrl + Mouse Scroll` & Hotkeys)**: Added `70%`–`200%` (`10%` step) UI zoom via `Ctrl + Mouse Scroll`, `Ctrl/Cmd + +/-`, and `Ctrl/Cmd + 0` reset (`uiZoom.ts`, `App.tsx`, `platform.ts`, `storageKeys.ts`, `capabilities/default.json`, `tests/uiZoom.test.ts`), persisted across restarts with a clickable reset HUD pill.
+
+### Changed
+- **Non-blocking library scanning & low-end PC optimizations**:
+  - Updated `scan_library_folder` (`tauri.rs`, `downloader.rs`, `platform.ts`, `LibraryView.tsx`) to return immediately with cached thumbnails (`check_cached_thumbnail`) and stream missing `ffmpeg` thumbnails asynchronously via batched `library-thumbs-ready` events.
+  - Added an in-memory `(path, size, mtime)` MP3 ID3 artist cache (`artist_cache` in `tauri.rs`).
+  - Added progressive chunked rendering (`60` items initially, `+60` via `IntersectionObserver`) and popover-safe `content-visibility: auto` in `LibraryView.tsx` and `PlaylistOrderModal.tsx`.
+
+### Fixed
+- **YouTube named subtitle track IDs**: Updated `validate_subtitle_lang` (`downloader.rs`) and `validateSubtitleLang` (`devApiMiddleware.ts`) to accept longer YouTube track subtags (e.g. `en-0hllRZe4s5s`, `zh-Hans-en-0hllRZe4s5s`).
+
+---
+
+## `[1.10.4]` — `chang_dev` Branch
+
+### Added
+- **Hidden `.downplay-order.json` playlist order manifest**:
+  - Replaced numeric filename prefixes (`01 - ...`) with a per-folder `.downplay-order.json` manifest (`record_playlist_order_entry` / `load_playlist_order_map` in `downloader.rs`), wired into `tauri.rs`, `server.rs`, `devApiMiddleware.ts`, `App.tsx`, and `DownloadTask.playlistIndex`.
+  - Added a dedicated **Imported order** / **Orden importado** (`playlist`) sort mode in `librarySort.ts` and `LibraryView.tsx` (including **Single downloads** when a manifest exists), while keeping `newest`/`oldest` strictly date-sorted.
+- **Visual playlist order editor (`PlaylistOrderModal.tsx`)**: Added an **Edit order** modal inside playlist folders (including **Single downloads**) with pointer-event drag-and-drop, move up/down buttons, clickable position numbers, A–Z sort, reverse, and a **JSON** tab; saving writes `.downplay-order.json` atomically via `get_playlist_order_json` / `save_playlist_order_json` (Tauri) and `/api/playlist-order` (dev server), switches the sort selector to **Imported order**, and rescans the library.
+- **Library search clear button**: Added an `X` button inside the library search bar (`LibraryView.tsx`) to clear the query.
+
+### Changed
+- **Playlist import modal persistence**: Kept `PlaylistImportModal` mounted across closes in `AnalyzerView.tsx` and persisted its draft state (including file/text textarea, URL input, loaded playlist, and matches) across closes and tab switches; state now resets only after starting a download or after 5 minutes closed.
+- **Native-script lyrics preference**: Updated LRCLIB scoring (`lyrics.rs`, `devApiMiddleware.ts`) to prefer Hangul/Kana/CJK native-script lyrics over romanized ones and avoid short-circuiting `/api/get` when it returns Latin-only lyrics.
+
+### Fixed
+- **Stale temp media artifacts & task titles**: Added `is_temp_media_file` and `cleanup_stale_temp_artifacts` (`downloader.rs`, `server.rs`, `tauri.rs`) to filter out intermediate/temp files during library scans and clean up stale artifacts; preserved non-empty task titles on completion in `App.tsx`.
+- **Bilingual duplicate detection**: Added mixed CJK/Hangul/Kana + Latin title variant extraction in `importDuplicates.ts` so bilingual local filenames match their imported titles.
+- **Modal backdrop close on text selection**: Required both `mousedown` and `click` on the backdrop (`PlaylistImportModal.tsx`, `PlaylistOrderModal.tsx`) so dragging a selection outside the modal does not close it.
+
+---
+
+## `[1.10.3]` — `chang_dev` Branch
+
+### Changed
+- **Clean Architecture folder migration**: Reorganized `src/` into Feature-Sliced Clean Architecture (`app/`, `shared/`, `infrastructure/`, `features/{analyzer,playlist-import,queue,library,player,settings}/`) and `src-tauri/src/` into layered modules (`application/`, `infrastructure/`, `delivery/`).
+
+### Fixed
+- **Original playlist download & save order**:
+  - Added `formatPlaylistTrackTitle` (`src/features/analyzer/domain/playlist.ts`) and wired `playlistIndex` / `playlistTotal` from `AnalyzerView` and `PlaylistImportModal` (explicitly sorted by `m.index`) into `App.tsx` so playlist tracks save with zero-padded numeric prefixes (`01 - ...`, `02 - ...`) matching their original playlist position.
+  - Updated `buildExistingDuplicateKeySet` (`importDuplicates.ts`) to also match numbered track filenames against source/matched titles.
+  - Updated `sortPlaylistGroups` (`librarySort.ts`) to preserve numeric track order (`01, 02, 03...`) inside numbered playlist folders under the default `newest` sort.
+
+---
+
 ## `[1.10.2]` — `chang_dev` Branch
 
 ### Fixed

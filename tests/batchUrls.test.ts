@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractBatchUrls, deriveFallbackTitleFromUrl } from '../src/utils/batchUrls.ts';
+import { extractBatchUrls, deriveFallbackTitleFromUrl } from '../src/features/analyzer/domain/batchUrls.ts';
 
 test('extractBatchUrls handles single URL cleanly', () => {
   const result = extractBatchUrls('https://www.youtube.com/watch?v=dQw4w9WgXcQ');

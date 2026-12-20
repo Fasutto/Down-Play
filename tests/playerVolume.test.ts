@@ -4,7 +4,7 @@ import {
   clampVolume,
   loadSavedPlayerVolume,
   savePlayerVolume,
-} from '../src/utils/playerVolume.ts';
+} from '../src/infrastructure/storage/playerVolume.ts';
 
 test('saves and loads persisted player volume and mute state', () => {
   const map = new Map<string, string>();

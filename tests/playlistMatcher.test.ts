@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectExternalPlaylistSource } from '../src/utils/externalPlaylistUrl.ts';
+import { detectExternalPlaylistSource } from '../src/features/playlist-import/domain/externalPlaylistUrl.ts';
 
 test('detectExternalPlaylistSource identifies Spotify, Amazon Music, Apple Music, and Deezer playlists', () => {
   assert.equal(

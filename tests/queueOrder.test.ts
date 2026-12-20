@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { movePendingTaskStep, movePendingTaskToTop } from '../src/utils/queueOrder.ts';
+import { movePendingTaskStep, movePendingTaskToTop } from '../src/features/queue/domain/queueOrder.ts';
 
 test('movePendingTaskToTop moves pending task before other pending tasks while keeping active downloads ahead', () => {
   const list = [
