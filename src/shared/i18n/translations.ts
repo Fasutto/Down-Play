@@ -1,11 +1,11 @@
-import type { Language } from '../types';
-import { zh } from './locales/zh';
-import { hi } from './locales/hi';
-import { ar } from './locales/ar';
-import { fr } from './locales/fr';
-import { pt } from './locales/pt';
-import { ko } from './locales/ko';
-import { ja } from './locales/ja';
+import type { Language } from '../types/index.ts';
+import { zh } from './locales/zh.ts';
+import { hi } from './locales/hi.ts';
+import { ar } from './locales/ar.ts';
+import { fr } from './locales/fr.ts';
+import { pt } from './locales/pt.ts';
+import { ko } from './locales/ko.ts';
+import { ja } from './locales/ja.ts';
 
 export const LANGUAGE_OPTIONS: readonly { id: Language; label: string; badge: string }[] = [
   { id: 'es', label: 'Español', badge: 'ES' },
