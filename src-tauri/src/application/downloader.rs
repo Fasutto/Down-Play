@@ -141,6 +141,51 @@ pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
     }
 }
 
+/// Atomically removes a file's entry from `<dir>/.downplay-order.json` if present.
+pub fn remove_playlist_order_entry(file_path: &Path) {
+    let Some(dir) = file_path.parent() else {
+        return;
+    };
+    let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
+    if !manifest_path.is_file() {
+        return;
+    }
+    let key = file_name.to_lowercase();
+    let _guard = playlist_order_lock().lock().ok();
+    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+        return;
+    };
+    let Ok(mut map) = serde_json::from_str::<HashMap<String, u32>>(&raw) else {
+        return;
+    };
+    if map.remove(&key).is_none() {
+        return;
+    }
+    let mut entries: Vec<(&String, &u32)> = map.iter().collect();
+    entries.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
+    let mut json = String::from("{\n");
+    for (i, (k, v)) in entries.iter().enumerate() {
+        if let Ok(escaped_k) = serde_json::to_string(k) {
+            json.push_str("  ");
+            json.push_str(&escaped_k);
+            json.push_str(": ");
+            json.push_str(&v.to_string());
+            if i + 1 < entries.len() {
+                json.push(',');
+            }
+            json.push('\n');
+        }
+    }
+    json.push_str("}\n");
+    let tmp_path = dir.join(".downplay-order.json.tmp");
+    if std::fs::write(&tmp_path, json).is_ok() {
+        let _ = std::fs::rename(&tmp_path, &manifest_path);
+    }
+}
+
 /// Reads `<dir>/.downplay-order.json` (lowercased filename -> 1-based playlist index).
 pub fn load_playlist_order_map(dir: &Path) -> HashMap<String, u32> {
     let manifest_path = dir.join(PLAYLIST_ORDER_FILE);

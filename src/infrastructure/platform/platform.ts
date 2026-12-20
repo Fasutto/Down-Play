@@ -105,6 +105,7 @@ export interface LibraryScanItem {
   folderName?: string | null;
   artist?: string | null;
   playlistIndex?: number | null;
+  hasLyrics?: boolean | null;
 }
 
 import { DEFAULT_SERVER_URL, DEFAULT_VIDEO_CODEC } from '../../shared/constants/app';
@@ -1054,14 +1055,20 @@ export class PlatformService {
     await relaunch();
   }
 
-  public static getStreamUrl(filePath: string): string {
+  public static getStreamUrl(filePath: string, cacheKey?: string | number): string {
     if (!filePath) return '';
+    const suffix =
+      cacheKey !== undefined && cacheKey !== ''
+        ? `v=${encodeURIComponent(String(cacheKey))}`
+        : '';
     if (this.getPlatform() === 'tauri') {
       const encoded = encodeURIComponent(filePath);
-      return navigator.userAgent.includes('Windows')
+      const base = navigator.userAgent.includes('Windows')
         ? `http://local-media.localhost/file/${encoded}`
         : `local-media://file/${encoded}`;
+      return suffix ? `${base}?${suffix}` : base;
     }
-    return `/api/stream?path=${encodeURIComponent(filePath)}`;
+    const base = `/api/stream?path=${encodeURIComponent(filePath)}`;
+    return suffix ? `${base}&${suffix}` : base;
   }
 }

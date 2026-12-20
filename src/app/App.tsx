@@ -124,11 +124,13 @@ export const App: React.FC = () => {
     playlist: DownloadTask[];
     viewMode: 'modal' | 'bar';
     skipResumePrompt?: boolean;
+    streamNonce?: number;
   } | null>(null);
   const [isShuffle, setIsShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [resumeBridge, setResumeBridge] = useState<ResumePromptBridge | null>(null);
   const sharedVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaEnterFullscreenRef = useRef<(() => void) | null>(null);
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [selectedLibraryPlaylist, setSelectedLibraryPlaylist] = useState<string | null>(null);
   const [selectedLibraryCustomId, setSelectedLibraryCustomId] = useState<string | null>(null);
@@ -1018,24 +1020,105 @@ export const App: React.FC = () => {
 
   const isShuffleRef = useRef(isShuffle);
   isShuffleRef.current = isShuffle;
+  const playbackHistoryRef = useRef<DownloadTask[]>([]);
+  const playbackForwardRef = useRef<DownloadTask[]>([]);
+
+  const pushPlaybackHistory = useCallback((task: DownloadTask) => {
+    const history = playbackHistoryRef.current;
+    const last = history[history.length - 1];
+    if (
+      last &&
+      (last.id === task.id || (task.filePath && last.filePath === task.filePath))
+    ) {
+      return;
+    }
+    history.push(task);
+    if (history.length > 50) {
+      history.shift();
+    }
+  }, []);
+
+  const pickNextShuffleTrack = useCallback(
+    (playlist: DownloadTask[], currentTask: DownloadTask): DownloadTask | null => {
+      const taskKey = (t: DownloadTask) => t.filePath || t.id;
+      const currentKey = taskKey(currentTask);
+      const playedKeys = new Set<string>([currentKey]);
+      for (const h of playbackHistoryRef.current) {
+        playedKeys.add(taskKey(h));
+      }
+      const unplayed = playlist.filter((item) => !playedKeys.has(taskKey(item)));
+      if (unplayed.length > 0) {
+        return unplayed[Math.floor(Math.random() * unplayed.length)];
+      }
+      const fallback = playlist.filter((item) => taskKey(item) !== currentKey);
+      if (fallback.length > 0) {
+        return fallback[Math.floor(Math.random() * fallback.length)];
+      }
+      return null;
+    },
+    []
+  );
 
   const navigatePlaybackTrack = useCallback((delta: -1 | 1) => {
     setPlaybackSession((prev) => {
       if (!prev || prev.playlist.length <= 1) return prev;
       let target: DownloadTask | null = null;
-      if (delta === 1 && isShuffleRef.current) {
-        const currentIdx = prev.playlist.findIndex(
-          (item) =>
-            item.id === prev.task.id ||
-            (prev.task.filePath && item.filePath === prev.task.filePath)
-        );
-        const candidates = prev.playlist.filter((_, idx) => idx !== currentIdx);
-        if (candidates.length > 0) {
-          target = candidates[Math.floor(Math.random() * candidates.length)];
+      if (delta === -1) {
+        while (playbackHistoryRef.current.length > 0) {
+          const candidate = playbackHistoryRef.current.pop()!;
+          const isSameAsCurrent =
+            candidate.id === prev.task.id ||
+            (prev.task.filePath && candidate.filePath === prev.task.filePath);
+          if (isSameAsCurrent) continue;
+          const matchInPlaylist = prev.playlist.find(
+            (item) =>
+              item.id === candidate.id ||
+              (candidate.filePath && item.filePath === candidate.filePath)
+          );
+          if (matchInPlaylist) {
+            target = matchInPlaylist;
+            break;
+          }
         }
-      }
-      if (!target) {
-        target = getAdjacentTask(prev.playlist, prev.task, delta);
+        if (target) {
+          playbackForwardRef.current.push(prev.task);
+        } else {
+          if (isShuffleRef.current) {
+            const el = sharedVideoRef.current;
+            if (el) el.currentTime = 0;
+            return prev;
+          }
+          target = getAdjacentTask(prev.playlist, prev.task, -1);
+          if (target) {
+            playbackForwardRef.current.push(prev.task);
+          }
+        }
+      } else {
+        while (playbackForwardRef.current.length > 0) {
+          const candidate = playbackForwardRef.current.pop()!;
+          const isSameAsCurrent =
+            candidate.id === prev.task.id ||
+            (prev.task.filePath && candidate.filePath === prev.task.filePath);
+          if (isSameAsCurrent) continue;
+          const matchInPlaylist = prev.playlist.find(
+            (item) =>
+              item.id === candidate.id ||
+              (candidate.filePath && item.filePath === candidate.filePath)
+          );
+          if (matchInPlaylist) {
+            target = matchInPlaylist;
+            break;
+          }
+        }
+        if (!target && isShuffleRef.current) {
+          target = pickNextShuffleTrack(prev.playlist, prev.task);
+        }
+        if (!target) {
+          target = getAdjacentTask(prev.playlist, prev.task, 1);
+        }
+        if (target) {
+          pushPlaybackHistory(prev.task);
+        }
       }
       if (!target) return prev;
       return {
@@ -1044,7 +1127,7 @@ export const App: React.FC = () => {
         skipResumePrompt: true
       };
     });
-  }, []);
+  }, [pushPlaybackHistory, pickNextShuffleTrack]);
 
   const hasActivePlayback = Boolean(playbackSession);
   useEffect(() => {
@@ -1082,15 +1165,30 @@ export const App: React.FC = () => {
     });
   };
 
-  const handlePlayMedia = (task: DownloadTask, playlist?: DownloadTask[]) => {
+  const handlePlayMedia = (task: DownloadTask, playlist?: DownloadTask[], openLyrics = false) => {
     const list = playlist && playlist.length > 0 ? playlist : [task];
     const viewMode = task.format === 'audio' && task.filePath ? 'bar' : 'modal';
-    setPlaybackSession({
-      task,
-      playlist: list,
-      viewMode,
-      skipResumePrompt: false
+    playbackForwardRef.current = [];
+    setPlaybackSession((prev) => {
+      const sameUnchangedTrack =
+        Boolean(prev) &&
+        prev!.task.filePath === task.filePath &&
+        prev!.task.totalBytes === task.totalBytes &&
+        prev!.task.createdAt === task.createdAt;
+      return {
+        task,
+        playlist: list,
+        viewMode,
+        skipResumePrompt: false,
+        streamNonce: sameUnchangedTrack ? prev!.streamNonce : Date.now()
+      };
     });
+    if (openLyrics && task.format === 'audio') {
+      if (document.pictureInPictureElement) {
+        document.exitPictureInPicture?.().catch(() => {});
+      }
+      setLyricsOpen(true);
+    }
   };
 
   const handleTrackEnded = useCallback(() => {
@@ -1117,23 +1215,37 @@ export const App: React.FC = () => {
         }
       }
       let nextTask: DownloadTask | null = null;
-      if (isShuffle && prev.playlist.length > 1) {
-        const candidates = prev.playlist.filter((_, idx) => idx !== currentIdx);
-        if (candidates.length > 0) {
-          nextTask = candidates[Math.floor(Math.random() * candidates.length)];
+      while (playbackForwardRef.current.length > 0) {
+        const candidate = playbackForwardRef.current.pop()!;
+        const isSameAsCurrent =
+          candidate.id === prev.task.id ||
+          (prev.task.filePath && candidate.filePath === prev.task.filePath);
+        if (isSameAsCurrent) continue;
+        const matchInPlaylist = prev.playlist.find(
+          (item) =>
+            item.id === candidate.id ||
+            (candidate.filePath && item.filePath === candidate.filePath)
+        );
+        if (matchInPlaylist) {
+          nextTask = matchInPlaylist;
+          break;
         }
+      }
+      if (!nextTask && isShuffle && prev.playlist.length > 1) {
+        nextTask = pickNextShuffleTrack(prev.playlist, prev.task);
       }
       if (!nextTask) {
         nextTask = getAdjacentTask(prev.playlist, prev.task, 1);
       }
       if (!nextTask) return prev;
+      pushPlaybackHistory(prev.task);
       return {
         ...prev,
         task: nextTask,
         skipResumePrompt: true
       };
     });
-  }, [repeatMode, isShuffle]);
+  }, [repeatMode, isShuffle, pushPlaybackHistory, pickNextShuffleTrack]);
 
   const [, setQueueTick] = useState(0);
   useEffect(() => {
@@ -1372,17 +1484,21 @@ export const App: React.FC = () => {
               setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
             }
             onSelectTask={(nextTask) =>
-              setPlaybackSession((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      task: nextTask,
-                      skipResumePrompt: false
-                    }
-                  : null
-              )
+              setPlaybackSession((prev) => {
+                if (!prev) return null;
+                playbackForwardRef.current = [];
+                pushPlaybackHistory(prev.task);
+                return {
+                  ...prev,
+                  task: nextTask,
+                  skipResumePrompt: false
+                };
+              })
             }
+            onPrevious={() => navigatePlaybackTrack(-1)}
+            onNext={() => navigatePlaybackTrack(1)}
             onMaximize={() => {
+              const wasLyricsOpen = lyricsOpen;
               if (lyricsStageRef.current && document.fullscreenElement === lyricsStageRef.current) {
                 document.exitFullscreen?.().catch(() => {});
               }
@@ -1394,8 +1510,15 @@ export const App: React.FC = () => {
                     }
                   : null
               );
+              if (wasLyricsOpen) {
+                requestAnimationFrame(() => {
+                  mediaEnterFullscreenRef.current?.();
+                });
+              }
             }}
             onClose={() => {
+              playbackHistoryRef.current = [];
+              playbackForwardRef.current = [];
               setResumeBridge(null);
               setPlaybackSession(null);
             }}
@@ -1421,20 +1544,23 @@ export const App: React.FC = () => {
             playlist={playbackSession.playlist}
             isMinimizedToBar={playbackSession.viewMode === 'bar'}
             initialShowLyrics={lyricsOpen}
+            streamNonce={playbackSession.streamNonce}
             sharedVideoRef={sharedVideoRef}
+            enterFullscreenRef={mediaEnterFullscreenRef}
             skipResumePrompt={playbackSession.skipResumePrompt}
             resumePlayback={settings.resumePlayback ?? 'non-music'}
             onResumePromptChange={setResumeBridge}
             onSelectTask={(nextTask) =>
-              setPlaybackSession((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      task: nextTask,
-                      skipResumePrompt: false
-                    }
-                  : null
-              )
+              setPlaybackSession((prev) => {
+                if (!prev) return null;
+                playbackForwardRef.current = [];
+                pushPlaybackHistory(prev.task);
+                return {
+                  ...prev,
+                  task: nextTask,
+                  skipResumePrompt: false
+                };
+              })
             }
             onPrevious={() => navigatePlaybackTrack(-1)}
             onNext={() => navigatePlaybackTrack(1)}
@@ -1450,6 +1576,8 @@ export const App: React.FC = () => {
               )
             }
             onCloseCompletely={() => {
+              playbackHistoryRef.current = [];
+              playbackForwardRef.current = [];
               setResumeBridge(null);
               setPlaybackSession(null);
             }}

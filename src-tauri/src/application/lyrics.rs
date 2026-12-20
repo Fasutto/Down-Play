@@ -1263,6 +1263,89 @@ fn decode_id3_text_frame(payload: &[u8]) -> Option<String> {
 }
 
 /// Fast pure-Rust ID3v2 (`TPE1`/`TPE2`) artist reader for `.mp3` files.
+/// Fast pure-Rust check for embedded ID3v2 lyrics frames (`USLT`, `SYLT`, or `TXXX` lyrics) in `.mp3` files.
+pub fn has_embedded_mp3_lyrics(path: &Path) -> bool {
+    use std::io::Read;
+
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !ext.eq_ignore_ascii_case("mp3") {
+        return false;
+    }
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 10];
+    if file.read_exact(&mut header).is_err() || &header[0..3] != b"ID3" {
+        return false;
+    }
+    let ver = header[3];
+    if ver != 3 && ver != 4 {
+        return false;
+    }
+    let flags = header[5];
+    let tag_size = (((header[6] & 0x7f) as usize) << 21)
+        | (((header[7] & 0x7f) as usize) << 14)
+        | (((header[8] & 0x7f) as usize) << 7)
+        | ((header[9] & 0x7f) as usize);
+    if tag_size == 0 {
+        return false;
+    }
+
+    let read_len = tag_size.min(512 * 1024);
+    let mut buf = vec![0u8; read_len];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    buf.truncate(n);
+
+    let mut pos = 0usize;
+    if (flags & 0x40) != 0 && buf.len() >= 4 {
+        let ext_size = if ver == 4 {
+            (((buf[0] & 0x7f) as usize) << 21)
+                | (((buf[1] & 0x7f) as usize) << 14)
+                | (((buf[2] & 0x7f) as usize) << 7)
+                | ((buf[3] & 0x7f) as usize)
+        } else {
+            u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 4
+        };
+        pos = ext_size.min(buf.len());
+    }
+
+    while pos + 10 <= buf.len() {
+        let frame_id = &buf[pos..pos + 4];
+        if frame_id[0] == 0 {
+            break;
+        }
+        let frame_size = if ver == 4 {
+            (((buf[pos + 4] & 0x7f) as usize) << 21)
+                | (((buf[pos + 5] & 0x7f) as usize) << 14)
+                | (((buf[pos + 6] & 0x7f) as usize) << 7)
+                | ((buf[pos + 7] & 0x7f) as usize)
+        } else {
+            u32::from_be_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize
+        };
+        pos += 10;
+        if frame_size == 0 || pos + frame_size > buf.len() {
+            break;
+        }
+        if (frame_id == b"USLT" || frame_id == b"SYLT") && frame_size > 6 {
+            return true;
+        }
+        if frame_id == b"TXXX" && frame_size > 8 {
+            let payload = &buf[pos..pos + frame_size];
+            let lower = String::from_utf8_lossy(payload).to_ascii_lowercase();
+            if lower.contains("lyrics") {
+                return true;
+            }
+        }
+        pos += frame_size;
+    }
+    false
+}
+
 pub fn read_mp3_id3_artist(path: &Path) -> Option<String> {
     use std::io::Read;
 
@@ -1477,8 +1560,8 @@ pub async fn translate_lyrics_lines(
             Ok(resp) => {
                 last_err = format!("Translation service returned HTTP {}", resp.status());
             }
-            Err(e) => {
-                last_err = format!("Translation request failed: {e}");
+            Err(_) => {
+                last_err = "ERR_NO_INTERNET".to_string();
             }
         }
 
@@ -1504,8 +1587,8 @@ pub async fn translate_lyrics_lines(
                 Ok(resp) => {
                     last_err = format!("Translation service returned HTTP {}", resp.status());
                 }
-                Err(e) => {
-                    last_err = format!("Translation request failed: {e}");
+                Err(_) => {
+                    last_err = "ERR_NO_INTERNET".to_string();
                 }
             }
         }
@@ -1769,5 +1852,31 @@ mod tests {
             parse_clients5_translate_response(&clients5_sample).as_deref(),
             Some("Hola mundo\nSegunda línea")
         );
+    }
+
+    #[test]
+    fn has_embedded_mp3_lyrics_detects_uslt_frame() {
+        let path = std::env::temp_dir().join(format!("downplay_uslt_{}.mp3", std::process::id()));
+        // Minimal ID3v2.3 header with a USLT frame ("eng\0[00:01.00] Hi")
+        let payload = b"\x00eng\x00[00:01.00] Hi";
+        let frame_size = (payload.len() as u32).to_be_bytes();
+        let tag_size = (10 + payload.len()) as u32;
+        let syncsafe = [
+            ((tag_size >> 21) & 0x7f) as u8,
+            ((tag_size >> 14) & 0x7f) as u8,
+            ((tag_size >> 7) & 0x7f) as u8,
+            (tag_size & 0x7f) as u8,
+        ];
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"ID3\x03\x00\x00");
+        bytes.extend_from_slice(&syncsafe);
+        bytes.extend_from_slice(b"USLT");
+        bytes.extend_from_slice(&frame_size);
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(payload);
+        std::fs::write(&path, &bytes).unwrap();
+
+        assert!(has_embedded_mp3_lyrics(&path));
+        let _ = std::fs::remove_file(&path);
     }
 }

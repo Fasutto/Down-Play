@@ -1768,9 +1768,11 @@ export function ytDownloaderApiPlugin(): Plugin {
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ lines: result }));
           } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : '';
+            const isNetErr = /fetch failed|enotfound|econnrefused|network|etimedout/i.test(msg);
             res.statusCode = 502;
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Translation failed' }));
+            res.end(JSON.stringify({ error: isNetErr ? 'ERR_NO_INTERNET' : (msg || 'Translation failed') }));
           }
         });
       });
@@ -2962,7 +2964,20 @@ export function ytDownloaderApiPlugin(): Plugin {
               destPath = path.join(targetFolder, `${stem} (${counter})${ext}`);
               counter++;
             }
+            const removeOrderEntry = (fp: string) => {
+              try {
+                const manifest = path.join(path.dirname(fp), '.downplay-order.json');
+                if (!fs.existsSync(manifest)) return;
+                const map = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+                const key = path.basename(fp).toLowerCase();
+                if (map && typeof map === 'object' && key in map) {
+                  delete map[key];
+                  fs.writeFileSync(manifest, JSON.stringify(map, null, 2) + '\n', 'utf8');
+                }
+              } catch {}
+            };
             fs.renameSync(filePath, destPath);
+            removeOrderEntry(filePath);
             for (const sideExt of ['.lrc', '.jpg', '.jpeg', '.png', '.webp']) {
               const sideSrc = path.join(path.dirname(filePath), `${stem}${sideExt}`);
               if (fs.existsSync(sideSrc) && fs.statSync(sideSrc).isFile()) {

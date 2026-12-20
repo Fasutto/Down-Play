@@ -2,7 +2,7 @@ use app_lib::application::downloader::{
     META_PRINT_TEMPLATE, PROGRESS_TEMPLATE, ParsedTrackMeta, build_format_filter, build_format_sort,
     enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
     is_temp_media_file, load_playlist_order_map, parse_metadata, parse_progress_line,
-    parse_track_meta_line, record_playlist_order_entry, sanitize_filename,
+    parse_track_meta_line, record_playlist_order_entry, remove_playlist_order_entry, sanitize_filename,
     append_cookie_args, append_js_runtime_args, strip_cookies_args, test_cookies_with_binary,
     validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
     validate_sponsorblock_mode, validate_subtitle_lang,
@@ -810,6 +810,7 @@ fn scan_server_dir(
             "createdAt": created_at,
             "folderName": folder_name,
             "playlistIndex": playlist_index,
+            "hasLyrics": if is_video { serde_json::Value::Null } else { serde_json::Value::Bool(path.with_extension("lrc").is_file()) },
         }));
     }
 }
@@ -864,8 +865,9 @@ async fn move_file_endpoint(Json(req): Json<MoveFileRequest>) -> impl IntoRespon
         return (StatusCode::FORBIDDEN, "Destination outside allowed media directories").into_response();
     };
     let res = tokio::task::spawn_blocking(move || {
-        move_media_file_to_dir(&src_canonical, &dest_canonical)
-            .map(|p| p.to_string_lossy().to_string())
+        let moved = move_media_file_to_dir(&src_canonical, &dest_canonical)?;
+        remove_playlist_order_entry(&src_canonical);
+        Ok::<String, String>(moved.to_string_lossy().to_string())
     })
     .await;
     match res {
@@ -892,7 +894,9 @@ async fn delete_file_endpoint(Json(req): Json<DeleteFileRequest>) -> impl IntoRe
         if lrc.is_file() {
             to_trash.push(lrc);
         }
-        trash::delete_all(&to_trash).map_err(|e| format!("Recycle failed: {e}"))
+        trash::delete_all(&to_trash).map_err(|e| format!("Recycle failed: {e}"))?;
+        remove_playlist_order_entry(&canonical);
+        Ok::<(), String>(())
     })
     .await;
     match res {

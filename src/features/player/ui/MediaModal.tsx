@@ -15,7 +15,9 @@ interface MediaModalProps {
   playlist?: DownloadTask[];
   isMinimizedToBar?: boolean;
   initialShowLyrics?: boolean;
+  streamNonce?: number;
   sharedVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
+  enterFullscreenRef?: React.MutableRefObject<(() => void) | null>;
   skipResumePrompt?: boolean;
   resumePlayback?: ResumePlaybackMode;
   onResumePromptChange?: (bridge: ResumePromptBridge) => void;
@@ -34,7 +36,9 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   playlist = [],
   isMinimizedToBar = false,
   initialShowLyrics = false,
+  streamNonce,
   sharedVideoRef,
+  enterFullscreenRef,
   skipResumePrompt = false,
   resumePlayback = 'non-music',
   onResumePromptChange,
@@ -246,7 +250,10 @@ export const MediaModal: React.FC<MediaModalProps> = ({
           <div className="relative w-full aspect-video max-h-[calc(92vh-7rem)] bg-black flex items-center justify-center overflow-hidden">
             {task.filePath ? (
               <CustomVideoPlayer
-                src={PlatformService.getStreamUrl(task.filePath)}
+                src={PlatformService.getStreamUrl(
+                  task.filePath,
+                  streamNonce ?? `${task.totalBytes ?? 0}_${task.createdAt ?? 0}`
+                )}
                 filePath={task.filePath}
                 title={task.title}
                 channel={task.channel}
@@ -256,6 +263,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 initialShowLyrics={initialShowLyrics}
                 isMinimized={isMinimizedToBar}
                 externalVideoRef={sharedVideoRef}
+                enterFullscreenRef={enterFullscreenRef}
                 skipResumePrompt={skipResumePrompt}
                 snapshotGetterRef={snapshotGetterRef}
                 onResumePromptChange={onResumePromptChange}

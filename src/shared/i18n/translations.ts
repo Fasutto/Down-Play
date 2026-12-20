@@ -193,6 +193,12 @@ export interface TranslationSchema {
     selectModeCancel: string;
     moveFolderBtn: string;
     moveFolderRoot: string;
+    missingLyricsBadge: string;
+    downloadAllLyricsBtn: (count: number) => string;
+    downloadingLyricsProgress: (done: number, total: number) => string;
+    lyricsBatchTitle: string;
+    lyricsBatchSummary: (found: number, missing: number) => string;
+    lyricsBatchAllFound: (found: number) => string;
     selectAllBtn: string;
     selectNoneBtn: string;
     selectCountLabel: (count: number) => string;
@@ -274,6 +280,8 @@ export interface TranslationSchema {
     lyricsTranslateDual: string;
     lyricsTranslateOnly: string;
     lyricsTranslating: string;
+    lyricsTranslateOffline: string;
+    lyricsImportLrcBtn: string;
     lyricsSearchPlaceholder: string;
     lyricsSearchBtn: string;
     lyricsSearchEmpty: string;
@@ -639,6 +647,13 @@ export const translations: Record<Language, TranslationSchema> = {
       selectModeCancel: 'Cancelar',
       moveFolderBtn: 'Mover a carpeta',
       moveFolderRoot: 'Carpeta principal',
+      missingLyricsBadge: 'Sin letra',
+      downloadAllLyricsBtn: (count: number) => `Descargar letras (${count})`,
+      downloadingLyricsProgress: (done: number, total: number) => `Letras ${done}/${total}...`,
+      lyricsBatchTitle: 'Resultado de descarga de letras',
+      lyricsBatchSummary: (found: number, missing: number) =>
+        `${found} descargadas • ${missing} sin encontrar`,
+      lyricsBatchAllFound: (found: number) => `¡Listo! Se descargaron ${found} letras.`,
       selectAllBtn: 'Seleccionar todo',
       selectNoneBtn: 'Deseleccionar',
       selectCountLabel: (count: number) => `${count} seleccionados`,
@@ -721,6 +736,8 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsTranslateDual: 'Ambos',
       lyricsTranslateOnly: 'Traducida',
       lyricsTranslating: 'Traduciendo...',
+      lyricsTranslateOffline: 'Sin conexión a internet para traducir.',
+      lyricsImportLrcBtn: 'Importar .lrc',
       lyricsSearchPlaceholder: 'Título o artista...',
       lyricsSearchBtn: 'Buscar',
       lyricsSearchEmpty: 'No se encontraron letras sincronizadas.',
@@ -1119,6 +1136,13 @@ export const translations: Record<Language, TranslationSchema> = {
       selectModeCancel: 'Cancel',
       moveFolderBtn: 'Move to folder',
       moveFolderRoot: 'Main folder',
+      missingLyricsBadge: 'No lyrics',
+      downloadAllLyricsBtn: (count: number) => `Download lyrics (${count})`,
+      downloadingLyricsProgress: (done: number, total: number) => `Lyrics ${done}/${total}...`,
+      lyricsBatchTitle: 'Lyrics download results',
+      lyricsBatchSummary: (found: number, missing: number) =>
+        `${found} downloaded • ${missing} not found`,
+      lyricsBatchAllFound: (found: number) => `Done! Downloaded ${found} lyrics.`,
       selectAllBtn: 'Select all',
       selectNoneBtn: 'Deselect all',
       selectCountLabel: (count: number) => `${count} selected`,
@@ -1201,6 +1225,8 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsTranslateDual: 'Dual',
       lyricsTranslateOnly: 'Translated',
       lyricsTranslating: 'Translating...',
+      lyricsTranslateOffline: 'No internet connection to translate.',
+      lyricsImportLrcBtn: 'Import .lrc',
       lyricsSearchPlaceholder: 'Track title or artist...',
       lyricsSearchBtn: 'Search',
       lyricsSearchEmpty: 'No synced lyrics found.',

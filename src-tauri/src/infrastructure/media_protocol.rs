@@ -273,6 +273,7 @@ fn cors_builder(status: StatusCode, allowed_origin: &'static str) -> tauri::http
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allowed_origin)
         .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
         .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type")
+        .header(header::CACHE_CONTROL, "no-store")
         .header(header::VARY, "Origin")
 }
 

@@ -60,6 +60,7 @@ pub struct LibraryScanItem {
     pub folder_name: Option<String>,
     pub artist: Option<String>,
     pub playlist_index: Option<u32>,
+    pub has_lyrics: Option<bool>,
 }
 
 #[tauri::command]
@@ -139,6 +140,7 @@ fn collect_media_from_dir(
     thumb_jobs: &mut Vec<PendingThumbJob>,
     recurse_subdirs: bool,
     subfolder_name: Option<&str>,
+    lyrics_cache_dir: Option<&Path>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -146,6 +148,7 @@ fn collect_media_from_dir(
 
     let mut image_stems: std::collections::HashMap<String, (u8, PathBuf)> =
         std::collections::HashMap::new();
+    let mut lrc_stems: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut media_entries: Vec<(PathBuf, std::fs::DirEntry, bool, String)> = Vec::new();
 
     for entry in entries.flatten() {
@@ -168,6 +171,7 @@ fn collect_media_from_dir(
                     thumb_jobs,
                     false,
                     child_folder.as_deref(),
+                    lyrics_cache_dir,
                 );
             }
             continue;
@@ -187,6 +191,13 @@ fn collect_media_from_dir(
             .and_then(|e| e.to_str())
             .map(|e| e.to_lowercase())
             .unwrap_or_default();
+
+        if ext_lower == "lrc" {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                lrc_stems.insert(stem.to_string());
+            }
+            continue;
+        }
 
         if let Some(rank) = match ext_lower.as_str() {
             "jpg" => Some(0u8),
@@ -252,6 +263,22 @@ fn collect_media_from_dir(
             None
         };
         let playlist_index = order_map.get(&file_name.to_lowercase()).copied();
+        let has_lyrics = if is_video {
+            None
+        } else {
+            let canonical_opt = std::fs::canonicalize(&path).ok();
+            let found = lrc_stems.contains(&clean_title)
+                || lyrics_cache_dir
+                    .and_then(|d| {
+                        canonical_opt
+                            .as_deref()
+                            .and_then(|c| lyrics::read_cached_lrc_path(d, c))
+                            .or_else(|| lyrics::read_cached_lrc_path(d, &path))
+                    })
+                    .is_some()
+                || lyrics::has_embedded_mp3_lyrics(&path);
+            Some(found)
+        };
         items.push(LibraryScanItem {
             id: format!("local_{created_at}_{item_idx}"),
             title: clean_title,
@@ -270,6 +297,7 @@ fn collect_media_from_dir(
             folder_name: subfolder_name.map(|s| s.to_string()),
             artist,
             playlist_index,
+            has_lyrics,
         });
         if needs_thumb {
             thumb_jobs.push(PendingThumbJob {
@@ -355,12 +383,18 @@ async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibrarySca
         .map(|d| d.join("thumbs"))
         .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
 
+    let lyrics_cache_dir = app
+        .path()
+        .app_cache_dir()
+        .ok()
+        .map(|d| d.join("lyrics"));
+
     let app_for_bg = app.clone();
     tokio::task::spawn_blocking(move || {
         let dir = Path::new(&dir_path);
         let mut items = Vec::new();
         let mut thumb_jobs = Vec::new();
-        collect_media_from_dir(dir, &mut items, &mut thumb_jobs, true, None);
+        collect_media_from_dir(dir, &mut items, &mut thumb_jobs, true, None, lyrics_cache_dir.as_deref());
 
         let mut missing_jobs = Vec::new();
         if let Some(cache_dir) = thumbs_cache_dir.as_deref() {
@@ -617,8 +651,9 @@ async fn move_media_file(file_path: String, target_folder: String) -> Result<Str
         return Err("La carpeta de destino está fuera de las rutas multimedia autorizadas o no existe.".to_string());
     };
     tokio::task::spawn_blocking(move || {
-        media_protocol::move_media_file_to_dir(&src_canonical, &dest_canonical)
-            .map(|p| p.to_string_lossy().to_string())
+        let moved = media_protocol::move_media_file_to_dir(&src_canonical, &dest_canonical)?;
+        downloader::remove_playlist_order_entry(&src_canonical);
+        Ok(moved.to_string_lossy().to_string())
     })
     .await
     .map_err(|e| format!("Error moviendo archivo: {e}"))?
@@ -643,7 +678,9 @@ async fn delete_media_file(file_path: String) -> Result<(), String> {
             to_trash.push(lrc);
         }
         trash::delete_all(&to_trash)
-            .map_err(|e| format!("No se pudo mover a la papelera: {e}"))
+            .map_err(|e| format!("No se pudo mover a la papelera: {e}"))?;
+        downloader::remove_playlist_order_entry(&canonical);
+        Ok(())
     })
     .await
     .map_err(|e| format!("Error eliminando archivo: {e}"))?

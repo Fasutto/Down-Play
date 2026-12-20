@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useRef, useEffect, useCallback } from 'react';
+import React, { Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -70,6 +70,7 @@ interface CustomVideoPlayerProps {
   initialShowLyrics?: boolean;
   isMinimized?: boolean;
   externalVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
+  enterFullscreenRef?: React.MutableRefObject<(() => void) | null>;
   skipResumePrompt?: boolean;
   snapshotGetterRef?: React.MutableRefObject<(() => { currentTime: number; isPlaying: boolean }) | null>;
   onResumePromptChange?: (bridge: ResumePromptBridge) => void;
@@ -99,6 +100,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   initialShowLyrics = false,
   isMinimized = false,
   externalVideoRef,
+  enterFullscreenRef,
   skipResumePrompt = false,
   snapshotGetterRef,
   onResumePromptChange,
@@ -123,11 +125,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [audioPipSrc, setAudioPipSrc] = useState<string | null>(null);
   const [showAudioLyrics, setShowAudioLyrics] = useState(initialShowLyrics);
   const prevMinimizedRef = useRef(isMinimized);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isAudio) {
       setShowAudioLyrics(false);
-    } else if (prevMinimizedRef.current && !isMinimized && initialShowLyrics && !document.pictureInPictureElement) {
-      setShowAudioLyrics(true);
+    } else if (isMinimized || prevMinimizedRef.current) {
+      setShowAudioLyrics(Boolean(initialShowLyrics && !document.pictureInPictureElement));
     }
     prevMinimizedRef.current = isMinimized;
   }, [isAudio, isMinimized, initialShowLyrics]);
@@ -755,6 +757,22 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     resetHideTimer();
   };
 
+  useEffect(() => {
+    if (!enterFullscreenRef) return;
+    enterFullscreenRef.current = () => {
+      const container = containerRef.current;
+      if (!container) return;
+      if (document.fullscreenElement !== container) {
+        container.requestFullscreen?.().catch(() => {});
+        setIsFullscreen(true);
+      }
+      resetHideTimer();
+    };
+    return () => {
+      enterFullscreenRef.current = null;
+    };
+  }, [enterFullscreenRef]);
+
   // Cambio de velocidad
   const changeSpeed = useCallback((rate: number) => {
     const video = videoRef.current;
@@ -1210,7 +1228,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       )}
 
       {/* Vista de miniatura cuando el archivo maximizado es audio */}
-      {isAudio && !hasError && (
+      {isAudio && !hasError && !showAudioLyrics && (
         <div className="w-full h-full flex items-center justify-center bg-[#0b0d14] pointer-events-none select-none overflow-hidden">
           {poster ? (
             <img
@@ -1242,6 +1260,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             embedded
             track={{ filePath, title: title || '', format: 'audio', thumbnail: poster, channel }}
             videoRef={videoRef}
+            onToggleFullscreen={toggleFullscreen}
           />
         </Suspense>
       )}

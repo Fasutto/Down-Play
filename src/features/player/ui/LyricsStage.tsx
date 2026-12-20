@@ -1,5 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, X } from 'lucide-react';
+import { Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Upload, X } from 'lucide-react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
 import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
@@ -24,6 +24,7 @@ interface LyricsStageProps {
   onPrevious?: () => void;
   onNext?: () => void;
   onClose?: () => void;
+  onToggleFullscreen?: () => void;
   className?: string;
 }
 
@@ -99,7 +100,7 @@ function shade([r, g, b]: Rgb, f: number): string {
 const formatTime = (s: number) => formatDuration(s);
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
-  ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, className = '' }, ref) => {
+  ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, onToggleFullscreen, className = '' }, ref) => {
     const { language, t } = useLanguage();
     const lyrics = useSyncedLyrics({ task: track, videoRef, enabled: true });
     const localRef = useRef<HTMLDivElement | null>(null);
@@ -117,7 +118,28 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
     const [searchError, setSearchError] = useState<string | null>(null);
     const [searchResults, setSearchResults] = useState<LyricsSearchCandidate[] | null>(null);
     const [applyingCandidateId, setApplyingCandidateId] = useState<number | null>(null);
+    const [importingLrc, setImportingLrc] = useState(false);
+    const lrcFileInputRef = useRef<HTMLInputElement | null>(null);
     const [translateOpen, setTranslateOpen] = useState(false);
+    const translatePopoverRef = useRef<HTMLDivElement | null>(null);
+    const translateBtnRef = useRef<HTMLButtonElement | null>(null);
+
+    useEffect(() => {
+      if (!translateOpen) return;
+      const onPointerDown = (e: MouseEvent) => {
+        const target = e.target as Node | null;
+        if (!target) return;
+        if (
+          translatePopoverRef.current?.contains(target) ||
+          translateBtnRef.current?.contains(target)
+        ) {
+          return;
+        }
+        setTranslateOpen(false);
+      };
+      document.addEventListener('mousedown', onPointerDown);
+      return () => document.removeEventListener('mousedown', onPointerDown);
+    }, [translateOpen]);
     const [translateMode, setTranslateMode] = useState<LyricsTranslateMode>(loadTranslateMode);
     const [translateLang, setTranslateLang] = useState<string>(() => {
       try {
@@ -177,7 +199,11 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          setTranslateError(err instanceof Error ? err.message : String(err));
+          const raw = err instanceof Error ? err.message : String(err);
+          const isOffline =
+            raw.includes('ERR_NO_INTERNET') ||
+            /error sending request|failed to fetch|network|enotfound|timed out/i.test(raw);
+          setTranslateError(isOffline ? t.player.lyricsTranslateOffline : raw);
         })
         .finally(() => {
           if (!cancelled) setTranslating(false);
@@ -452,6 +478,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
               key={`${line.time}_${idx}`}
               ref={isActive ? activeLineRef : null}
               type="button"
+              data-lyrics-line
               onClick={(e) => {
                 e.stopPropagation();
                 userScrollUntilRef.current = 0;
@@ -496,11 +523,47 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       else el.pause();
     };
 
+    const handleImportLrcFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || importingLrc) return;
+      setImportingLrc(true);
+      setSearchError(null);
+      try {
+        const text = await file.text();
+        if (!text.trim()) {
+          setSearchError('Empty .lrc file.');
+          return;
+        }
+        const ok = await lyrics.applyManualLyrics(text);
+        if (ok) {
+          setSearchOpen(false);
+        }
+      } catch (err: unknown) {
+        setSearchError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setImportingLrc(false);
+      }
+    };
+
+    const handleBackgroundDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, textarea, a, [data-lyrics-line], .lyrics-popover')) {
+        return;
+      }
+      if (onToggleFullscreen) {
+        onToggleFullscreen();
+      } else {
+        toggleFullscreen();
+      }
+    };
+
     return (
       <div
         ref={setRefs}
         onClick={(e) => e.stopPropagation()}
-        className={`dark-surface absolute inset-0 z-20 flex overflow-hidden text-white select-none animate-fade-in ${className}`}
+        onDoubleClick={handleBackgroundDoubleClick}
+        className={`dark-surface absolute inset-0 z-20 flex overflow-hidden text-white select-none ${embedded ? '' : 'animate-fade-in'} ${className}`}
         style={{
           background: `radial-gradient(120% 120% at 75% 30%, ${shade(rgb, 0.85)} 0%, ${shade(rgb, 0.55)} 45%, ${shade(rgb, 0.25)} 100%)`,
           transition: 'background 0.6s ease'
@@ -556,6 +619,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
           </div>
 
           <button
+            ref={translateBtnRef}
             type="button"
             onClick={() => {
               setTranslateOpen((prev) => !prev);
@@ -615,6 +679,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         {/* Lyrics translation popover */}
         {translateOpen && (
           <div
+            ref={translatePopoverRef}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             className={`lyrics-popover absolute ${embedded ? 'top-[5.5rem] right-3' : 'top-14 right-3'} z-40 w-[min(19rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
@@ -707,6 +772,23 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                 className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-xs font-semibold transition-colors flex-shrink-0"
               >
                 {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t.player.lyricsSearchBtn}
+              </button>
+              <input
+                ref={lrcFileInputRef}
+                type="file"
+                accept=".lrc,.txt"
+                onChange={(e) => void handleImportLrcFile(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={importingLrc}
+                onClick={() => lrcFileInputRef.current?.click()}
+                title={t.player.lyricsImportLrcBtn}
+                className="lyrics-popover-subtle px-2 py-1.5 rounded-lg disabled:opacity-40 text-xs font-medium flex items-center gap-1 flex-shrink-0 transition-colors"
+              >
+                {importingLrc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                <span>.lrc</span>
               </button>
             </form>
 

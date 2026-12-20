@@ -41,6 +41,8 @@ interface AudioPlayerBarProps {
   repeatMode: RepeatMode;
   onCycleRepeat: () => void;
   onSelectTask?: (task: DownloadTask) => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
   onMaximize: () => void;
   onClose: () => void;
   onOpenLocation: (filePath?: string) => void;
@@ -60,6 +62,8 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   repeatMode,
   onCycleRepeat,
   onSelectTask,
+  onPrevious,
+  onNext,
   onMaximize,
   onClose,
   onOpenLocation,
@@ -97,7 +101,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const currentIndex = playlist.findIndex(
     (item) => item.id === task.id || (task.filePath && item.filePath === task.filePath)
   );
-  const hasMultiple = playlist.length > 1 && Boolean(onSelectTask);
+  const hasMultiple = playlist.length > 1 && Boolean(onSelectTask || onNext || onPrevious);
 
   // Sync directly with the single persistent <video> element (0ms audio interruption)
   useEffect(() => {
@@ -225,19 +229,29 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
       setCurrentTime(0);
       return;
     }
-    if (!hasMultiple || !onSelectTask) {
+    if (!hasMultiple) {
       if (el) {
         el.currentTime = 0;
         setCurrentTime(0);
       }
       return;
     }
+    if (onPrevious) {
+      onPrevious();
+      return;
+    }
+    if (!onSelectTask) return;
     const prevTask = getAdjacentTask(playlist, task, -1);
     if (prevTask) onSelectTask(prevTask);
-  }, [videoRef, hasMultiple, onSelectTask, playlist, task]);
+  }, [videoRef, hasMultiple, onPrevious, onSelectTask, playlist, task]);
 
   const handleNext = useCallback(() => {
-    if (!hasMultiple || !onSelectTask) return;
+    if (!hasMultiple) return;
+    if (onNext) {
+      onNext();
+      return;
+    }
+    if (!onSelectTask) return;
     if (isShuffle && playlist.length > 1) {
       const candidates = playlist.filter((_, idx) => idx !== currentIndex);
       if (candidates.length > 0) {
@@ -248,7 +262,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
     }
     const nextTask = getAdjacentTask(playlist, task, 1);
     if (nextTask) onSelectTask(nextTask);
-  }, [hasMultiple, onSelectTask, isShuffle, playlist, currentIndex, task]);
+  }, [hasMultiple, onNext, onSelectTask, isShuffle, playlist, currentIndex, task]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -324,15 +338,29 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const volumePercent = Math.round((isMuted ? 0 : volume) * 100);
 
   return (
-    <div className="relative z-30 flex-shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-primary)] px-3 sm:px-5 py-2.5 shadow-2xl select-none">
+    <div
+      onClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, input, a, [data-bar-interactive]')) return;
+        if (lyricsOpen && onToggleLyrics) {
+          onToggleLyrics();
+        } else {
+          onMaximize();
+        }
+      }}
+      className="relative z-30 flex-shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-primary)] px-3 sm:px-5 py-2.5 shadow-2xl select-none cursor-pointer"
+    >
       {/* Resume prompt pill docked cleanly above the bar */}
       {resumePromptTime !== null && resumeBridge && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 z-40 px-4 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex items-center gap-3 animate-slide-up">
+        <div
+          data-bar-interactive
+          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 z-40 px-4 py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex items-center gap-3 animate-slide-up cursor-default"
+        >
           <RotateCcw className="w-4 h-4 text-rose-400 flex-shrink-0" />
           <span className="text-xs font-semibold whitespace-nowrap">
             {t.player.resumePromptQuestion(formatResumeTime(resumePromptTime))}
           </span>
-          <div className="flex items-center gap-1.5">
+          <div data-bar-interactive className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={resumeBridge.onContinue}
@@ -479,6 +507,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             </span>
             <div
               ref={timelineRef}
+              data-bar-interactive
               onMouseDown={handleTimelineMouseDown}
               className="flex-1 h-3 flex items-center cursor-pointer group/seek"
             >
@@ -525,7 +554,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             </button>
           )}
 
-          <div className="flex items-center gap-1.5">
+          <div data-bar-interactive className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={toggleMute}

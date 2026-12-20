@@ -10,6 +10,9 @@ import {
   RotateCw,
   Film,
   Music,
+  Mic2,
+  MicOff,
+  Loader2,
   Plus,
   ArrowLeft,
   Layers,
@@ -51,10 +54,46 @@ import {
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { STORAGE_KEYS } from '../../../shared/constants/storageKeys';
 import { PlaylistOrderModal } from './PlaylistOrderModal';
+import { LyricsBatchResultModal } from './LyricsBatchResultModal';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
+const LYRICS_BATCH_CACHE_KEY = 'downplay_lyrics_batch_cache_v1';
+
+interface PersistedLyricsBatchEntry {
+  audioSignature: string;
+  foundCount: number;
+  notFoundKeys: string[];
+}
+
+function loadLyricsBatchCache(): Record<string, PersistedLyricsBatchEntry> {
+  try {
+    const raw = localStorage.getItem(LYRICS_BATCH_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLyricsBatchCache(cache: Record<string, PersistedLyricsBatchEntry>): void {
+  try {
+    localStorage.setItem(LYRICS_BATCH_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function computeAudioSignature(list: DownloadTask[]): string {
+  return list
+    .filter((it) => it.format === 'audio' && it.filePath)
+    .map((it) => normalizeMediaPathKey(it.filePath!))
+    .sort()
+    .join('|');
+}
+
 const SINGLE_GROUP_KEY = '__single__';
 
 type LibraryGroupMode = 'flatten' | 'playlist' | 'custom';
@@ -63,7 +102,7 @@ interface LibraryViewProps {
   completedTasks: DownloadTask[];
   downloadPath: string;
   onOpenLocation: (filePath?: string) => void;
-  onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
+  onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[], openLyrics?: boolean) => void;
   onGoToAnalyzer?: () => void;
   onUpdatePath?: (newPath: string) => void;
   selectedPlaylistFolder?: string | null;
@@ -185,6 +224,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isMovingFiles, setIsMovingFiles] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const [lyricsBatchProgress, setLyricsBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [lyricsBatchCache, setLyricsBatchCache] = useState<Record<string, PersistedLyricsBatchEntry>>(
+    loadLyricsBatchCache
+  );
+  const [lyricsBatchResult, setLyricsBatchResult] = useState<{
+    scopeKey: string;
+    foundCount: number;
+    notFoundItems: DownloadTask[];
+  } | null>(null);
+  const [lyricsBatchModalOpen, setLyricsBatchModalOpen] = useState(false);
+  const lyricsBatchCancelRef = useRef(false);
   const gridNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevGridRectsRef = useRef<Map<string, DOMRect>>(new Map());
   const shouldFlipGridRef = useRef(false);
@@ -198,6 +248,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [isScanning, setIsScanning] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [topBarHidden, setTopBarHidden] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const scrollEl = rootRef.current?.closest('main') as HTMLElement | null;
+    if (!scrollEl) return;
+    let lastTop = scrollEl.scrollTop;
+    const onScroll = () => {
+      const curr = scrollEl.scrollTop;
+      const delta = curr - lastTop;
+      setIsScrolled(curr > 16);
+      if (curr <= 80) {
+        setTopBarHidden(false);
+      } else if (delta > 12) {
+        setTopBarHidden(true);
+      } else if (delta < -6) {
+        setTopBarHidden(false);
+      }
+      lastTop = curr;
+    };
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => scrollEl.removeEventListener('scroll', onScroll);
+  }, []);
 
   const handleSetGroupMode = (mode: LibraryGroupMode) => {
     setGroupMode(mode);
@@ -740,6 +814,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         quality: 'best',
         folderName: f.folderName || sessionFolderMap.get(key) || undefined,
         playlistIndex: f.playlistIndex ?? sessionPlaylistIndexMap.get(key) ?? undefined,
+        hasLyrics: f.hasLyrics ?? undefined,
         status: 'completed',
         progress: 100,
         filePath: f.filePath,
@@ -749,6 +824,79 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       };
     });
   }, [localFiles, completedTasks]);
+
+  const handleDownloadAllMissingLyrics = async (scopeKey: string, scopeItems: DownloadTask[]) => {
+    if (lyricsBatchProgress) {
+      lyricsBatchCancelRef.current = true;
+      return;
+    }
+    const targets = scopeItems.filter(
+      (it) => it.format === 'audio' && it.filePath && it.hasLyrics === false
+    );
+    if (targets.length === 0) return;
+
+    lyricsBatchCancelRef.current = false;
+    setLyricsBatchResult(null);
+    setLyricsBatchProgress({ done: 0, total: targets.length });
+    let done = 0;
+    let foundCount = 0;
+    const notFoundItems: DownloadTask[] = [];
+
+    try {
+      for (const item of targets) {
+        if (lyricsBatchCancelRef.current) break;
+        if (!item.filePath) continue;
+        let found = false;
+        try {
+          const lrc = await PlatformService.fetchLyricsForFile(
+            item.filePath,
+            item.title,
+            item.channel,
+            item.duration
+          );
+          if (lrc && lrc.trim().length > 0) {
+            found = true;
+            foundCount += 1;
+            const targetKey = normalizeMediaPathKey(item.filePath);
+            setLocalFiles((prev) =>
+              prev.map((f) =>
+                f.filePath && normalizeMediaPathKey(f.filePath) === targetKey
+                  ? { ...f, hasLyrics: true }
+                  : f
+              )
+            );
+          }
+        } catch {
+          // ignore individual failure and continue batch
+        }
+        if (!found) {
+          notFoundItems.push(item);
+        }
+        done += 1;
+        setLyricsBatchProgress({ done, total: targets.length });
+      }
+    } finally {
+      const wasCancelled = lyricsBatchCancelRef.current;
+      lyricsBatchCancelRef.current = false;
+      setLyricsBatchProgress(null);
+      if (!wasCancelled || foundCount > 0 || notFoundItems.length > 0) {
+        const audioSignature = computeAudioSignature(scopeItems);
+        const notFoundKeys = notFoundItems
+          .map((it) => (it.filePath ? normalizeMediaPathKey(it.filePath) : ''))
+          .filter(Boolean);
+        setLyricsBatchCache((prev) => {
+          const next = {
+            ...prev,
+            [scopeKey]: { audioSignature, foundCount, notFoundKeys }
+          };
+          saveLyricsBatchCache(next);
+          return next;
+        });
+        setLyricsBatchResult({ scopeKey, foundCount, notFoundItems });
+        setLyricsBatchModalOpen(true);
+      }
+    }
+  };
 
   const handleSetSortMode = (mode: LibrarySortMode) => {
     setSortMode(mode);
@@ -1215,9 +1363,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     text={item.title}
                     className="text-xs font-semibold line-clamp-2 leading-snug"
                   />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
-                    {item.totalSize ? ` • ${item.totalSize}` : ''}
+                  <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      {item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo}
+                      {item.totalSize ? ` • ${item.totalSize}` : ''}
+                    </span>
+                    {item.format === 'audio' && item.hasLyrics === false && (
+                      <span
+                        title={t.library.missingLyricsBadge}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-[10px] text-slate-400"
+                      >
+                        <MicOff className="w-2.5 h-2.5" />
+                        <span>{t.library.missingLyricsBadge}</span>
+                      </span>
+                    )}
                   </p>
                 </div>
 
@@ -1365,6 +1524,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {item.folderName}
                     </span>
                   )}
+                  {item.format === 'audio' && item.hasLyrics === false && (
+                    <span
+                      title={t.library.missingLyricsBadge}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-[10px] text-slate-400"
+                    >
+                      <MicOff className="w-2.5 h-2.5" />
+                      <span>{t.library.missingLyricsBadge}</span>
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -1429,10 +1597,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
   };
 
+  const hideTopBar = topBarHidden && !sortMenuOpen;
+
   return (
-    <div className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
+    <div ref={rootRef} className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Barra superior */}
-      <div className="ws-panel p-3 flex flex-col gap-3">
+      <div
+        className={`ws-panel p-3 flex flex-col gap-3 sticky top-0 z-20 transition-all duration-300 ease-out will-change-transform ${
+          hideTopBar
+            ? '-translate-y-[120%] opacity-0 pointer-events-none'
+            : `translate-y-0 opacity-100 ${isScrolled ? 'shadow-xl' : ''}`
+        }`}
+      >
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1661,15 +1837,80 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={activeCustomPlaylist.tracks.length === 0}
-                onClick={() => onPlayMedia(activeCustomPlaylist.tracks[0], activeCustomPlaylist.tracks)}
-                className="px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>{t.library.playPlaylist}</span>
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {(() => {
+                  const scopeKey = `custom:${activeCustomPlaylist.id}`;
+                  const audioSig = computeAudioSignature(activeCustomPlaylist.tracks);
+                  const cachedEntry = lyricsBatchCache[scopeKey];
+                  const validCached =
+                    cachedEntry && cachedEntry.audioSignature === audioSig ? cachedEntry : null;
+                  const cachedMissingItems = validCached
+                    ? activeCustomPlaylist.tracks.filter(
+                        (it) =>
+                          it.format === 'audio' &&
+                          it.filePath &&
+                          it.hasLyrics === false &&
+                          validCached.notFoundKeys.includes(normalizeMediaPathKey(it.filePath))
+                      )
+                    : [];
+                  if (!lyricsBatchProgress && cachedMissingItems.length > 0) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLyricsBatchResult({
+                            scopeKey,
+                            foundCount: validCached!.foundCount,
+                            notFoundItems: cachedMissingItems
+                          });
+                          setLyricsBatchModalOpen(true);
+                        }}
+                        className="px-3 py-1.5 rounded-lg border bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                      >
+                        <MicOff className="w-3.5 h-3.5 text-amber-500" />
+                        <span>
+                          {t.library.missingLyricsBadge} ({cachedMissingItems.length})
+                        </span>
+                      </button>
+                    );
+                  }
+                  const missingInCustom = activeCustomPlaylist.tracks.filter(
+                    (it) => it.format === 'audio' && it.filePath && it.hasLyrics === false
+                  );
+                  if (missingInCustom.length === 0 && !lyricsBatchProgress) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadAllMissingLyrics(scopeKey, activeCustomPlaylist.tracks)}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                        lyricsBatchProgress
+                          ? 'bg-rose-500/20 border-rose-500/40 text-rose-200'
+                          : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-slate-300'
+                      }`}
+                    >
+                      {lyricsBatchProgress ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Mic2 className="w-3.5 h-3.5 text-rose-400" />
+                      )}
+                      <span>
+                        {lyricsBatchProgress
+                          ? t.library.downloadingLyricsProgress(lyricsBatchProgress.done, lyricsBatchProgress.total)
+                          : t.library.downloadAllLyricsBtn(missingInCustom.length)}
+                      </span>
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  disabled={activeCustomPlaylist.tracks.length === 0}
+                  onClick={() => onPlayMedia(activeCustomPlaylist.tracks[0], activeCustomPlaylist.tracks)}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{t.library.playPlaylist}</span>
+                </button>
+              </div>
             </div>
 
             {activeCustomPlaylist.tracks.length === 0 ? (
@@ -1983,7 +2224,70 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {(() => {
+                const scopeKey = `folder:${activeGroup.key}`;
+                const audioSig = computeAudioSignature(activeGroup.items);
+                const cachedEntry = lyricsBatchCache[scopeKey];
+                const validCached =
+                  cachedEntry && cachedEntry.audioSignature === audioSig ? cachedEntry : null;
+                const cachedMissingItems = validCached
+                  ? activeGroup.items.filter(
+                      (it) =>
+                        it.format === 'audio' &&
+                        it.filePath &&
+                        it.hasLyrics === false &&
+                        validCached.notFoundKeys.includes(normalizeMediaPathKey(it.filePath))
+                    )
+                  : [];
+                if (!lyricsBatchProgress && cachedMissingItems.length > 0) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLyricsBatchResult({
+                          scopeKey,
+                          foundCount: validCached!.foundCount,
+                          notFoundItems: cachedMissingItems
+                        });
+                        setLyricsBatchModalOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-[7px] border bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    >
+                      <MicOff className="w-3.5 h-3.5 text-amber-500" />
+                      <span>
+                        {t.library.missingLyricsBadge} ({cachedMissingItems.length})
+                      </span>
+                    </button>
+                  );
+                }
+                const missingInGroup = activeGroup.items.filter(
+                  (it) => it.format === 'audio' && it.filePath && it.hasLyrics === false
+                );
+                if (missingInGroup.length === 0 && !lyricsBatchProgress) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadAllMissingLyrics(scopeKey, activeGroup.items)}
+                    className={`px-3 py-1.5 rounded-[7px] border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                      lyricsBatchProgress
+                        ? 'bg-rose-500/20 border-rose-500/40 text-rose-200'
+                        : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-slate-300'
+                    }`}
+                  >
+                    {lyricsBatchProgress ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Mic2 className="w-3.5 h-3.5 text-rose-400" />
+                    )}
+                    <span>
+                      {lyricsBatchProgress
+                        ? t.library.downloadingLyricsProgress(lyricsBatchProgress.done, lyricsBatchProgress.total)
+                        : t.library.downloadAllLyricsBtn(missingInGroup.length)}
+                    </span>
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => onPlayMedia(activeGroup.items[0], activeGroup.items)}
@@ -2306,6 +2610,55 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             })}
           </div>
         </>
+      )}
+
+      {lyricsBatchResult && lyricsBatchModalOpen && (
+        <LyricsBatchResultModal
+          foundCount={lyricsBatchResult.foundCount}
+          notFoundItems={lyricsBatchResult.notFoundItems}
+          onPlayWithLyrics={(item) => {
+            setLyricsBatchModalOpen(false);
+            const scopePlaylist =
+              activeGroup?.items || activeCustomPlaylist?.tracks || [item];
+            onPlayMedia(item, scopePlaylist, true);
+          }}
+          onLyricsApplied={(filePath) => {
+            const targetKey = normalizeMediaPathKey(filePath);
+            setLocalFiles((prev) =>
+              prev.map((f) =>
+                f.filePath && normalizeMediaPathKey(f.filePath) === targetKey
+                  ? { ...f, hasLyrics: true }
+                  : f
+              )
+            );
+            setLyricsBatchCache((prev) => {
+              const entry = prev[lyricsBatchResult.scopeKey];
+              if (!entry) return prev;
+              const next = {
+                ...prev,
+                [lyricsBatchResult.scopeKey]: {
+                  ...entry,
+                  foundCount: entry.foundCount + 1,
+                  notFoundKeys: entry.notFoundKeys.filter((k) => k !== targetKey)
+                }
+              };
+              saveLyricsBatchCache(next);
+              return next;
+            });
+            setLyricsBatchResult((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    foundCount: prev.foundCount + 1,
+                    notFoundItems: prev.notFoundItems.filter(
+                      (it) => !it.filePath || normalizeMediaPathKey(it.filePath) !== targetKey
+                    )
+                  }
+                : null
+            );
+          }}
+          onClose={() => setLyricsBatchModalOpen(false)}
+        />
       )}
 
       {orderEditorTarget && (

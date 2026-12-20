@@ -79,6 +79,7 @@ export interface DownloadTask {
   error?: string;
   channel?: string;
   playlistIndex?: number;
+  hasLyrics?: boolean;
   createdAt: number;
 }
 
