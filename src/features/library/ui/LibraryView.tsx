@@ -552,7 +552,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             setPopoverNewName('');
           }}
           title={t.library.customAddTo}
-          className={`p-2 rounded-lg border transition-colors ${
+          className={`p-2 rounded-[7px] border transition-colors ${
             isOpen
               ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
               : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.08] text-slate-300'
@@ -663,7 +663,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
               <div
                 onClick={() => onPlayMedia(item, mediaList)}
-                className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden rounded-t-2xl"
+                className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden rounded-t-[19px]"
               >
                 <MediaThumbnail item={item} mode="grid" />
                 {showFolderBadge && item.folderName && (
@@ -696,7 +696,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onPlayMedia(item, mediaList)}
-                    className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    className="flex-1 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>{t.common.play}</span>
@@ -710,7 +710,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         )
                       }
                       title={t.library.customRemoveFromPlaylist}
-                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                      className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -721,7 +721,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     type="button"
                     onClick={() => onOpenLocation(item.filePath)}
                     title={t.common.openFolder}
-                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                    className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
@@ -731,7 +731,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       onClick={() => handleDeleteFile(item)}
                       title={t.library.deleteFileTitle}
                       aria-label={t.library.deleteFileTitle}
-                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                      className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -767,7 +767,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <div className="flex items-center gap-3 min-w-0">
               <div
                 onClick={() => onPlayMedia(item, mediaList)}
-                className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
+                className="w-16 h-10 rounded-[7px] bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer"
               >
                 <MediaThumbnail item={item} mode="list" />
               </div>
@@ -796,7 +796,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => onPlayMedia(item, mediaList)}
-                className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>{t.common.play}</span>
@@ -821,7 +821,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 type="button"
                 onClick={() => onOpenLocation(item.filePath)}
                 title={t.common.openFolder}
-                className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
               </button>
@@ -858,7 +858,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.library.searchPlaceholder}
-              className={`w-full pl-10 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs ${
+              className={`w-full pl-10 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs ${
                 search ? 'pr-8' : 'pr-4'
               }`}
             />
@@ -878,7 +878,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             type="button"
             onClick={() => scanFolder(true)}
             title={t.library.refreshTitle}
-            className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 transition-colors flex-shrink-0"
+            className="p-2 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 transition-colors flex-shrink-0"
           >
             <RotateCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
           </button>
@@ -887,7 +887,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <button
               type="button"
               onClick={handlePickFolder}
-              className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
+              className="px-3 py-2 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
             >
               <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
               <span>{t.library.folderButton}</span>
@@ -903,7 +903,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   key={filterType}
                   type="button"
                   onClick={() => setTypeFilter(filterType)}
-                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                  className={`px-3 py-1 rounded-[7px] text-xs font-medium transition-colors ${
                     typeFilter === filterType ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -920,7 +920,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSetGroupMode('flatten')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
                   groupMode === 'flatten' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -930,7 +930,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSetGroupMode('playlist')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
                   groupMode === 'playlist' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -940,7 +940,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSetGroupMode('custom')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
                   groupMode === 'custom' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -1009,7 +1009,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           handleSetSortMode(opt.value);
                           setSortMenuOpen(false);
                         }}
-                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-xs transition-colors text-left ${
+                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[7px] text-xs transition-colors text-left ${
                           active
                             ? 'bg-rose-500/15 text-rose-300 font-semibold'
                             : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
@@ -1029,7 +1029,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 type="button"
                 onClick={() => setViewMode('grid')}
                 title={t.library.gridViewTitle}
-                className={`p-1.5 rounded-lg transition-colors ${
+                className={`p-1.5 rounded-[7px] transition-colors ${
                   viewMode === 'grid' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -1039,7 +1039,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 type="button"
                 onClick={() => setViewMode('list')}
                 title={t.library.listViewTitle}
-                className={`p-1.5 rounded-lg transition-colors ${
+                className={`p-1.5 rounded-[7px] transition-colors ${
                   viewMode === 'list' ? 'bg-white/[0.1] text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -1059,7 +1059,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedCustomId(null)}
-                  className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
+                  className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>{t.library.allPlaylistsBack}</span>
@@ -1152,7 +1152,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                      <div className="p-3 flex-1 flex flex-col justify-between gap-3">
                         {isRenaming ? (
                           <div className="flex items-center gap-1.5">
                             <input
@@ -1202,7 +1202,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             type="button"
                             disabled={pl.tracks.length === 0}
                             onClick={() => onPlayMedia(pl.tracks[0], pl.tracks)}
-                            className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                            className="flex-1 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                           >
                             <Play className="w-3.5 h-3.5" />
                             <span>{t.library.playPlaylist}</span>
@@ -1214,7 +1214,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               setRenameDraft(pl.name);
                             }}
                             title={t.library.customRename}
-                            className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                            className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -1224,7 +1224,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               setCustomPlaylists((prev) => deleteCustomPlaylist(prev, pl.id))
                             }
                             title={t.library.customDelete}
-                            className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                            className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1269,7 +1269,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedPlaylistFolder(null)}
-                className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
+                className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors flex-shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>{t.library.allPlaylistsBack}</span>
@@ -1291,7 +1291,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => onPlayMedia(activeGroup.items[0], activeGroup.items)}
-                className="px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>{t.library.playPlaylist}</span>
@@ -1308,7 +1308,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       })
                     }
                     title={t.library.editOrderJson}
-                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    className="px-2.5 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
                   >
                     <ListOrdered className="w-3.5 h-3.5" />
                     <span>{t.library.editOrderJson}</span>
@@ -1317,7 +1317,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     type="button"
                     onClick={() => onOpenLocation(activeGroup.items[0]?.filePath)}
                     title={t.common.openFolder}
-                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                    className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
@@ -1327,7 +1327,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       onClick={() => handleDeleteFolder(activeGroup)}
                       title={t.library.deleteFileTitle}
                       aria-label={t.library.deleteFileTitle}
-                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                      className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1382,7 +1382,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onPlayMedia(group.items[0], group.items)}
-                    className="flex-1 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    className="flex-1 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>{t.library.playPlaylist}</span>
@@ -1391,7 +1391,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     type="button"
                     onClick={() => onOpenLocation(group.items[0]?.filePath)}
                     title={t.common.openFolder}
-                    className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                    className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
@@ -1401,7 +1401,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       onClick={() => handleDeleteFolder(group)}
                       title={t.library.deleteFileTitle}
                       aria-label={t.library.deleteFileTitle}
-                      className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                      className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1441,7 +1441,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onPlayMedia(group.items[0], group.items)}
-                  className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                 >
                   <Play className="w-3.5 h-3.5" />
                   <span>{t.library.playPlaylist}</span>
@@ -1450,7 +1450,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   type="button"
                   onClick={() => onOpenLocation(group.items[0]?.filePath)}
                   title={t.common.openFolder}
-                  className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                  className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                 </button>

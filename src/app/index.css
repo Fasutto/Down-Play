@@ -457,7 +457,7 @@ code, .font-mono {
 .ws-panel {
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  border-radius: 20px;
 }
 
 .ws-panel-subtle {
@@ -466,12 +466,12 @@ code, .font-mono {
   border-radius: 12px;
 }
 
-/* Primary Action Button */
+/* Primary Action Button (concentric inside 20px card with 1px border + 12px padding = 7px) */
 .btn-action-primary {
   background: linear-gradient(135deg, var(--accent-pink) 0%, var(--accent-pink-hover) 100%);
   color: #ffffff;
   font-weight: 600;
-  border-radius: 10px;
+  border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(244, 63, 94, 0.35);
@@ -523,4 +523,26 @@ code, .font-mono {
 
 .animate-action-feedback {
   animation: actionFlashAnim 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dropdownIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-dropdown-in {
+  animation: dropdownIn 180ms var(--ease-out) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dropdown-in {
+    animation-duration: 100ms;
+    transform: none !important;
+  }
 }

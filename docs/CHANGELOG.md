@@ -4,6 +4,16 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.3]` — `chang_dev` Branch
+
+### Added
+- **Themed Settings dropdowns (`ThemedDropdown.tsx`)**: Replaced all 3 native `<select>` elements in `SettingsView.tsx` (Simultaneous downloads, Speed limit unit, Browser cookies) with custom theme-styled dropdowns matching the library sort selector, complete with origin-aware `180ms` entrance, keyboard navigation, and active checkmark.
+
+### Changed
+- **Concentric card & button border radii**: Updated `.ws-panel` to `20px`, `.btn-action-primary` to `7px`, and card buttons/inputs/thumbnails across `LibraryView`, `QueueView`, `AnalyzerView`, `SettingsView`, `AboutView`, `PlaylistImportModal`, and `PlaylistOrderModal` to concentric `rounded-[7px]` (and `rounded-t-[19px]` on flush grid card media).
+
+---
+
 ## `[1.11.2]` — `chang_dev` Branch
 
 ### Fixed

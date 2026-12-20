@@ -169,7 +169,7 @@ export const AboutView: React.FC = () => {
                 type="button"
                 disabled={updateState === 'checking'}
                 onClick={handleCheckUpdate}
-                className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                className="px-3.5 py-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${updateState === 'checking' ? 'animate-spin' : ''}`} />
                 <span>{updateState === 'checking' ? t.about.checkingUpdates : t.about.checkUpdates}</span>
@@ -208,7 +208,7 @@ export const AboutView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => PlatformService.openExternalUrl(tech.url)}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Icon className={`w-4 h-4 flex-shrink-0 ${tech.color}`} />

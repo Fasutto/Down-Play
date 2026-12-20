@@ -476,7 +476,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 }
               }}
               placeholder={t.analyzer.inputPlaceholder}
-              className="w-full pl-10 pr-20 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-sm placeholder:text-slate-500 transition-colors"
+              className="w-full pl-10 pr-20 py-2.5 rounded-[7px] bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-sm placeholder:text-slate-500 transition-colors"
             />
             <div className="absolute right-2 flex items-center gap-1">
               {inputUrl && (
@@ -531,7 +531,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               setImportInitialUrl('');
               setShowImportModal(true);
             }}
-            className="px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors flex-shrink-0"
+            className="px-3.5 py-2.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors flex-shrink-0"
             title={t.analyzer.importPlaylistButton}
           >
             <ListMusic className="w-4 h-4 text-rose-400" />
@@ -559,7 +559,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               <button
                 type="button"
                 onClick={() => onFormatChange('video')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium border transition-colors ${
                   activeFormat === 'video'
                     ? 'bg-rose-500 text-white border-rose-500'
                     : 'bg-white/[0.04] border-white/[0.08] text-slate-300'
@@ -570,7 +570,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               <button
                 type="button"
                 onClick={() => onFormatChange('audio')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium border transition-colors ${
                   activeFormat === 'audio'
                     ? 'bg-sky-500 text-white border-sky-500'
                     : 'bg-white/[0.04] border-white/[0.08] text-slate-300'
@@ -604,7 +604,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             <button
               type="button"
               onClick={() => setBatchUrls([])}
-              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
+              className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
             >
               {t.analyzer.batchClear}
             </button>
@@ -657,7 +657,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Vista previa + Título */}
           <div className="lg:col-span-5 ws-panel p-4 space-y-3.5">
-            <div className="relative aspect-video rounded-xl overflow-hidden bg-black/40 border border-white/[0.06] group">
+            <div className="relative aspect-video rounded-[7px] overflow-hidden bg-black/40 border border-white/[0.06] group">
               {!isPlaylist && isPlayingPreview && metadata.id ? (
                 <iframe
                   src={buildYouTubeEmbedUrl(metadata.id)}
@@ -717,7 +717,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 type="text"
                 value={customTitle}
                 onChange={(e) => onCustomTitleChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs font-medium"
+                className="w-full px-3 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.08] focus:border-rose-500/60 focus:outline-none text-xs font-medium"
               />
               <div className="flex items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-2 min-w-0">
@@ -835,7 +835,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onFormatChange('video')}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-[7px] text-xs font-semibold border transition-all ${
                       activeFormat === 'video'
                         ? 'bg-rose-500/15 border-rose-500/60 text-white'
                         : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:text-white'
@@ -847,7 +847,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onFormatChange('audio')}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-[7px] text-xs font-semibold border transition-all ${
                       activeFormat === 'audio'
                         ? 'bg-rose-500/15 border-rose-500/60 text-white'
                         : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:text-white'
@@ -1019,13 +1019,13 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-300">{t.analyzer.saveTo}</label>
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs text-slate-300 truncate font-mono">
+                  <div className="flex-1 px-3 py-2 rounded-[7px] bg-white/[0.03] border border-white/[0.06] text-xs text-slate-300 truncate font-mono">
                     {downloadPath || t.analyzer.downloadsFolderFallback}
                   </div>
                   <button
                     type="button"
                     onClick={handlePickFolder}
-                    className="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
                   >
                     <Folder className="w-3.5 h-3.5 text-amber-400" />
                     <span>{t.analyzer.change}</span>

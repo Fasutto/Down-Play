@@ -6,6 +6,7 @@ import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/dom
 import { ResolvedTheme } from '../../../shared/lib/theme';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
+import { ThemedDropdown } from '../../../shared/ui/ThemedDropdown';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -135,7 +136,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               key={opt.id}
               type="button"
               onClick={() => onSelectTheme(opt.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-2.5 py-1.5 rounded-[7px] text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                 theme === opt.id
                   ? 'bg-rose-500 text-white'
                   : 'text-slate-400 hover:text-white'
@@ -164,7 +165,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               key={opt.id}
               type="button"
               onClick={() => setLanguage(opt.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`px-2.5 py-1.5 rounded-[7px] text-xs font-medium whitespace-nowrap transition-colors ${
                 language === opt.id
                   ? 'bg-rose-500 text-white'
                   : 'text-slate-400 hover:text-white'
@@ -183,13 +184,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{t.settings.folderSectionTitle}</span>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex-1 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-mono truncate">
+          <div className="flex-1 px-3 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.08] text-xs font-mono truncate">
             {downloadPath || t.settings.systemDownloadsFallback}
           </div>
           <button
             type="button"
             onClick={handlePickFolder}
-            className="px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
+            className="px-4 py-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
           >
             {t.settings.changeFolder}
           </button>
@@ -206,18 +207,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs text-slate-400">{t.settings.concurrentLabel}</label>
-            <select
-              value={concurrent}
-              onChange={(e) => savePatch({ maxConcurrentDownloads: Number(e.target.value) })}
-              className="w-full px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none"
-            >
-              <option value={0} className="bg-[#12141c] text-white">{t.settings.unlimited}</option>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n} className="bg-[#12141c] text-white">
-                  {t.settings.concurrentOption(n)}
-                </option>
-              ))}
-            </select>
+            <ThemedDropdown
+              value={String(concurrent)}
+              ariaLabel={t.settings.concurrentLabel}
+              align="left"
+              onChange={(val) => savePatch({ maxConcurrentDownloads: Number(val) })}
+              options={[
+                { value: '0', label: t.settings.unlimited },
+                ...[1, 2, 3, 4, 5].map((n) => ({
+                  value: String(n),
+                  label: t.settings.concurrentOption(n)
+                }))
+              ]}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -232,7 +234,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     speedLimit: serializeSpeedLimit(nextUnlimited, speedAmount, speedUnit)
                   });
                 }}
-                className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors flex-shrink-0 ${
+                className={`px-3 py-2 rounded-[7px] text-xs font-medium border transition-colors flex-shrink-0 ${
                   isSpeedUnlimited
                     ? 'bg-rose-500/20 border-rose-500/60 text-white'
                     : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
@@ -255,23 +257,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     speedLimit: serializeSpeedLimit(nextUnlimited, val, speedUnit)
                   });
                 }}
-                className="w-full min-w-0 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
+                className="w-full min-w-0 px-3 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
               />
-              <select
+              <ThemedDropdown
                 value={speedUnit}
                 disabled={isSpeedUnlimited}
-                onChange={(e) => {
-                  const nextUnit = e.target.value as SpeedUnit;
+                ariaLabel={t.settings.speedLimitLabel}
+                className="w-24 flex-shrink-0"
+                onChange={(nextUnit) => {
                   setSpeedUnit(nextUnit);
                   savePatch({
                     speedLimit: serializeSpeedLimit(isSpeedUnlimited, speedAmount, nextUnit)
                   });
                 }}
-                className="px-2.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none disabled:opacity-50"
-              >
-                <option value="mb" className="bg-[#12141c] text-white">MB/s</option>
-                <option value="kb" className="bg-[#12141c] text-white">KB/s</option>
-              </select>
+                options={[
+                  { value: 'mb', label: 'MB/s' },
+                  { value: 'kb', label: 'KB/s' }
+                ]}
+              />
             </div>
           </div>
         </div>
@@ -310,7 +313,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => savePatch({ sponsorBlock: opt.id })}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1.5 rounded-[7px] text-xs font-medium transition-colors whitespace-nowrap ${
                   sponsorBlock === opt.id
                     ? 'bg-rose-500 text-white'
                     : 'text-slate-400 hover:text-white'
@@ -330,18 +333,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="text-[11px] text-slate-400">{t.settings.cookiesBrowserSubtitle}</div>
             </div>
           </div>
-          <select
+          <ThemedDropdown
             value={cookiesBrowser}
-            onChange={(e) => savePatch({ cookiesBrowser: e.target.value as CookiesBrowser })}
-            className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60 self-start sm:self-auto flex-shrink-0"
-          >
-            <option value="none" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserNone}</option>
-            <option value="chrome" className="bg-[#12141c] text-white">Chrome</option>
-            <option value="edge" className="bg-[#12141c] text-white">Edge</option>
-            <option value="firefox" className="bg-[#12141c] text-white">{t.settings.cookiesBrowserFirefoxRecommended}</option>
-            <option value="brave" className="bg-[#12141c] text-white">Brave</option>
-            <option value="opera" className="bg-[#12141c] text-white">Opera</option>
-          </select>
+            ariaLabel={t.settings.cookiesBrowserTitle}
+            className="self-start sm:self-auto flex-shrink-0 min-w-[190px]"
+            onChange={(val) => savePatch({ cookiesBrowser: val })}
+            options={[
+              { value: 'none', label: t.settings.cookiesBrowserNone },
+              { value: 'chrome', label: 'Chrome' },
+              { value: 'edge', label: 'Edge' },
+              { value: 'firefox', label: t.settings.cookiesBrowserFirefoxRecommended },
+              { value: 'brave', label: 'Brave' },
+              { value: 'opera', label: 'Opera' }
+            ]}
+          />
         </div>
 
         <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
@@ -358,7 +363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               value={cookiesFile}
               onChange={(e) => savePatch({ cookiesFile: e.target.value })}
               placeholder={t.settings.cookiesFilePlaceholder}
-              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
+              className="flex-1 min-w-0 px-3 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
             />
             <button
               type="button"
@@ -366,7 +371,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 const picked = await PlatformService.pickCookiesFile(t.settings.cookiesFileTitle);
                 if (picked) savePatch({ cookiesFile: picked });
               }}
-              className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium whitespace-nowrap transition-colors"
+              className="px-3 py-2 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium whitespace-nowrap transition-colors"
             >
               {t.settings.cookiesFilePickBtn}
             </button>
@@ -376,7 +381,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => savePatch({ cookiesFile: '' })}
                 title={t.common.close}
                 aria-label={t.common.close}
-                className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white transition-colors"
+                className="p-2 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-slate-400 hover:text-white transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -404,7 +409,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   setClearingLogins(false);
                 }
               }}
-              className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/35 text-xs font-medium text-slate-200 hover:text-rose-200 flex items-center gap-1.5 self-start sm:self-auto flex-shrink-0 transition-colors disabled:opacity-50"
+              className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-500/35 text-xs font-medium text-slate-200 hover:text-rose-200 flex items-center gap-1.5 self-start sm:self-auto flex-shrink-0 transition-colors disabled:opacity-50"
             >
               {loginsCleared ? (
                 <>
@@ -442,7 +447,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               key={opt.id}
               type="button"
               onClick={() => savePatch({ resumePlayback: opt.id })}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-[7px] text-xs font-medium transition-colors whitespace-nowrap ${
                 resumePlayback === opt.id
                   ? 'bg-rose-500 text-white'
                   : 'text-slate-400 hover:text-white'
@@ -466,7 +471,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           type="button"
           onClick={handleUpdateEngine}
           disabled={isUpdatingEngine}
-          className="px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-2 transition-colors disabled:opacity-50 flex-shrink-0"
+          className="px-4 py-2 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-2 transition-colors disabled:opacity-50 flex-shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isUpdatingEngine ? 'animate-spin' : ''}`} />
           <span>{isUpdatingEngine ? t.settings.updatingEngine : t.settings.updateEngine}</span>

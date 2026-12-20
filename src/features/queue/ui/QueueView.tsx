@@ -88,10 +88,10 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
             src={task.thumbnail}
             alt={task.title}
             loading="lazy"
-            className="w-20 h-12 rounded-lg object-cover bg-black/40 flex-shrink-0"
+            className="w-20 h-12 rounded-[7px] object-cover bg-black/40 flex-shrink-0"
           />
         ) : (
-          <div className="w-20 h-12 rounded-lg bg-black/40 border border-white/[0.06] flex items-center justify-center flex-shrink-0">
+          <div className="w-20 h-12 rounded-[7px] bg-black/40 border border-white/[0.06] flex items-center justify-center flex-shrink-0">
             <Download className="w-4 h-4 text-rose-400/70" />
           </div>
         )}
@@ -183,7 +183,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                   onClick={() => onMoveTaskToTop(task.id)}
                   title={t.queue.moveToTopTitle}
                   aria-label={t.queue.moveToTopTitle}
-                  className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  className="p-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 >
                   <ChevronsUp className="w-3.5 h-3.5" />
                 </button>
@@ -193,7 +193,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                   onClick={() => onMoveTaskUp(task.id)}
                   title={t.queue.moveUpTitle}
                   aria-label={t.queue.moveUpTitle}
-                  className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  className="p-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
                 </button>
@@ -203,7 +203,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                   onClick={() => onMoveTaskDown(task.id)}
                   title={t.queue.moveDownTitle}
                   aria-label={t.queue.moveDownTitle}
-                  className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  className="p-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-300 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
@@ -215,7 +215,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                 onClick={() => onPauseTask(task.id)}
                 title={t.queue.pauseTitle}
                 aria-label={t.queue.pauseTitle}
-                className="p-2 rounded-lg bg-white/[0.05] hover:bg-amber-500/20 border border-white/[0.08] hover:border-amber-500/40 text-slate-300 hover:text-amber-300 transition-colors flex-shrink-0"
+                className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-amber-500/20 border border-white/[0.08] hover:border-amber-500/40 text-slate-300 hover:text-amber-300 transition-colors flex-shrink-0"
               >
                 <Pause className="w-3.5 h-3.5" />
               </button>
@@ -226,7 +226,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                 onClick={() => onResumeTask(task.id)}
                 title={t.queue.resumeTitle}
                 aria-label={t.queue.resumeTitle}
-                className="p-2 rounded-lg bg-amber-500/15 hover:bg-emerald-500/20 border border-amber-500/30 hover:border-emerald-500/40 text-amber-300 hover:text-emerald-300 transition-colors flex-shrink-0"
+                className="p-2 rounded-[7px] bg-amber-500/15 hover:bg-emerald-500/20 border border-amber-500/30 hover:border-emerald-500/40 text-amber-300 hover:text-emerald-300 transition-colors flex-shrink-0"
               >
                 <Play className="w-3.5 h-3.5" />
               </button>
@@ -235,7 +235,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
               type="button"
               onClick={() => onCancelTask(task.id)}
               title={t.queue.cancelTitle}
-              className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors flex-shrink-0"
+              className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors flex-shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -248,7 +248,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
               type="button"
               onClick={() => onRetryTask(task.id)}
               title={t.queue.retryTitle}
-              className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors"
             >
               <RotateCw className="w-3.5 h-3.5 text-rose-400" />
               <span>{t.queue.retryTitle}</span>
@@ -257,7 +257,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
               type="button"
               onClick={() => onRemoveTask(task.id)}
               title={t.queue.removeTitle}
-              className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
+              className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -269,7 +269,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
             <button
               type="button"
               onClick={() => onPlayMedia(task, completedPlaylist)}
-              className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{t.common.play}</span>
@@ -278,7 +278,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
               type="button"
               onClick={() => onOpenLocation(task.filePath)}
               title={t.common.openFolder}
-              className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+              className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
             >
               <FolderOpen className="w-3.5 h-3.5" />
             </button>
@@ -286,7 +286,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
               type="button"
               onClick={() => onRemoveTask(task.id)}
               title={t.queue.removeTitle}
-              className="p-2 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
+              className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-300 hover:text-rose-300 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>

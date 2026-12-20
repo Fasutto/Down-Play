@@ -332,7 +332,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                 type="button"
                 disabled={isLoading || isSaving}
                 onClick={() => handleSwitchMode('visual')}
-                className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] font-medium flex items-center gap-1 transition-colors ${
                   mode === 'visual'
                     ? 'bg-rose-500/20 text-rose-300'
                     : 'text-slate-400 hover:text-white'
@@ -345,7 +345,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                 type="button"
                 disabled={isLoading || isSaving}
                 onClick={() => handleSwitchMode('json')}
-                className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1 transition-colors ${
+                className={`px-2.5 py-1 rounded-[7px] font-medium flex items-center gap-1 transition-colors ${
                   mode === 'json'
                     ? 'bg-rose-500/20 text-rose-300'
                     : 'text-slate-400 hover:text-white'
@@ -359,7 +359,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
               type="button"
               disabled={isSaving}
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors"
+              className="p-1.5 rounded-[7px] text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -376,7 +376,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                   type="button"
                   disabled={isLoading || isSaving || rows.length < 2}
                   onClick={handleSortAZ}
-                  className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-medium text-slate-300 transition-colors disabled:opacity-40"
+                  className="px-2.5 py-1 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-medium text-slate-300 transition-colors disabled:opacity-40"
                 >
                   {t.library.editOrderSortAZ}
                 </button>
@@ -384,7 +384,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                   type="button"
                   disabled={isLoading || isSaving || rows.length < 2}
                   onClick={handleReverse}
-                  className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-medium text-slate-300 flex items-center gap-1 transition-colors disabled:opacity-40"
+                  className="px-2.5 py-1 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-medium text-slate-300 flex items-center gap-1 transition-colors disabled:opacity-40"
                 >
                   <ArrowUpDown className="w-3 h-3" />
                   <span>{t.library.editOrderReverse}</span>
@@ -476,7 +476,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                           disabled={index === 0 || isSaving}
                           onClick={() => moveRow(index, index - 1)}
                           title={t.library.editOrderMoveUp}
-                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                          className="p-1.5 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 disabled:opacity-25 disabled:pointer-events-none transition-colors"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
@@ -485,7 +485,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                           disabled={index === rows.length - 1 || isSaving}
                           onClick={() => moveRow(index, index + 1)}
                           title={t.library.editOrderMoveDown}
-                          className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                          className="p-1.5 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.1] text-slate-300 disabled:opacity-25 disabled:pointer-events-none transition-colors"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
@@ -522,7 +522,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
               type="button"
               disabled={isSaving}
               onClick={onClose}
-              className="px-3.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors disabled:opacity-40"
+              className="px-3.5 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors disabled:opacity-40"
             >
               {t.library.editOrderJsonCancel}
             </button>
@@ -530,7 +530,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
               type="button"
               disabled={isLoading || isSaving}
               onClick={handleSave}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-colors disabled:opacity-40"
+              className="px-3.5 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-colors disabled:opacity-40"
             >
               {t.library.editOrderJsonSave}
             </button>

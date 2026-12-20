@@ -603,7 +603,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             onClick={() => {
               onClose();
             }}
-            className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 transition-colors"
+            className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 transition-colors"
             title={t.common.close}
           >
             <X className="w-4 h-4" />
