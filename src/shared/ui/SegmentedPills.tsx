@@ -44,16 +44,20 @@ export function SegmentedPills<T extends string>({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<Map<T, HTMLButtonElement>>(new Map());
   const prevRectRef = useRef<PillRect | null>(null);
+  const valueRef = useRef<T>(value);
+  valueRef.current = value;
+  const lastTrackWidthRef = useRef<number>(0);
 
   const [pillRect, setPillRect] = useState<PillRect | null>(null);
   const [transitionStyle, setTransitionStyle] = useState<string>('none');
 
   const measure = (animate: boolean) => {
     const track = trackRef.current;
-    const btn = btnRefs.current.get(value);
+    const btn = btnRefs.current.get(valueRef.current);
     if (!track || !btn) return;
 
     const trackWidth = track.clientWidth;
+    lastTrackWidthRef.current = trackWidth;
     const left = btn.offsetLeft;
     const right = Math.max(0, trackWidth - (btn.offsetLeft + btn.offsetWidth));
     const top = btn.offsetTop;
@@ -93,10 +97,14 @@ export function SegmentedPills<T extends string>({
   useLayoutEffect(() => {
     const track = trackRef.current;
     if (!track || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measure(false));
+    const ro = new ResizeObserver(() => {
+      if (Math.abs(track.clientWidth - lastTrackWidthRef.current) > 0.5) {
+        measure(false);
+      }
+    });
     ro.observe(track);
     return () => ro.disconnect();
-  }, [value]);
+  }, []);
 
   return (
     <div
@@ -116,6 +124,7 @@ export function SegmentedPills<T extends string>({
             right: `${pillRect.right}px`,
             top: `${pillRect.top}px`,
             height: `${pillRect.height}px`,
+            willChange: 'left, right',
             transition: transitionStyle,
           }}
         />
@@ -137,7 +146,7 @@ export function SegmentedPills<T extends string>({
             title={opt.title}
             onClick={() => !opt.disabled && onChange(opt.value)}
             className={`relative z-10 rounded-[7px] text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-150 disabled:opacity-40 disabled:pointer-events-none ${buttonClassName} ${
-              active ? activeTextClassName : inactiveTextClassName
+              active ? `dark-surface ${activeTextClassName}` : inactiveTextClassName
             }`.trim()}
           >
             {opt.icon}

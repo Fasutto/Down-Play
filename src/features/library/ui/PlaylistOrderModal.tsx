@@ -409,7 +409,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
       onMouseDown={(e) => {
         backdropMouseDownRef.current = e.target === e.currentTarget;
       }}
@@ -421,7 +421,11 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
       }}
     >
       <div
-        className="ws-panel w-full max-w-2xl max-h-[85vh] flex flex-col border border-white/[0.1] overflow-hidden"
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/70 backdrop-blur-sm pointer-events-none"
+      />
+      <div
+        className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] ws-panel w-full max-w-2xl max-h-[85vh] flex flex-col border border-white/[0.1] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

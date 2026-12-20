@@ -161,7 +161,7 @@ export const zh: TranslationSchema = {
     deleteFileTitle: '删除文件',
     deleteFileConfirm: (title) => `将 "${title}" 移至回收站？`,
     deleteFileConfirmBtn: '删除',
-    holdToDeleteHint: '按住 5 秒',
+    holdToDeleteHint: '按住 3 秒',
     selectModeBtn: '选择',
     selectModeCancel: '取消',
     selectAllBtn: '全选',

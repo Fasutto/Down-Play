@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 interface HoldToConfirmButtonProps {
   onConfirm: () => void;
@@ -14,11 +15,11 @@ interface HoldToConfirmButtonProps {
 
 export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
   onConfirm,
-  durationMs = 5000,
+  durationMs = 3000,
   disabled = false,
   className = '',
   title,
-  holdHint = 'Hold 5s',
+  holdHint = 'Hold 3s',
   ariaLabel,
   showCountdownInline = false,
   children
@@ -26,8 +27,9 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
   const [isHolding, setIsHolding] = useState(false);
   const [fillActive, setFillActive] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(() => Math.ceil(durationMs / 1000));
-  const [showHint, setShowHint] = useState(false);
+  const [hintPos, setHintPos] = useState<{ left: number; top: number } | null>(null);
 
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const startTimeRef = useRef<number>(0);
   const rafRef = useRef<number>(0);
   const completeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -68,12 +70,17 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
       setSecondsLeft(Math.ceil(durationMs / 1000));
 
       if (triggerHintIfShort && elapsed < 250) {
-        setShowHint(true);
-        if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
-        hintTimerRef.current = setTimeout(() => {
-          setShowHint(false);
-          hintTimerRef.current = null;
-        }, 1300);
+        const rect = buttonRef.current?.getBoundingClientRect();
+        if (rect) {
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+          const clampedLeft = Math.max(32, Math.min(vw - 32, rect.left + rect.width / 2));
+          setHintPos({ left: clampedLeft, top: Math.max(8, rect.top - 4) });
+          if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+          hintTimerRef.current = setTimeout(() => {
+            setHintPos(null);
+            hintTimerRef.current = null;
+          }, 1300);
+        }
       }
     },
     [clearHoldTimers, durationMs]
@@ -83,7 +90,7 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
     if (disabled || holdingRef.current) return;
     holdingRef.current = true;
     startTimeRef.current = performance.now();
-    setShowHint(false);
+    setHintPos(null);
     setIsHolding(true);
     setFillActive(false);
     setSecondsLeft(Math.ceil(durationMs / 1000));
@@ -115,89 +122,99 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
   }, [clearHoldTimers, disabled, durationMs, onConfirm]);
 
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      title={title || holdHint}
-      aria-label={ariaLabel || title || holdHint}
-      onClick={(e) => {
-        e.stopPropagation();
-      }}
-      onPointerDown={(e) => {
-        if (e.button !== 0 || disabled) return;
-        e.stopPropagation();
-        startHold();
-      }}
-      onPointerUp={(e) => {
-        e.stopPropagation();
-        cancelHold(true);
-      }}
-      onPointerCancel={() => cancelHold(false)}
-      onPointerLeave={() => cancelHold(false)}
-      onBlur={() => cancelHold(false)}
-      onKeyDown={(e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-          e.preventDefault();
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        data-hold-confirm="true"
+        disabled={disabled}
+        title={title || holdHint}
+        aria-label={ariaLabel || title || holdHint}
+        onClick={(e) => {
+          e.stopPropagation();
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || disabled) return;
           e.stopPropagation();
           startHold();
-        }
-      }}
-      onKeyUp={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
+        }}
+        onPointerUp={(e) => {
           e.stopPropagation();
           cancelHold(true);
-        }
-      }}
-      style={{
-        transform: isHolding ? 'scale(0.97)' : 'scale(1)',
-        transition: 'transform 140ms var(--ease-out)'
-      }}
-      className={`relative overflow-visible select-none touch-none ${className}`}
-    >
-      {/* Clipped fill overlay */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
+        }}
+        onPointerCancel={() => cancelHold(false)}
+        onPointerLeave={() => cancelHold(false)}
+        onBlur={() => cancelHold(false)}
+        onKeyDown={(e) => {
+          if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+            e.preventDefault();
+            e.stopPropagation();
+            startHold();
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelHold(true);
+          }
+        }}
+        style={{
+          transform: isHolding ? 'scale(0.97)' : 'scale(1)',
+          transition: 'transform 140ms var(--ease-out)'
+        }}
+        className={`relative inline-flex items-center justify-center overflow-hidden select-none touch-none ${className}`}
       >
+        {/* Clipped fill overlay */}
         <span
-          className="block w-full h-full bg-rose-500/85"
-          style={{
-            clipPath: fillActive ? 'inset(0 0% 0 0)' : 'inset(0 100% 0 0)',
-            transition: fillActive
-              ? `clip-path ${durationMs}ms linear`
-              : 'clip-path 200ms var(--ease-out)'
-          }}
-        />
-      </span>
-
-      {/* Content */}
-      <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
-        {isHolding && !showCountdownInline ? (
-          <span className="text-[11px] font-bold tabular-nums text-white leading-none">
-            {secondsLeft}s
-          </span>
-        ) : (
-          <>
-            {children}
-            {isHolding && showCountdownInline && (
-              <span className="text-[11px] font-bold tabular-nums text-white">
-                {secondsLeft}s
-              </span>
-            )}
-          </>
-        )}
-      </span>
-
-      {/* Quick-tap hint pill */}
-      {showHint && !isHolding && (
-        <span
-          role="status"
-          className="dark-surface pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-[7px] bg-slate-900/95 border border-rose-500/40 text-[10px] font-semibold text-rose-200 whitespace-nowrap shadow-xl z-30 animate-dropdown-in"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden"
         >
-          {holdHint}
+          <span
+            className="block w-full h-full bg-rose-500/85"
+            style={{
+              clipPath: fillActive ? 'inset(0 0% 0 0)' : 'inset(0 100% 0 0)',
+              transition: fillActive
+                ? `clip-path ${durationMs}ms linear`
+                : 'clip-path 200ms var(--ease-out)'
+            }}
+          />
         </span>
-      )}
-    </button>
+
+        {/* Content */}
+        <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
+          {isHolding && !showCountdownInline ? (
+            <span className="h-3.5 min-w-[14px] inline-flex items-center justify-center text-[10px] font-bold tabular-nums text-white leading-none">
+              {secondsLeft}s
+            </span>
+          ) : (
+            <>
+              {children}
+              {isHolding && showCountdownInline && (
+                <span className="text-[11px] font-bold tabular-nums text-white leading-none">
+                  {secondsLeft}s
+                </span>
+              )}
+            </>
+          )}
+        </span>
+      </button>
+
+      {hintPos &&
+        !isHolding &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <span
+            role="status"
+            style={{ left: `${hintPos.left}px`, top: `${hintPos.top}px` }}
+            className="pointer-events-none fixed -translate-x-1/2 -translate-y-full z-[9999]"
+          >
+            <span className="inline-block px-2.5 py-1 rounded-[7px] bg-[var(--bg-card)] border border-rose-500/40 text-[10px] font-semibold text-[var(--text-primary)] whitespace-nowrap shadow-xl animate-dropdown-in">
+              {holdHint}
+            </span>
+          </span>,
+          document.body
+        )}
+    </>
   );
 };

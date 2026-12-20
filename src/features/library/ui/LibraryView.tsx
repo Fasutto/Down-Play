@@ -179,6 +179,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [collapsingKeys, setCollapsingKeys] = useState<Set<string>>(() => new Set());
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedFileKeys, setSelectedFileKeys] = useState<Set<string>>(() => new Set());
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
+  const [selectedCustomIds, setSelectedCustomIds] = useState<Set<string>>(() => new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const gridNodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevGridRectsRef = useRef<Map<string, DOMRect>>(new Map());
@@ -349,8 +351,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     prevGridRectsRef.current.clear();
   });
 
-  useEffect(() => {
+  const clearAllSelections = () => {
     setSelectedFileKeys(new Set());
+    setSelectedGroupKeys(new Set());
+    setSelectedCustomIds(new Set());
+  };
+
+  useEffect(() => {
+    clearAllSelections();
   }, [groupMode, selectedPlaylistFolder, selectedCustomId]);
 
   const toggleSelectedKey = (fileKey: string) => {
@@ -358,6 +366,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       const next = new Set(prev);
       if (next.has(fileKey)) next.delete(fileKey);
       else next.add(fileKey);
+      return next;
+    });
+  };
+
+  const toggleSelectedGroupKey = (groupKey: string) => {
+    setSelectedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const toggleSelectedCustomId = (customId: string) => {
+    setSelectedCustomIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(customId)) next.delete(customId);
+      else next.add(customId);
       return next;
     });
   };
@@ -513,6 +539,121 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onFileDeleted?.(fp);
         }
       }
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
+  const executeBulkDeleteFolders = async () => {
+    if (isBulkDeleting || selectedGroupKeys.size === 0) return;
+    const targets = playlistGroups.filter(
+      (g) => !g.isSingle && Boolean(g.folderPath) && selectedGroupKeys.has(g.key)
+    );
+    if (targets.length === 0) return;
+
+    setIsBulkDeleting(true);
+    setDeleteError(null);
+    const deletedGroupKeys = new Set<string>();
+    const deletedFileKeys = new Set<string>();
+    const deletedPaths: string[] = [];
+
+    try {
+      for (const group of targets) {
+        if (!group.folderPath) continue;
+        try {
+          await PlatformService.deleteMediaFolder(group.folderPath);
+          deletedGroupKeys.add(group.key);
+          for (const it of group.items) {
+            if (it.filePath) {
+              deletedFileKeys.add(normalizeMediaPathKey(it.filePath));
+              deletedPaths.push(it.filePath);
+            }
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setDeleteError(msg || 'Error');
+        }
+      }
+
+      if (deletedGroupKeys.size > 0) {
+        const reduced =
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduced) {
+          setCollapsingKeys((prev) => {
+            const next = new Set(prev);
+            deletedGroupKeys.forEach((k) => next.add(k));
+            return next;
+          });
+          await new Promise((resolve) => window.setTimeout(resolve, 240));
+        }
+        snapshotGridRects();
+        setLocalFiles((prev) =>
+          prev.filter((f) => !f.filePath || !deletedFileKeys.has(normalizeMediaPathKey(f.filePath)))
+        );
+        setCustomPlaylists((prev) =>
+          prev.map((pl) => ({
+            ...pl,
+            filePaths: pl.filePaths.filter((p) => !deletedFileKeys.has(normalizeMediaPathKey(p)))
+          }))
+        );
+        setCollapsingKeys((prev) => {
+          const next = new Set(prev);
+          deletedGroupKeys.forEach((k) => next.delete(k));
+          return next;
+        });
+        setSelectedGroupKeys((prev) => {
+          const next = new Set(prev);
+          deletedGroupKeys.forEach((k) => next.delete(k));
+          return next;
+        });
+        for (const fp of deletedPaths) {
+          onFileDeleted?.(fp);
+        }
+      }
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
+
+  const executeBulkDeleteCustomPlaylists = async () => {
+    if (isBulkDeleting || selectedCustomIds.size === 0) return;
+    const targets = resolvedCustomPlaylists
+      .filter((pl) => selectedCustomIds.has(pl.id))
+      .map((pl) => pl.id);
+    if (targets.length === 0) return;
+
+    setIsBulkDeleting(true);
+    try {
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduced) {
+        setCollapsingKeys((prev) => {
+          const next = new Set(prev);
+          targets.forEach((id) => next.add(id));
+          return next;
+        });
+        await new Promise((resolve) => window.setTimeout(resolve, 240));
+      }
+      snapshotGridRects();
+      setCustomPlaylists((prev) => {
+        let next = prev;
+        for (const id of targets) {
+          next = deleteCustomPlaylist(next, id);
+        }
+        return next;
+      });
+      setCollapsingKeys((prev) => {
+        const next = new Set(prev);
+        targets.forEach((id) => next.delete(id));
+        return next;
+      });
+      setSelectedCustomIds((prev) => {
+        const next = new Set(prev);
+        targets.forEach((id) => next.delete(id));
+        return next;
+      });
     } finally {
       setIsBulkDeleting(false);
     }
@@ -799,6 +940,77 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return () => observer.disconnect();
   });
 
+  const renderBulkActionBar = (
+    selectableKeys: string[],
+    selectedSet: Set<string>,
+    onUpdateSelected: React.Dispatch<React.SetStateAction<Set<string>>>,
+    onBulkDelete: () => void
+  ) => {
+    if (!isSelectMode || selectableKeys.length === 0) return null;
+    const selectedCount = selectableKeys.filter((k) => selectedSet.has(k)).length;
+    const allSelected = selectedCount === selectableKeys.length;
+
+    return (
+      <div className="ws-panel px-3.5 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (allSelected) {
+                onUpdateSelected((prev) => {
+                  const next = new Set(prev);
+                  selectableKeys.forEach((k) => next.delete(k));
+                  return next;
+                });
+              } else {
+                onUpdateSelected((prev) => {
+                  const next = new Set(prev);
+                  selectableKeys.forEach((k) => next.add(k));
+                  return next;
+                });
+              }
+            }}
+            className="px-2.5 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
+          >
+            {allSelected ? (
+              <CheckSquare className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <Square className="w-3.5 h-3.5 text-slate-400" />
+            )}
+            <span>{allSelected ? t.library.selectNoneBtn : t.library.selectAllBtn}</span>
+          </button>
+          <span className="text-xs text-slate-400 font-medium tabular-nums">
+            {t.library.selectCountLabel(selectedCount)}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setIsSelectMode(false);
+              clearAllSelections();
+            }}
+            className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
+          >
+            {t.library.selectModeCancel}
+          </button>
+          <HoldToConfirmButton
+            durationMs={3000}
+            showCountdownInline
+            disabled={selectedCount === 0 || isBulkDeleting}
+            onConfirm={onBulkDelete}
+            holdHint={t.library.holdToDeleteHint}
+            className="px-3 py-1.5 rounded-[7px] bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{t.library.bulkDeleteSelected(selectedCount)}</span>
+          </HoldToConfirmButton>
+        </div>
+      </div>
+    );
+  };
+
   const renderMediaItems = (
     mediaList: DownloadTask[],
     showFolderBadge: boolean,
@@ -809,70 +1021,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const selectableKeys = mediaList
       .map((it) => (it.filePath ? normalizeMediaPathKey(it.filePath) : ''))
       .filter(Boolean);
-    const selectedInViewCount = selectableKeys.filter((k) => selectedFileKeys.has(k)).length;
-    const allInViewSelected =
-      selectableKeys.length > 0 && selectedInViewCount === selectableKeys.length;
 
-    const bulkActionBar = isSelectMode && selectableKeys.length > 0 && (
-      <div className="ws-panel px-3.5 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (allInViewSelected) {
-                setSelectedFileKeys((prev) => {
-                  const next = new Set(prev);
-                  selectableKeys.forEach((k) => next.delete(k));
-                  return next;
-                });
-              } else {
-                setSelectedFileKeys((prev) => {
-                  const next = new Set(prev);
-                  selectableKeys.forEach((k) => next.add(k));
-                  return next;
-                });
-              }
-            }}
-            className="px-2.5 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium flex items-center gap-1.5 transition-colors"
-          >
-            {allInViewSelected ? (
-              <CheckSquare className="w-3.5 h-3.5 text-rose-400" />
-            ) : (
-              <Square className="w-3.5 h-3.5 text-slate-400" />
-            )}
-            <span>
-              {allInViewSelected ? t.library.selectNoneBtn : t.library.selectAllBtn}
-            </span>
-          </button>
-          <span className="text-xs text-slate-400 font-medium tabular-nums">
-            {t.library.selectCountLabel(selectedInViewCount)}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setIsSelectMode(false);
-              setSelectedFileKeys(new Set());
-            }}
-            className="px-3 py-1.5 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium transition-colors"
-          >
-            {t.library.selectModeCancel}
-          </button>
-          <HoldToConfirmButton
-            durationMs={5000}
-            showCountdownInline
-            disabled={selectedInViewCount === 0 || isBulkDeleting}
-            onConfirm={() => void executeBulkDelete(mediaList)}
-            holdHint={t.library.holdToDeleteHint}
-            className="px-3 py-1.5 rounded-[7px] bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{t.library.bulkDeleteSelected(selectedInViewCount)}</span>
-          </HoldToConfirmButton>
-        </div>
-      </div>
+    const bulkActionBar = renderBulkActionBar(
+      selectableKeys,
+      selectedFileKeys,
+      setSelectedFileKeys,
+      () => void executeBulkDelete(mediaList)
     );
 
     if (viewMode === 'grid') {
@@ -1012,7 +1166,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </button>
                   {item.filePath && (
                     <HoldToConfirmButton
-                      durationMs={5000}
+                      durationMs={3000}
                       onConfirm={() => void executeDeleteFile(item)}
                       holdHint={t.library.holdToDeleteHint}
                       title={t.library.deleteFileTitle}
@@ -1160,7 +1314,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </button>
               {item.filePath && (
                 <HoldToConfirmButton
-                  durationMs={5000}
+                  durationMs={3000}
                   onConfirm={() => void executeDeleteFile(item)}
                   holdHint={t.library.holdToDeleteHint}
                   title={t.library.deleteFileTitle}
@@ -1183,7 +1337,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Barra superior */}
-      <div className="ws-panel p-4 space-y-3">
+      <div className="ws-panel p-3 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1332,7 +1486,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               type="button"
               onClick={() => {
                 setIsSelectMode((prev) => {
-                  if (prev) setSelectedFileKeys(new Set());
+                  if (prev) clearAllSelections();
                   return !prev;
                 });
               }}
@@ -1465,74 +1619,143 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <p className="text-xs text-slate-400 max-w-md mx-auto">{t.library.customEmptyPlaylists}</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {resolvedCustomPlaylists.map((pl) => {
-                  const isRenaming = renamingId === pl.id;
-                  return (
-                    <div key={pl.id} className="ws-panel overflow-hidden flex flex-col group">
+              <>
+                {renderBulkActionBar(
+                  resolvedCustomPlaylists.map((pl) => pl.id),
+                  selectedCustomIds,
+                  setSelectedCustomIds,
+                  () => void executeBulkDeleteCustomPlaylists()
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {resolvedCustomPlaylists.map((pl) => {
+                    const isRenaming = renamingId === pl.id;
+                    const isCollapsing = collapsingKeys.has(pl.id);
+                    const isSelected = selectedCustomIds.has(pl.id);
+                    return (
                       <div
-                        onClick={() => setSelectedCustomId(pl.id)}
-                        className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
+                        key={pl.id}
+                        data-grid-card={pl.id}
+                        ref={(el) => {
+                          if (el) gridNodeRefs.current.set(pl.id, el);
+                          else gridNodeRefs.current.delete(pl.id);
+                        }}
+                        onClick={
+                          isSelectMode && !isRenaming
+                            ? () => toggleSelectedCustomId(pl.id)
+                            : undefined
+                        }
+                        style={
+                          isCollapsing
+                            ? {
+                                transform: 'scale(0.92)',
+                                opacity: 0,
+                                pointerEvents: 'none' as const,
+                                transition:
+                                  'transform 220ms var(--ease-out), opacity 180ms var(--ease-out)'
+                              }
+                            : undefined
+                        }
+                        className={`ws-panel overflow-hidden flex flex-col group ${
+                          isSelectMode && !isRenaming ? 'cursor-pointer' : ''
+                        } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
                       >
-                        {pl.coverItem ? (
-                          <MediaThumbnail item={pl.coverItem} mode="grid" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <ListMusic className="w-10 h-10 text-slate-500 opacity-70" />
+                        <div
+                          onClick={(e) => {
+                            if (isSelectMode && !isRenaming) {
+                              e.stopPropagation();
+                              toggleSelectedCustomId(pl.id);
+                              return;
+                            }
+                            setSelectedCustomId(pl.id);
+                          }}
+                          className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
+                        >
+                          {pl.coverItem ? (
+                            <MediaThumbnail item={pl.coverItem} mode="grid" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <ListMusic className="w-10 h-10 text-slate-500 opacity-70" />
+                            </div>
+                          )}
+                          {isSelectMode && (
+                            <div
+                              className={`absolute top-2 right-2 z-10 w-6 h-6 rounded-[7px] border flex items-center justify-center shadow-md transition-colors ${
+                                isSelected
+                                  ? 'bg-rose-500 border-rose-400 text-white'
+                                  : 'bg-black/65 border-white/25 text-white/75'
+                              }`}
+                            >
+                              {isSelected ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Square className="w-3.5 h-3.5" />
+                              )}
+                            </div>
+                          )}
+                          <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-black/75 text-[11px] font-semibold text-white flex items-center gap-1.5 shadow">
+                            <ListMusic className="w-3.5 h-3.5 text-rose-400" />
+                            <span>{t.library.itemsCount(pl.tracks.length)}</span>
                           </div>
-                        )}
-                        <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-black/75 text-[11px] font-semibold text-white flex items-center gap-1.5 shadow">
-                          <ListMusic className="w-3.5 h-3.5 text-rose-400" />
-                          <span>{t.library.itemsCount(pl.tracks.length)}</span>
                         </div>
-                      </div>
 
-                      <div className="p-3 flex-1 flex flex-col justify-between gap-3">
-                        {isRenaming ? (
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              value={renameDraft}
-                              onChange={(e) => setRenameDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                        <div className="p-3 flex-1 flex flex-col justify-between gap-3">
+                          {isRenaming ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    setCustomPlaylists((prev) => renameCustomPlaylist(prev, pl.id, renameDraft));
+                                    setRenamingId(null);
+                                  } else if (e.key === 'Escape') {
+                                    setRenamingId(null);
+                                  }
+                                }}
+                                className="flex-1 px-2 py-1 rounded-lg bg-white/[0.05] border border-white/[0.1] text-xs focus:outline-none focus:border-rose-500/60"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
                                   setCustomPlaylists((prev) => renameCustomPlaylist(prev, pl.id, renameDraft));
                                   setRenamingId(null);
-                                } else if (e.key === 'Escape') {
-                                  setRenamingId(null);
+                                }}
+                                className="p-1.5 rounded-lg bg-rose-500 text-white"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              onClick={(e) => {
+                                if (isSelectMode) {
+                                  e.stopPropagation();
+                                  toggleSelectedCustomId(pl.id);
+                                  return;
                                 }
+                                setSelectedCustomId(pl.id);
                               }}
-                              className="flex-1 px-2 py-1 rounded-lg bg-white/[0.05] border border-white/[0.1] text-xs focus:outline-none focus:border-rose-500/60"
-                              autoFocus
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCustomPlaylists((prev) => renameCustomPlaylist(prev, pl.id, renameDraft));
-                                setRenamingId(null);
-                              }}
-                              className="p-1.5 rounded-lg bg-rose-500 text-white"
+                              className="cursor-pointer"
                             >
-                              <Check className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <div
-                            onClick={() => setSelectedCustomId(pl.id)}
-                            className="cursor-pointer"
-                          >
-                            <TitleTooltip
-                              as="h3"
-                              text={pl.name}
-                              className="text-xs font-semibold truncate"
-                            />
-                            <p className="text-[11px] text-slate-400 mt-1">
-                              {t.library.itemsCount(pl.tracks.length)}
-                            </p>
-                          </div>
-                        )}
+                              <TitleTooltip
+                                as="h3"
+                                text={pl.name}
+                                className="text-xs font-semibold truncate"
+                              />
+                              <p className="text-[11px] text-slate-400 mt-1">
+                                {t.library.itemsCount(pl.tracks.length)}
+                              </p>
+                            </div>
+                          )}
 
-                        <div className="flex items-center gap-1.5">
+                          <div
+                            className="flex items-center gap-1.5"
+                            onClick={(e) => {
+                              if (isSelectMode) e.stopPropagation();
+                            }}
+                          >
                           <button
                             type="button"
                             disabled={pl.tracks.length === 0}
@@ -1553,22 +1776,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <HoldToConfirmButton
+                            durationMs={3000}
+                            onConfirm={() =>
                               setCustomPlaylists((prev) => deleteCustomPlaylist(prev, pl.id))
                             }
+                            holdHint={t.library.holdToDeleteHint}
                             title={t.library.customDelete}
+                            ariaLabel={t.library.customDelete}
                             className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </HoldToConfirmButton>
                         </div>
                       </div>
                     </div>
                   );
                 })}
-              </div>
+                </div>
+              </>
             )}
           </div>
         )
@@ -1698,7 +1924,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </button>
                   {!activeGroup.isSingle && (
                     <HoldToConfirmButton
-                      durationMs={5000}
+                      durationMs={3000}
                       onConfirm={() => void executeDeleteFolder(activeGroup)}
                       holdHint={t.library.holdToDeleteHint}
                       title={t.library.deleteFileTitle}
@@ -1716,137 +1942,275 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {renderMediaItems(activeGroup.items, false)}
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {playlistGroups.map((group) => (
-            <div
-              key={group.key}
-              style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }}
-              className="ws-panel overflow-hidden flex flex-col group"
-            >
-              <div
-                onClick={() => setSelectedPlaylistFolder(group.key)}
-                className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
-              >
-                <MediaThumbnail item={group.coverItem} mode="grid" />
-                <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-black/75 text-[11px] font-semibold text-white flex items-center gap-1.5 shadow">
-                  <Folder className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{t.library.itemsCount(group.items.length)}</span>
-                </div>
-                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-3">
-                  <div className="max-w-full px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5">
-                    <FolderOpen className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <span className="truncate">{group.label}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+        <>
+          {renderBulkActionBar(
+            playlistGroups
+              .filter((g) => !g.isSingle && Boolean(g.folderPath))
+              .map((g) => g.key),
+            selectedGroupKeys,
+            setSelectedGroupKeys,
+            () => void executeBulkDeleteFolders()
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {playlistGroups.map((group) => {
+              const isSelectable = !group.isSingle && Boolean(group.folderPath);
+              const isCollapsing = collapsingKeys.has(group.key);
+              const isSelected = isSelectable && selectedGroupKeys.has(group.key);
+              return (
                 <div
-                  onClick={() => setSelectedPlaylistFolder(group.key)}
-                  className="cursor-pointer"
+                  key={group.key}
+                  data-grid-card={group.key}
+                  ref={(el) => {
+                    if (el) gridNodeRefs.current.set(group.key, el);
+                    else gridNodeRefs.current.delete(group.key);
+                  }}
+                  onClick={
+                    isSelectMode && isSelectable
+                      ? () => toggleSelectedGroupKey(group.key)
+                      : undefined
+                  }
+                  style={{
+                    ...(isCollapsing
+                      ? {
+                          transform: 'scale(0.92)',
+                          opacity: 0,
+                          pointerEvents: 'none' as const,
+                          transition:
+                            'transform 220ms var(--ease-out), opacity 180ms var(--ease-out)'
+                        }
+                      : { contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' })
+                  }}
+                  className={`ws-panel overflow-hidden flex flex-col group ${
+                    isSelectMode && isSelectable ? 'cursor-pointer' : ''
+                  } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
                 >
-                  <h3 className="text-xs font-semibold line-clamp-2 leading-snug flex items-center gap-1.5">
-                    <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <TitleTooltip as="span" text={group.label} className="truncate" />
-                  </h3>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {t.library.itemsCount(group.items.length)}
-                  </p>
-                </div>
+                  <div
+                    onClick={(e) => {
+                      if (isSelectMode && isSelectable) {
+                        e.stopPropagation();
+                        toggleSelectedGroupKey(group.key);
+                        return;
+                      }
+                      setSelectedPlaylistFolder(group.key);
+                    }}
+                    className="relative aspect-video bg-black/40 cursor-pointer overflow-hidden"
+                  >
+                    <MediaThumbnail item={group.coverItem} mode="grid" />
+                    {isSelectMode && isSelectable && (
+                      <div
+                        className={`absolute top-2 right-2 z-10 w-6 h-6 rounded-[7px] border flex items-center justify-center shadow-md transition-colors ${
+                          isSelected
+                            ? 'bg-rose-500 border-rose-400 text-white'
+                            : 'bg-black/65 border-white/25 text-white/75'
+                        }`}
+                      >
+                        {isSelected ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                      </div>
+                    )}
+                    <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-black/75 text-[11px] font-semibold text-white flex items-center gap-1.5 shadow">
+                      <Folder className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{t.library.itemsCount(group.items.length)}</span>
+                    </div>
+                    {!isSelectMode && (
+                      <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-3">
+                        <div className="max-w-full px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5">
+                          <FolderOpen className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                          <span className="truncate">{group.label}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onPlayMedia(group.items[0], group.items)}
-                    className="flex-1 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>{t.library.playPlaylist}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenLocation(group.items[0]?.filePath)}
-                    title={t.common.openFolder}
-                    className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                  </button>
-                  {!group.isSingle && group.folderPath && (
-                    <HoldToConfirmButton
-                      durationMs={5000}
-                      onConfirm={() => void executeDeleteFolder(group)}
-                      holdHint={t.library.holdToDeleteHint}
-                      title={t.library.deleteFileTitle}
-                      ariaLabel={t.library.deleteFileTitle}
-                      className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                  <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                    <div
+                      onClick={(e) => {
+                        if (isSelectMode && isSelectable) {
+                          e.stopPropagation();
+                          toggleSelectedGroupKey(group.key);
+                          return;
+                        }
+                        setSelectedPlaylistFolder(group.key);
+                      }}
+                      className="cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </HoldToConfirmButton>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {playlistGroups.map((group) => (
-            <div
-              key={group.key}
-              style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
-              className="ws-panel p-3 flex items-center justify-between gap-3"
-            >
-              <div
-                onClick={() => setSelectedPlaylistFolder(group.key)}
-                className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
-              >
-                <div className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0">
-                  <MediaThumbnail item={group.coverItem} mode="list" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate flex items-center gap-1.5">
-                    <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <TitleTooltip as="span" text={group.label} className="truncate" />
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    {t.library.itemsCount(group.items.length)}
-                  </div>
-                </div>
-              </div>
+                      <h3 className="text-xs font-semibold line-clamp-2 leading-snug flex items-center gap-1.5">
+                        <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                        <TitleTooltip as="span" text={group.label} className="truncate" />
+                      </h3>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        {t.library.itemsCount(group.items.length)}
+                      </p>
+                    </div>
 
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onPlayMedia(group.items[0], group.items)}
-                  className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    <div
+                      className="flex items-center gap-2"
+                      onClick={(e) => {
+                        if (isSelectMode) e.stopPropagation();
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onPlayMedia(group.items[0], group.items)}
+                        className="flex-1 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{t.library.playPlaylist}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenLocation(group.items[0]?.filePath)}
+                        title={t.common.openFolder}
+                        className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+                      {!group.isSingle && group.folderPath && (
+                        <HoldToConfirmButton
+                          durationMs={3000}
+                          onConfirm={() => void executeDeleteFolder(group)}
+                          holdHint={t.library.holdToDeleteHint}
+                          title={t.library.deleteFileTitle}
+                          ariaLabel={t.library.deleteFileTitle}
+                          className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </HoldToConfirmButton>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      ) : (
+        <>
+          {renderBulkActionBar(
+            playlistGroups
+              .filter((g) => !g.isSingle && Boolean(g.folderPath))
+              .map((g) => g.key),
+            selectedGroupKeys,
+            setSelectedGroupKeys,
+            () => void executeBulkDeleteFolders()
+          )}
+          <div className="space-y-2">
+            {playlistGroups.map((group) => {
+              const isSelectable = !group.isSingle && Boolean(group.folderPath);
+              const isCollapsing = collapsingKeys.has(group.key);
+              const isSelected = isSelectable && selectedGroupKeys.has(group.key);
+              return (
+                <div
+                  key={group.key}
+                  onClick={
+                    isSelectMode && isSelectable
+                      ? () => toggleSelectedGroupKey(group.key)
+                      : undefined
+                  }
+                  style={{
+                    ...(isCollapsing
+                      ? {
+                          maxHeight: '0px',
+                          opacity: 0,
+                          paddingTop: 0,
+                          paddingBottom: 0,
+                          marginTop: 0,
+                          marginBottom: 0,
+                          borderWidth: 0,
+                          overflow: 'hidden',
+                          pointerEvents: 'none' as const,
+                          transition:
+                            'max-height 240ms var(--ease-out), opacity 180ms var(--ease-out), padding 240ms var(--ease-out), margin 240ms var(--ease-out)'
+                        }
+                      : {
+                          contentVisibility: 'auto',
+                          containIntrinsicSize: 'auto 72px',
+                          maxHeight: '120px'
+                        })
+                  }}
+                  className={`ws-panel p-3 flex items-center justify-between gap-3 ${
+                    isSelectMode && isSelectable ? 'cursor-pointer' : ''
+                  } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
                 >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>{t.library.playPlaylist}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenLocation(group.items[0]?.filePath)}
-                  title={t.common.openFolder}
-                  className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                </button>
-                {!group.isSingle && group.folderPath && (
-                  <HoldToConfirmButton
-                    durationMs={5000}
-                    onConfirm={() => void executeDeleteFolder(group)}
-                    holdHint={t.library.holdToDeleteHint}
-                    title={t.library.deleteFileTitle}
-                    ariaLabel={t.library.deleteFileTitle}
-                    className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                  <div
+                    onClick={(e) => {
+                      if (isSelectMode && isSelectable) {
+                        e.stopPropagation();
+                        toggleSelectedGroupKey(group.key);
+                        return;
+                      }
+                      setSelectedPlaylistFolder(group.key);
+                    }}
+                    className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </HoldToConfirmButton>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+                    {isSelectMode && isSelectable && (
+                      <div
+                        className={`w-5 h-5 rounded-[7px] border flex items-center justify-center flex-shrink-0 transition-colors ${
+                          isSelected
+                            ? 'bg-rose-500 border-rose-400 text-white'
+                            : 'bg-white/[0.05] border-white/20 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                      </div>
+                    )}
+                    <div className="w-16 h-10 rounded-lg bg-black/40 flex items-center justify-center overflow-hidden flex-shrink-0">
+                      <MediaThumbnail item={group.coverItem} mode="list" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                        <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                        <TitleTooltip as="span" text={group.label} className="truncate" />
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {t.library.itemsCount(group.items.length)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center gap-2 flex-shrink-0"
+                    onClick={(e) => {
+                      if (isSelectMode) e.stopPropagation();
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onPlayMedia(group.items[0], group.items)}
+                      className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{t.library.playPlaylist}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLocation(group.items[0]?.filePath)}
+                      title={t.common.openFolder}
+                      className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 transition-colors"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                    </button>
+                    {!group.isSingle && group.folderPath && (
+                      <HoldToConfirmButton
+                        durationMs={3000}
+                        onConfirm={() => void executeDeleteFolder(group)}
+                        holdHint={t.library.holdToDeleteHint}
+                        title={t.library.deleteFileTitle}
+                        ariaLabel={t.library.deleteFileTitle}
+                        className="p-2 rounded-[7px] bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-slate-300 hover:text-rose-300 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </HoldToConfirmButton>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {orderEditorTarget && (

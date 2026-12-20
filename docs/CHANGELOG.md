@@ -4,6 +4,20 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.7]` — `chang_dev` Branch
+
+### Added
+- **Playlist & custom playlist multi-select (`LibraryView.tsx`)**: Enabled Select mode with checkboxes, Select all / Deselect all, and 3-second hold-to-confirm bulk deletion in both **By playlist** (grid & list) and **Custom** overviews.
+- **Theme palette reference (`docs/THEMES.md`)**: Documented CSS tokens and color values for all 7 themes plus System auto-resolution.
+
+### Changed
+- **3-second hold-to-delete & tooltip polish (`HoldToConfirmButton.tsx`, `LibraryView.tsx`, all 9 locales)**: Shortened hold confirmation from `5s` to `3s` (including custom playlists), matched trash button heights, and portaled a centered theme-aware `Hold 3s` tooltip directly above the button.
+- **Format-aware duplicate check (`PlaylistImportModal.tsx`)**: Matched each track against audio or video library entries based on its effective download format (`video` for Official MV, `audio` for Audio or `audio-fallback` YT Music tracks).
+- **Light & Ice Cream contrast, hover, and spacing (`index.css`, `index.html`, `LibraryView.tsx`, `SegmentedPills.tsx`)**: Tuned Ice Cream strawberry pink palette and button contrast, made text `::selection` follow `--accent-pink`, fixed player prev/next arrow hover on light/accent themes, normalized library toolbar `12px` gaps, and applied concentric radii to import mode cards.
+- **Smooth motion & modal compositing (`SegmentedPills.tsx`, `index.css`, `PlaylistImportModal.tsx`, `PlaylistOrderModal.tsx`)**: Preserved smooth pill glide across tab & Appearance theme switches, added tactile `scale: 0.965` button press feedback, and isolated modal `backdrop-blur-sm` scrims to prevent diagonal WebView2 compositing seams.
+
+---
+
 ## `[1.11.6]` — `chang_dev` Branch
 
 ### Added

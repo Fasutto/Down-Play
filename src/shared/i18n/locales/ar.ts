@@ -161,7 +161,7 @@ export const ar: TranslationSchema = {
     deleteFileTitle: 'حذف الملف',
     deleteFileConfirm: (title) => `نقل "${title}" إلى سلة المحذوفات؟`,
     deleteFileConfirmBtn: 'حذف',
-    holdToDeleteHint: 'اضغط مطولاً 5 ثوانٍ',
+    holdToDeleteHint: 'اضغط مطولاً 3 ثوانٍ',
     selectModeBtn: 'تحديد',
     selectModeCancel: 'إلغاء',
     selectAllBtn: 'تحديد الكل',

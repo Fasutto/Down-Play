@@ -161,7 +161,7 @@ export const hi: TranslationSchema = {
     deleteFileTitle: 'फ़ाइल हटाएं',
     deleteFileConfirm: (title) => `"${title}" को रीसायकल बिन में ले जाएं?`,
     deleteFileConfirmBtn: 'हटाएं',
-    holdToDeleteHint: '5 सेकंड दबाएं',
+    holdToDeleteHint: '3 सेकंड दबाएं',
     selectModeBtn: 'चुनें',
     selectModeCancel: 'रद्द करें',
     selectAllBtn: 'सभी चुनें',

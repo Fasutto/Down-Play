@@ -161,7 +161,7 @@ export const fr: TranslationSchema = {
     deleteFileTitle: 'Supprimer le fichier',
     deleteFileConfirm: (title) => `Déplacer « ${title} » vers la corbeille ?`,
     deleteFileConfirmBtn: 'Supprimer',
-    holdToDeleteHint: 'Maintenir 5s',
+    holdToDeleteHint: 'Maintenir 3s',
     selectModeBtn: 'Sélectionner',
     selectModeCancel: 'Annuler',
     selectAllBtn: 'Tout sélectionner',

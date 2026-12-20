@@ -161,7 +161,7 @@ export const ja: TranslationSchema = {
     deleteFileTitle: 'ファイルを削除',
     deleteFileConfirm: (title) => `「${title}」をごみ箱に移動しますか？`,
     deleteFileConfirmBtn: '削除',
-    holdToDeleteHint: '5秒長押し',
+    holdToDeleteHint: '3秒長押し',
     selectModeBtn: '選択',
     selectModeCancel: 'キャンセル',
     selectAllBtn: 'すべて選択',

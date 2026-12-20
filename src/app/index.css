@@ -85,6 +85,21 @@
   color: #ffffff !important;
 }
 
+.light-theme .text-rose-200,
+.light-theme .text-rose-300 {
+  color: #be123c;
+}
+
+.light-theme .dark-surface.text-rose-200,
+.light-theme .dark-surface .text-rose-200 {
+  color: #fecdd3 !important;
+}
+
+.light-theme .dark-surface.text-rose-300,
+.light-theme .dark-surface .text-rose-300 {
+  color: #fda4af !important;
+}
+
 .light-theme .text-slate-200,
 .light-theme .text-slate-300 {
   color: #1e293b;
@@ -105,6 +120,11 @@
 
 .light-theme .dark-surface.bg-white\/\[0\.08\] {
   background-color: rgba(255, 255, 255, 0.14);
+}
+
+.light-theme .dark-surface.hover\:bg-rose-500:hover {
+  background-color: var(--accent-pink);
+  border-color: var(--accent-pink);
 }
 
 .light-theme .border-white\/\[0\.05\],
@@ -148,13 +168,13 @@
   --border-subtle: rgba(88, 122, 108, 0.16);
   --text-primary: #222624;
   --text-secondary: #5a6660;
-  --accent-pink: #df7392;
-  --accent-pink-hover: #cb5c7c;
-  --accent-soft: rgba(223, 115, 146, 0.16);
-  --accent-text: #c25072;
-  --accent-text-light: #b34365;
-  --accent-border: rgba(223, 115, 146, 0.5);
-  --accent-glow: rgba(223, 115, 146, 0.3);
+  --accent-pink: #e38ca6;
+  --accent-pink-hover: #d1728f;
+  --accent-soft: rgba(227, 140, 166, 0.22);
+  --accent-text: #a84262;
+  --accent-text-light: #8f3150;
+  --accent-border: rgba(215, 118, 148, 0.55);
+  --accent-glow: rgba(227, 140, 166, 0.34);
   --scrollbar-thumb: rgba(88, 122, 108, 0.25);
   --scrollbar-thumb-hover: rgba(88, 122, 108, 0.42);
 }
@@ -287,6 +307,12 @@
   background-color: var(--accent-pink);
 }
 
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .hover\:bg-rose-500:hover,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface.hover\:bg-rose-500:hover {
+  background-color: var(--accent-pink);
+  border-color: var(--accent-pink);
+}
+
 :is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500.hover\:bg-rose-600:hover {
   background-color: var(--accent-pink-hover);
 }
@@ -305,8 +331,16 @@
   box-shadow: 0 10px 15px -3px var(--accent-glow);
 }
 
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/85 {
+  background-color: var(--accent-pink);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/10,
 :is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/15,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/20 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/20,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/30,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .hover\:bg-rose-500\/20:hover,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .hover\:bg-rose-500\/30:hover {
   background-color: var(--accent-soft);
 }
 
@@ -314,8 +348,19 @@
   color: var(--accent-text);
 }
 
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .text-rose-200,
 :is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .text-rose-300 {
   color: var(--accent-text-light);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface.text-rose-200,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface .text-rose-200 {
+  color: #fecdd3 !important;
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface.text-rose-300,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface .text-rose-300 {
+  color: #fda4af !important;
 }
 
 :is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .border-rose-500\/40,
@@ -326,12 +371,19 @@
   border-color: var(--accent-border);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .ring-rose-500\/40 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .ring-rose-500\/40,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .ring-rose-500\/80 {
   --tw-ring-color: var(--accent-border);
 }
 
 :is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .accent-rose-500 {
   accent-color: var(--accent-pink);
+}
+
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream)::selection,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) *::selection {
+  background-color: var(--accent-pink);
+  color: #ffffff;
 }
 
 * {
@@ -354,8 +406,13 @@ body {
   user-select: none;
 }
 
+::selection {
+  background-color: var(--accent-pink);
+  color: #ffffff;
+}
+
 body.theme-transition,
-body.theme-transition *:not(video),
+body.theme-transition *:not(video):not(.segmented-glide-pill),
 body.theme-transition *::before,
 body.theme-transition *::after {
   transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease !important;
@@ -499,6 +556,21 @@ code, .font-mono {
   box-shadow: none;
 }
 
+button:not(:disabled):not([data-hold-confirm]) {
+  transition:
+    scale 140ms var(--ease-out),
+    transform 160ms var(--ease-out),
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    opacity 150ms ease,
+    box-shadow 180ms ease;
+}
+
+button:not(:disabled):not([data-hold-confirm]):active {
+  scale: 0.965;
+}
+
 /* Shimmer Progress Effect */
 @keyframes shimmerAnim {
   0% { transform: translateX(-100%); }
@@ -541,6 +613,9 @@ code, .font-mono {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    scale: 1;
+  }
   .animate-dropdown-in {
     animation-duration: 100ms;
     transform: none !important;

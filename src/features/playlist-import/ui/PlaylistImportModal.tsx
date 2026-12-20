@@ -30,7 +30,6 @@ import { SubtitlePicker } from '../../analyzer/ui/SubtitlePicker';
 import { extractRawErrorMessage, localizeImportError } from '../domain/importErrors';
 import {
   buildExistingDuplicateKeySet,
-  findDownloadedTrackIndices,
   isTrackInDuplicateKeySet,
 } from '../domain/importDuplicates';
 import { detectExternalPlaylistSource } from '../domain/externalPlaylistUrl';
@@ -128,8 +127,12 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(
     () => new Set(d?.selectedIndices ?? [])
   );
-  const [rootTitles, setRootTitles] = useState<string[]>([]);
-  const [subTitles, setSubTitles] = useState<string[]>([]);
+  const [rootLibraryEntries, setRootLibraryEntries] = useState<
+    Array<{ title: string; format: 'audio' | 'video' }>
+  >([]);
+  const [subLibraryEntries, setSubLibraryEntries] = useState<
+    Array<{ title: string; format: 'audio' | 'video' }>
+  >([]);
   const [skipExisting, setSkipExisting] = useState(d?.skipExisting ?? true);
   const [openAltRowIndex, setOpenAltRowIndex] = useState<number | null>(null);
   const [subMode, setSubMode] = useState<'none' | 'all' | 'custom'>(d?.subMode ?? 'none');
@@ -138,20 +141,40 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const justResetRef = useRef(false);
   const backdropMouseDownRef = useRef(false);
 
-  const existingTitles = useMemo(() => [...subTitles, ...rootTitles], [subTitles, rootTitles]);
-  const existingKeySet = useMemo(
-    () => buildExistingDuplicateKeySet(existingTitles),
-    [existingTitles]
-  );
-  const duplicateIndices = useMemo(
-    () => findDownloadedTrackIndices(matches, existingTitles, existingKeySet),
-    [matches, existingTitles, existingKeySet]
-  );
+  const { existingAudioKeySet, existingVideoKeySet } = useMemo(() => {
+    const allEntries = [...subLibraryEntries, ...rootLibraryEntries];
+    return {
+      existingAudioKeySet: buildExistingDuplicateKeySet(
+        allEntries.filter((entry) => entry.format === 'audio').map((entry) => entry.title)
+      ),
+      existingVideoKeySet: buildExistingDuplicateKeySet(
+        allEntries.filter((entry) => entry.format === 'video').map((entry) => entry.title)
+      )
+    };
+  }, [subLibraryEntries, rootLibraryEntries]);
+
+  const duplicateIndices = useMemo(() => {
+    const indices = new Set<number>();
+    for (const item of matches) {
+      if (!item?.matched) continue;
+      const effectiveFormat =
+        matchMode === 'video' && item.matchMode !== 'audio-fallback' ? 'video' : 'audio';
+      const keySet = effectiveFormat === 'video' ? existingVideoKeySet : existingAudioKeySet;
+      if (isTrackInDuplicateKeySet(item, keySet)) {
+        indices.add(item.index);
+      }
+    }
+    return indices;
+  }, [matches, matchMode, existingAudioKeySet, existingVideoKeySet]);
 
   const skipExistingRef = useRef(skipExisting);
   skipExistingRef.current = skipExisting;
-  const existingKeySetRef = useRef(existingKeySet);
-  existingKeySetRef.current = existingKeySet;
+  const matchModeRef = useRef(matchMode);
+  matchModeRef.current = matchMode;
+  const existingAudioKeySetRef = useRef(existingAudioKeySet);
+  existingAudioKeySetRef.current = existingAudioKeySet;
+  const existingVideoKeySetRef = useRef(existingVideoKeySet);
+  existingVideoKeySetRef.current = existingVideoKeySet;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionRef = useRef<string>('');
@@ -220,7 +243,13 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             });
             if (
               ev.item?.matched &&
-              (!skipExistingRef.current || !isTrackInDuplicateKeySet(ev.item, existingKeySetRef.current))
+              (!skipExistingRef.current ||
+                !isTrackInDuplicateKeySet(
+                  ev.item,
+                  matchModeRef.current === 'video' && ev.item.matchMode !== 'audio-fallback'
+                    ? existingVideoKeySetRef.current
+                    : existingAudioKeySetRef.current
+                ))
             ) {
               setSelectedIndices((prev) => {
                 const next = new Set(prev);
@@ -248,7 +277,13 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               for (const item of finalList) {
                 if (
                   item?.matched &&
-                  (!skipExistingRef.current || !isTrackInDuplicateKeySet(item, existingKeySetRef.current))
+                  (!skipExistingRef.current ||
+                    !isTrackInDuplicateKeySet(
+                      item,
+                      matchModeRef.current === 'video' && item.matchMode !== 'audio-fallback'
+                        ? existingVideoKeySetRef.current
+                        : existingAudioKeySetRef.current
+                    ))
                 ) {
                   next.add(item.index);
                 }
@@ -435,17 +470,24 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || !downloadPath) {
-      setRootTitles([]);
+      setRootLibraryEntries([]);
       return;
     }
     let cancelled = false;
     PlatformService.getLocalLibrary(downloadPath)
       .then((items) => {
         if (cancelled) return;
-        setRootTitles(items.map((item) => item.title || item.fileName || '').filter(Boolean));
+        setRootLibraryEntries(
+          items
+            .map((item) => ({
+              title: item.title || item.fileName || '',
+              format: (item.format === 'video' ? 'video' : 'audio') as 'audio' | 'video'
+            }))
+            .filter((entry) => Boolean(entry.title))
+        );
       })
       .catch(() => {
-        if (!cancelled) setRootTitles([]);
+        if (!cancelled) setRootLibraryEntries([]);
       });
     return () => {
       cancelled = true;
@@ -454,7 +496,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || !playlist || !downloadPath) {
-      setSubTitles([]);
+      setSubLibraryEntries([]);
       return;
     }
     let cancelled = false;
@@ -464,7 +506,14 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         const targetDir = joinDownloadPath(downloadPath, sub);
         const subItems = await PlatformService.getLocalLibrary(targetDir).catch(() => []);
         if (cancelled) return;
-        setSubTitles(subItems.map((item) => item.title || item.fileName || '').filter(Boolean));
+        setSubLibraryEntries(
+          subItems
+            .map((item) => ({
+              title: item.title || item.fileName || '',
+              format: (item.format === 'video' ? 'video' : 'audio') as 'audio' | 'video'
+            }))
+            .filter((entry) => Boolean(entry.title))
+        );
       } catch {
         // ignore
       }
@@ -579,7 +628,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
       onMouseDown={(e) => {
         backdropMouseDownRef.current = e.target === e.currentTarget;
       }}
@@ -591,7 +640,11 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-3xl max-h-[88vh] rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/75 backdrop-blur-sm pointer-events-none"
+      />
+      <div
+        className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] w-full max-w-3xl max-h-[88vh] rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -631,13 +684,13 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               />
 
               {/* Format preference before fetching */}
-              <div className="ws-panel-subtle p-3.5 space-y-2">
+              <div className="ws-panel-subtle !rounded-[20px] p-3 space-y-2.5">
                 <div className="text-xs font-semibold text-slate-300">{t.importModal.modeLabel}</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setMatchMode('audio')}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2.5 rounded-[7px] border text-left transition-all ${
                       matchMode === 'audio'
                         ? 'bg-sky-500/15 border-sky-500/60'
                         : 'bg-white/[0.03] border-white/[0.08] opacity-75 hover:opacity-100'
@@ -652,7 +705,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setMatchMode('video')}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2.5 rounded-[7px] border text-left transition-all ${
                       matchMode === 'video'
                         ? 'bg-rose-500/15 border-rose-500/60'
                         : 'bg-white/[0.03] border-white/[0.08] opacity-75 hover:opacity-100'

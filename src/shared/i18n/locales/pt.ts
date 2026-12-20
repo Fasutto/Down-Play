@@ -161,7 +161,7 @@ export const pt: TranslationSchema = {
     deleteFileTitle: 'Excluir arquivo',
     deleteFileConfirm: (title) => `Mover "${title}" para a Lixeira?`,
     deleteFileConfirmBtn: 'Excluir',
-    holdToDeleteHint: 'Segure 5s',
+    holdToDeleteHint: 'Segure 3s',
     selectModeBtn: 'Selecionar',
     selectModeCancel: 'Cancelar',
     selectAllBtn: 'Selecionar tudo',
