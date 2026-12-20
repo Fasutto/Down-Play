@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Link2,
@@ -574,7 +575,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     onClose();
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
       onMouseDown={(e) => {
@@ -1201,6 +1202,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

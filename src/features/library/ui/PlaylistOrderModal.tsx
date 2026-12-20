@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
@@ -296,7 +297,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     }
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onMouseDown={(e) => {
@@ -326,7 +327,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
             <p className="text-xs text-slate-400 mt-1">{t.library.editOrderJsonHint}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            <div className="flex items-center rounded-lg bg-black/30 border border-white/[0.08] p-0.5 text-[11px]">
+            <div className="flex items-center rounded-lg bg-[var(--bg-card-subtle)] border border-[var(--border-subtle)] p-0.5 text-[11px]">
               <button
                 type="button"
                 disabled={isLoading || isSaving}
@@ -431,7 +432,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                               setEditingPosIdx(null);
                             }
                           }}
-                          className="w-10 px-1 py-0.5 rounded bg-black/50 border border-rose-500/60 text-center text-xs font-mono text-white focus:outline-none flex-shrink-0"
+                          className="w-10 px-1 py-0.5 rounded bg-[var(--bg-card-subtle)] border border-rose-500/60 text-center text-xs font-mono text-[var(--text-primary)] focus:outline-none flex-shrink-0"
                         />
                       ) : (
                         <button
@@ -463,8 +464,8 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-medium text-slate-100 truncate">{row.title}</p>
-                        <p className="text-[11px] text-slate-400 truncate">
+                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">{row.title}</p>
+                        <p className="text-[11px] text-[var(--text-secondary)] truncate">
                           {row.channel || row.fileName}
                         </p>
                       </div>
@@ -506,7 +507,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
               disabled={isLoading || isSaving}
               spellCheck={false}
               rows={14}
-              className="w-full flex-1 min-h-[260px] rounded-xl bg-black/40 border border-white/[0.1] focus:border-rose-500/60 focus:outline-none p-3 text-xs font-mono text-slate-200 resize-y"
+              className="w-full flex-1 min-h-[260px] rounded-xl bg-[var(--bg-card-subtle)] border border-[var(--border-subtle)] focus:border-rose-500/60 focus:outline-none p-3 text-xs font-mono text-[var(--text-primary)] resize-y"
             />
           </div>
         )}
@@ -536,6 +537,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

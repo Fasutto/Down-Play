@@ -16,6 +16,9 @@
   --accent-pink-hover: #e11d48;
   --scrollbar-thumb: rgba(255, 255, 255, 0.14);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .light-theme {
@@ -32,7 +35,8 @@
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.38);
 }
 
-.light-theme .text-white {
+.light-theme .text-white,
+.light-theme .text-slate-100 {
   color: #0f172a;
 }
 
@@ -63,6 +67,8 @@
 .light-theme .from-rose-500:hover,
 .light-theme .dark-surface.text-white,
 .light-theme .dark-surface .text-white,
+.light-theme .dark-surface.text-slate-100,
+.light-theme .dark-surface .text-slate-100,
 .light-theme .dark-surface.text-slate-200,
 .light-theme .dark-surface .text-slate-200,
 .light-theme .dark-surface.text-slate-300,
@@ -211,6 +217,9 @@
   --accent-pink-hover: #e11d48;
   --scrollbar-thumb: rgba(255, 255, 255, 0.14);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .theme-midnight {

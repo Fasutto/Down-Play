@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.2]` — `chang_dev` Branch
+
+### Fixed
+- **Import modal top backdrop gap**: Portaled `PlaylistImportModal` and `PlaylistOrderModal` to `document.body` via `createPortal` so `fixed inset-0` covers `100vw × 100vh` without inheriting `space-y-5` top margin.
+- **Light-theme contrast in `PlaylistOrderModal`**: Added `.light-theme .text-slate-100` contrast rule in `index.css` and switched row text, tab switcher, position input, and JSON `<textarea>` in `PlaylistOrderModal.tsx` to theme variables (`--text-primary`, `--text-secondary`, `--bg-card-subtle`, `--border-subtle`) so text and editor backgrounds render clearly in **Light** and **Ice Cream** themes.
+
+---
+
 ## `[1.11.1]` — `chang_dev` Branch
 
 ### Added
