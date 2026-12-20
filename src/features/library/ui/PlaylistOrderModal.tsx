@@ -175,9 +175,15 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
   };
 
   const handleRowPointerDown = (e: React.PointerEvent<HTMLDivElement>, startIndex: number) => {
-    if (isSaving || e.button !== 0) return;
+    if (isSaving || e.button !== 0 || dragIndexRef.current !== null) return;
     const target = e.target as HTMLElement | null;
     if (target && target.closest('button, input, textarea, a')) return;
+
+    const container = listRef.current;
+    if (!container) return;
+    const rowNodes = Array.from(container.querySelectorAll<HTMLElement>('[data-order-row]'));
+    const draggedNode = rowNodes[startIndex];
+    if (!draggedNode || rowNodes.length === 0) return;
 
     e.preventDefault();
     dragIndexRef.current = startIndex;
@@ -185,48 +191,151 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'grabbing';
 
-    const onPointerMove = (ev: PointerEvent) => {
-      const container = listRef.current;
-      const currentIdx = dragIndexRef.current;
-      if (!container || currentIdx === null) return;
+    const startY = e.clientY;
+    const startScrollTop = container.scrollTop;
+    const rects = rowNodes.map((node) => node.getBoundingClientRect());
+    const slotTops = rects.map((r) => r.top + startScrollTop);
+    const slotMids = rects.map((r) => r.top + startScrollTop + r.height / 2);
+    const slotStride =
+      rects.length > 1
+        ? rects[1].top - rects[0].top
+        : rects[0].height + 4;
+    const initialDraggedMid = slotMids[startIndex];
 
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    draggedNode.style.position = 'relative';
+    draggedNode.style.zIndex = '20';
+    draggedNode.style.willChange = 'transform, box-shadow';
+    draggedNode.style.transition = prefersReducedMotion
+      ? 'none'
+      : 'box-shadow 160ms var(--ease-out)';
+    draggedNode.style.boxShadow =
+      '0 18px 40px -10px rgba(0, 0, 0, 0.55), 0 6px 16px -4px rgba(0, 0, 0, 0.35)';
+    draggedNode.style.transform = prefersReducedMotion
+      ? 'translate3d(0, 0, 0)'
+      : 'translate3d(0, 0, 0) scale(1.025)';
+
+    rowNodes.forEach((node, idx) => {
+      if (idx === startIndex) return;
+      node.style.willChange = 'transform';
+      node.style.transition = prefersReducedMotion
+        ? 'none'
+        : 'transform 200ms var(--ease-out)';
+    });
+
+    let overIndex = startIndex;
+    let lastClientY = startY;
+    let autoScrollRaf = 0;
+
+    const updateDrag = (clientY: number) => {
+      lastClientY = clientY;
+      const dy = clientY - startY + (container.scrollTop - startScrollTop);
+      draggedNode.style.transform = prefersReducedMotion
+        ? `translate3d(0, ${dy}px, 0)`
+        : `translate3d(0, ${dy}px, 0) scale(1.025)`;
+
+      const draggedMid = initialDraggedMid + dy;
+      let targetIdx = startIndex;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < slotMids.length; i++) {
+        const dist = Math.abs(draggedMid - slotMids[i]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          targetIdx = i;
+        }
+      }
+
+      if (targetIdx !== overIndex) {
+        overIndex = targetIdx;
+        rowNodes.forEach((node, idx) => {
+          if (idx === startIndex) return;
+          let shift = 0;
+          if (startIndex < overIndex && idx > startIndex && idx <= overIndex) {
+            shift = -slotStride;
+          } else if (startIndex > overIndex && idx >= overIndex && idx < startIndex) {
+            shift = slotStride;
+          }
+          node.style.transform = shift === 0 ? '' : `translate3d(0, ${shift}px, 0)`;
+        });
+      }
+    };
+
+    const tickAutoScroll = () => {
+      if (dragIndexRef.current === null) return;
       const containerRect = container.getBoundingClientRect();
       const edge = 44;
-      if (ev.clientY < containerRect.top + edge) {
-        container.scrollTop -= 12;
-      } else if (ev.clientY > containerRect.bottom - edge) {
-        container.scrollTop += 12;
+      let delta = 0;
+      if (lastClientY < containerRect.top + edge) {
+        delta = -10;
+      } else if (lastClientY > containerRect.bottom - edge) {
+        delta = 10;
       }
-
-      const rowNodes = Array.from(container.querySelectorAll<HTMLElement>('[data-order-row]'));
-      if (rowNodes.length === 0) return;
-
-      let targetIdx = currentIdx;
-      for (let i = 0; i < rowNodes.length; i++) {
-        const rect = rowNodes[i].getBoundingClientRect();
-        const midY = rect.top + rect.height / 2;
-        if (ev.clientY < midY) {
-          targetIdx = i;
-          break;
+      if (delta !== 0) {
+        const prevTop = container.scrollTop;
+        container.scrollTop += delta;
+        if (container.scrollTop !== prevTop) {
+          updateDrag(lastClientY);
         }
-        targetIdx = i;
+        autoScrollRaf = window.requestAnimationFrame(tickAutoScroll);
+      } else {
+        autoScrollRaf = 0;
       }
+    };
 
-      if (targetIdx !== currentIdx) {
-        moveRow(currentIdx, targetIdx);
-        dragIndexRef.current = targetIdx;
-        setDragIndex(targetIdx);
+    const onPointerMove = (ev: PointerEvent) => {
+      updateDrag(ev.clientY);
+      const containerRect = container.getBoundingClientRect();
+      const edge = 44;
+      if (
+        (ev.clientY < containerRect.top + edge || ev.clientY > containerRect.bottom - edge) &&
+        !autoScrollRaf
+      ) {
+        autoScrollRaf = window.requestAnimationFrame(tickAutoScroll);
       }
+    };
+
+    const finishCleanup = () => {
+      rowNodes.forEach((node) => {
+        node.style.transform = '';
+        node.style.transition = '';
+        node.style.zIndex = '';
+        node.style.position = '';
+        node.style.willChange = '';
+        node.style.boxShadow = '';
+      });
+      if (overIndex !== startIndex) {
+        moveRow(startIndex, overIndex);
+      }
+      dragIndexRef.current = null;
+      setDragIndex(null);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
     };
 
     const stopDrag = () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', stopDrag);
       window.removeEventListener('pointercancel', stopDrag);
-      dragIndexRef.current = null;
-      setDragIndex(null);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
+      if (autoScrollRaf) {
+        window.cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
+
+      if (prefersReducedMotion) {
+        finishCleanup();
+        return;
+      }
+
+      const settleDy = slotTops[overIndex] - slotTops[startIndex];
+      draggedNode.style.transition =
+        'transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out)';
+      draggedNode.style.transform = `translate3d(0, ${settleDy}px, 0) scale(1)`;
+      draggedNode.style.boxShadow = '';
+
+      window.setTimeout(finishCleanup, 180);
     };
 
     window.addEventListener('pointermove', onPointerMove);

@@ -4,6 +4,16 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.5]` — `chang_dev` Branch
+
+### Added
+- **Expandable notification toast stack (`ToastStack.tsx`)**: Replaced single-toast replacement with a compressed layered stack (up to 5 toasts) that fans out smoothly (`360ms`) on hover or click/tap using measured card heights, pauses auto-dismiss timers while expanded, and supports per-toast dismiss or Clear All.
+
+### Changed
+- **Drag-lift & list parting (`PlaylistOrderModal.tsx`)**: Replaced live array splicing during pointer drag with direct DOM `translate3d` + `scale(1.025)` lift, growing elevated shadow, `200ms` sibling list parting around the dragged slot, edge auto-scroll, and a `180ms` settle-to-slot transition before committing the reorder.
+
+---
+
 ## `[1.11.4]` — `chang_dev` Branch
 
 ### Added

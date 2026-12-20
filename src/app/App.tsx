@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
 import { TopNavbar } from '../shared/ui/TopNavbar';
 import { Sidebar } from '../shared/ui/Sidebar';
+import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
 import { AnalyzerView } from '../features/analyzer/ui/AnalyzerView';
 import { QueueView } from '../features/queue/ui/QueueView';
 import { LibraryView } from '../features/library/ui/LibraryView';
@@ -47,7 +48,6 @@ import {
   VideoCodec,
   Language
 } from '../shared/types';
-import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { STORAGE_KEYS } from '../shared/constants/storageKeys';
 import {
   DEFAULT_SERVER_URL,
@@ -104,7 +104,7 @@ export const App: React.FC = () => {
   const [currentUrl, setCurrentUrl] = useState('');
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [tasks, setTasks] = useState<DownloadTask[]>(loadPersistedQueue);
-  const [toast, setToast] = useState<{ message: string; type: 'error' | 'success' } | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatusInfo | undefined>(undefined);
 
   // Persistent selections across tabs & editable title
@@ -176,7 +176,14 @@ export const App: React.FC = () => {
   tasksRef.current = tasks;
   const settingsRef = useRef<AppSettings>(settings);
   const emaTrackerRef = useRef<DownloadEmaTracker>(new DownloadEmaTracker());
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimersRef = useRef<
+    Map<
+      string,
+      { timer: ReturnType<typeof setTimeout> | null; remainingMs: number; startedAt: number }
+    >
+  >(new Map());
+  const toastPausedRef = useRef(false);
+  const toastSeqRef = useRef(0);
   const themeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [uiZoom, setUiZoom] = useState<number>(() => loadUiZoom());
   const uiZoomRef = useRef<number>(uiZoom);
@@ -254,24 +261,100 @@ export const App: React.FC = () => {
     };
   }, [updateUiZoom]);
 
-  const showToast = useCallback((message: string, type: 'error' | 'success' = 'success') => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
+  const dismissToast = useCallback((id: string) => {
+    const entry = toastTimersRef.current.get(id);
+    if (entry?.timer) {
+      clearTimeout(entry.timer);
     }
-    setToast({ message, type });
-    toastTimerRef.current = setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, type === 'error' ? 60_000 : 4500);
+    toastTimersRef.current.delete(id);
+    setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const dismissToast = useCallback(() => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-    setToast(null);
+  const clearAllToasts = useCallback(() => {
+    toastTimersRef.current.forEach((entry) => {
+      if (entry.timer) clearTimeout(entry.timer);
+    });
+    toastTimersRef.current.clear();
+    setToasts([]);
   }, []);
+
+  const scheduleToastTimer = useCallback(
+    (id: string, delayMs: number) => {
+      if (toastPausedRef.current) {
+        toastTimersRef.current.set(id, {
+          timer: null,
+          remainingMs: delayMs,
+          startedAt: Date.now()
+        });
+        return;
+      }
+      const timer = setTimeout(() => {
+        dismissToast(id);
+      }, delayMs);
+      toastTimersRef.current.set(id, {
+        timer,
+        remainingMs: delayMs,
+        startedAt: Date.now()
+      });
+    },
+    [dismissToast]
+  );
+
+  const handleToastPauseChange = useCallback(
+    (paused: boolean) => {
+      toastPausedRef.current = paused;
+      if (paused) {
+        const now = Date.now();
+        toastTimersRef.current.forEach((entry, id) => {
+          if (entry.timer) {
+            clearTimeout(entry.timer);
+            const elapsed = now - entry.startedAt;
+            const remainingMs = Math.max(400, entry.remainingMs - elapsed);
+            toastTimersRef.current.set(id, {
+              timer: null,
+              remainingMs,
+              startedAt: now
+            });
+          }
+        });
+      } else {
+        toastTimersRef.current.forEach((entry, id) => {
+          if (!entry.timer) {
+            scheduleToastTimer(id, entry.remainingMs);
+          }
+        });
+      }
+    },
+    [scheduleToastTimer]
+  );
+
+  const showToast = useCallback(
+    (message: string, type: 'error' | 'success' = 'success') => {
+      const id = `toast-${++toastSeqRef.current}-${Date.now()}`;
+      const durationMs = type === 'error' ? 60_000 : 4500;
+      const item: ToastItem = {
+        id,
+        message,
+        type,
+        createdAt: Date.now(),
+        durationMs
+      };
+      setToasts((prev) => {
+        const next = [item, ...prev];
+        if (next.length > 5) {
+          const evicted = next.slice(5);
+          evicted.forEach((e) => {
+            const entry = toastTimersRef.current.get(e.id);
+            if (entry?.timer) clearTimeout(entry.timer);
+            toastTimersRef.current.delete(e.id);
+          });
+        }
+        return next.slice(0, 5);
+      });
+      scheduleToastTimer(id, durationMs);
+    },
+    [scheduleToastTimer]
+  );
 
   const refreshEngineStatus = useCallback(() => {
     PlatformService.getEngineStatus()
@@ -1086,33 +1169,13 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Toast Notification */}
-        {toast && (
-          <div className="fixed top-14 right-5 z-50 animate-slide-up max-w-[min(32rem,calc(100vw-2.5rem))]">
-            <div
-              className={`dark-surface flex items-start gap-3 px-4 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
-                toast.type === 'success'
-                  ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
-                  : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
-              }`}
-            >
-              {toast.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              )}
-              <span className="text-xs font-semibold break-words leading-relaxed min-w-0">
-                {toast.message}
-              </span>
-              <button
-                onClick={dismissToast}
-                className="text-white/60 hover:text-white transition ml-2 shrink-0 mt-0.5"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
+        {/* Toast Notification Stack */}
+        <ToastStack
+          toasts={toasts}
+          onDismiss={dismissToast}
+          onClearAll={clearAllToasts}
+          onPauseChange={handleToastPauseChange}
+        />
 
         {/* Modern Compact Custom Title Bar */}
         <TopNavbar
