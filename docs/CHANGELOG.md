@@ -4,6 +4,14 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.11.4]` — `chang_dev` Branch
+
+### Added
+- **Tap-pill-glide segmented controls (`SegmentedPills.tsx`)**: Added a directional sliding pill indicator where the leading edge launches immediately (`180ms`) and the trailing edge catches up (`280ms + 35ms` delay), wired into `LibraryView` (type & grouping filters), `QueueView` (status filters), `SettingsView` (Appearance, Language, SponsorBlock, Resume Playback), `PlaylistImportModal` (URL / Text tabs), and `PlaylistOrderModal` (Visual / JSON tabs).
+- **Skeleton-handoff shimmer reveals (`SkeletonHandoff.tsx`)**: Replaced hard loading swaps with a continuous shimmer skeleton that sweeps off via a `380ms` `clip-path` wipe directly revealing live content in `AnalyzerView`, `LibraryView` (initial scan & async thumbnails), and `PlaylistImportModal`.
+
+---
+
 ## `[1.11.3]` — `chang_dev` Branch
 
 ### Added

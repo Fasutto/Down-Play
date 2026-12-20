@@ -545,4 +545,76 @@ code, .font-mono {
     animation-duration: 100ms;
     transform: none !important;
   }
+  .segmented-glide-pill {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+  }
+  .skeleton-handoff-overlay {
+    animation: skeletonFadeOut 150ms ease-out forwards !important;
+    clip-path: none !important;
+  }
+}
+
+@keyframes skeletonShimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-box {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-card-subtle);
+}
+
+.skeleton-box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+  animation: skeletonShimmerSweep 1.35s infinite ease-in-out;
+}
+
+.light-theme .skeleton-box::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+}
+
+@keyframes skeletonHandoffWipe {
+  0% {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    clip-path: inset(0 0 0 100%);
+    opacity: 0;
+  }
+}
+
+@keyframes skeletonFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.skeleton-handoff-overlay {
+  animation: skeletonHandoffWipe 380ms var(--ease-out) forwards;
 }

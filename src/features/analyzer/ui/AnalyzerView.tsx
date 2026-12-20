@@ -33,6 +33,7 @@ import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../../../shared/const
 const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
 import { SubtitlePicker } from './SubtitlePicker';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 
 const PlaylistImportModal = React.lazy(() =>
   import('../../playlist-import/ui/PlaylistImportModal').then((m) => ({ default: m.PlaylistImportModal }))
@@ -644,17 +645,46 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         </div>
       )}
 
-      {/* Cargando */}
-      {isLoading && (
-        <div className="ws-panel p-12 text-center space-y-3">
-          <Loader2 className="w-8 h-8 animate-spin text-rose-400 mx-auto" />
-          <p className="text-sm text-slate-300 font-medium">{t.analyzer.loadingInfo}</p>
-        </div>
-      )}
-
-      {/* Resultado y opciones */}
-      {metadata && !isLoading && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Cargando & Resultado y opciones (Skeleton Handoff) */}
+      {(isLoading || metadata) && (
+        <SkeletonHandoff
+          isLoading={isLoading}
+          skeleton={
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5" aria-hidden="true">
+              <div className="lg:col-span-5 ws-panel p-4 space-y-3.5">
+                <div className="aspect-video rounded-[7px] skeleton-box" />
+                <div className="h-3 w-24 rounded skeleton-box" />
+                <div className="h-9 w-full rounded-[7px] skeleton-box" />
+                <div className="flex items-center gap-2 pt-1">
+                  <div className="w-7 h-7 rounded-full skeleton-box" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-3 w-36 rounded skeleton-box" />
+                    <div className="h-2.5 w-24 rounded skeleton-box" />
+                  </div>
+                </div>
+              </div>
+              <div className="lg:col-span-7 ws-panel p-5 flex flex-col justify-between space-y-5">
+                <div className="space-y-4">
+                  <div className="h-3 w-32 rounded skeleton-box" />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="h-10 rounded-[7px] skeleton-box" />
+                    <div className="h-10 rounded-[7px] skeleton-box" />
+                  </div>
+                  <div className="h-3 w-28 rounded skeleton-box" />
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="h-9 rounded-[7px] skeleton-box" />
+                    <div className="h-9 rounded-[7px] skeleton-box" />
+                    <div className="h-9 rounded-[7px] skeleton-box" />
+                  </div>
+                  <div className="h-10 w-full rounded-[7px] skeleton-box" />
+                </div>
+                <div className="h-11 w-full rounded-[7px] skeleton-box" />
+              </div>
+            </div>
+          }
+        >
+          {metadata && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Vista previa + Título */}
           <div className="lg:col-span-5 ws-panel p-4 space-y-3.5">
             <div className="relative aspect-video rounded-[7px] overflow-hidden bg-black/40 border border-white/[0.06] group">
@@ -1049,6 +1079,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
             </button>
           </div>
         </div>
+          )}
+        </SkeletonHandoff>
       )}
 
       {(importModalMounted || showImportModal) && (

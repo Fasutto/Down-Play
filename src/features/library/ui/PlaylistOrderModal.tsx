@@ -14,6 +14,7 @@ import {
 import { DownloadTask } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { useLanguage } from '../../../app/providers/LanguageContext';
+import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 
 interface PlaylistOrderModalProps {
   folderPath: string;
@@ -327,34 +328,27 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
             <p className="text-xs text-slate-400 mt-1">{t.library.editOrderJsonHint}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            <div className="flex items-center rounded-lg bg-[var(--bg-card-subtle)] border border-[var(--border-subtle)] p-0.5 text-[11px]">
-              <button
-                type="button"
-                disabled={isLoading || isSaving}
-                onClick={() => handleSwitchMode('visual')}
-                className={`px-2.5 py-1 rounded-[7px] font-medium flex items-center gap-1 transition-colors ${
-                  mode === 'visual'
-                    ? 'bg-rose-500/20 text-rose-300'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <ListOrdered className="w-3 h-3" />
-                <span>{t.library.editOrderVisualTab}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isLoading || isSaving}
-                onClick={() => handleSwitchMode('json')}
-                className={`px-2.5 py-1 rounded-[7px] font-medium flex items-center gap-1 transition-colors ${
-                  mode === 'json'
-                    ? 'bg-rose-500/20 text-rose-300'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <FileJson className="w-3 h-3" />
-                <span>{t.library.editOrderJsonTab}</span>
-              </button>
-            </div>
+            <SegmentedPills
+              value={mode}
+              onChange={(nextMode) => {
+                if (!isLoading && !isSaving) handleSwitchMode(nextMode);
+              }}
+              buttonClassName="px-2.5 py-1 text-[11px]"
+              options={[
+                {
+                  value: 'visual',
+                  label: t.library.editOrderVisualTab,
+                  icon: <ListOrdered className="w-3 h-3" />,
+                  disabled: isLoading || isSaving,
+                },
+                {
+                  value: 'json',
+                  label: t.library.editOrderJsonTab,
+                  icon: <FileJson className="w-3 h-3" />,
+                  disabled: isLoading || isSaving,
+                },
+              ]}
+            />
             <button
               type="button"
               disabled={isSaving}

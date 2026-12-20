@@ -3,6 +3,7 @@ import { DownloadTask } from '../../../shared/types';
 import { computeQueueMetrics } from '../domain/downloadEma';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 import {
   Zap,
   Clock,
@@ -476,23 +477,17 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
       {/* Filtros y acciones */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {filters.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                filter === f.id
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-white/[0.04] text-slate-400 hover:text-white hover:bg-white/[0.08]'
-              }`}
-            >
-              <span>{f.label}</span>
-              <span className="text-[10px] opacity-75">({f.count})</span>
-            </button>
-          ))}
-        </div>
+        <SegmentedPills
+          value={filter}
+          onChange={setFilter}
+          wrap
+          buttonClassName="px-3 py-1.5"
+          options={filters.map((f) => ({
+            value: f.id,
+            label: f.label,
+            badge: <span className="text-[10px] opacity-75">({f.count})</span>
+          }))}
+        />
 
         <div className="flex flex-wrap items-center gap-2">
           {onPauseAllTasks && countPausable > 0 && (

@@ -47,6 +47,8 @@ import {
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { STORAGE_KEYS } from '../../../shared/constants/storageKeys';
 import { PlaylistOrderModal } from './PlaylistOrderModal';
+import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
+import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
 const SINGLE_GROUP_KEY = '__single__';
@@ -96,7 +98,15 @@ const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = 
       : 'w-full h-full object-cover';
 
   if (item.thumbnail) {
-    return <img src={item.thumbnail} alt={item.title} loading="lazy" decoding="async" className={mediaClass} />;
+    return (
+      <SkeletonHandoff
+        isLoading={false}
+        className="w-full h-full"
+        skeleton={<div className="w-full h-full skeleton-box" />}
+      >
+        <img src={item.thumbnail} alt={item.title} loading="lazy" decoding="async" className={mediaClass} />
+      </SkeletonHandoff>
+    );
   }
 
   if (item.format === 'video' && item.filePath) {
@@ -897,57 +907,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
-              {(['all', 'video', 'audio'] as const).map((filterType) => (
-                <button
-                  key={filterType}
-                  type="button"
-                  onClick={() => setTypeFilter(filterType)}
-                  className={`px-3 py-1 rounded-[7px] text-xs font-medium transition-colors ${
-                    typeFilter === filterType ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {filterType === 'all'
-                    ? t.library.filterAll
-                    : filterType === 'video'
-                      ? t.library.filterVideos
-                      : t.library.filterAudio}
-                </button>
-              ))}
-            </div>
+            <SegmentedPills
+              value={typeFilter}
+              onChange={setTypeFilter}
+              buttonClassName="px-3 py-1"
+              options={[
+                { value: 'all', label: t.library.filterAll },
+                { value: 'video', label: t.library.filterVideos },
+                { value: 'audio', label: t.library.filterAudio }
+              ]}
+            />
 
-            <div className="flex items-center bg-white/[0.04] border border-white/[0.06] rounded-xl p-1">
-              <button
-                type="button"
-                onClick={() => handleSetGroupMode('flatten')}
-                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                  groupMode === 'flatten' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{t.library.groupFlatten}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetGroupMode('playlist')}
-                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                  groupMode === 'playlist' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Folder className="w-3.5 h-3.5" />
-                <span>{t.library.groupByPlaylist}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetGroupMode('custom')}
-                className={`px-2.5 py-1 rounded-[7px] text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                  groupMode === 'custom' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <ListMusic className="w-3.5 h-3.5" />
-                <span>{t.library.groupCustom}</span>
-              </button>
-            </div>
+            <SegmentedPills
+              value={groupMode}
+              onChange={handleSetGroupMode}
+              buttonClassName="px-2.5 py-1"
+              options={[
+                { value: 'flatten', label: t.library.groupFlatten, icon: <Layers className="w-3.5 h-3.5" /> },
+                { value: 'playlist', label: t.library.groupByPlaylist, icon: <Folder className="w-3.5 h-3.5" /> },
+                { value: 'custom', label: t.library.groupCustom, icon: <ListMusic className="w-3.5 h-3.5" /> }
+              ]}
+            />
           </div>
 
           <div className="flex items-center gap-2">
@@ -1237,6 +1217,46 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             )}
           </div>
         )
+      ) : isScanning && !hasScannedRef.current ? (
+        <SkeletonHandoff
+          isLoading
+          skeleton={
+            viewMode === 'grid' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" aria-hidden="true">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div key={idx} className="ws-panel overflow-hidden flex flex-col">
+                    <div className="aspect-video skeleton-box rounded-t-[19px]" />
+                    <div className="p-3 space-y-2.5">
+                      <div className="h-3.5 w-3/4 rounded skeleton-box" />
+                      <div className="h-2.5 w-1/3 rounded skeleton-box" />
+                      <div className="flex gap-2 pt-1">
+                        <div className="h-8 flex-1 rounded-[7px] skeleton-box" />
+                        <div className="h-8 w-8 rounded-[7px] skeleton-box" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2" aria-hidden="true">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div key={idx} className="ws-panel p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <div className="w-16 h-10 rounded-[7px] skeleton-box flex-shrink-0" />
+                      <div className="space-y-1.5 flex-1">
+                        <div className="h-3.5 w-1/2 rounded skeleton-box" />
+                        <div className="h-2.5 w-1/4 rounded skeleton-box" />
+                      </div>
+                    </div>
+                    <div className="h-8 w-20 rounded-[7px] skeleton-box flex-shrink-0" />
+                  </div>
+                ))}
+              </div>
+            )
+          }
+        >
+          <div />
+        </SkeletonHandoff>
       ) : filtered.length === 0 ? (
         <div className="ws-panel p-12 text-center space-y-3">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center">

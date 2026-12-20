@@ -7,6 +7,7 @@ import { ResolvedTheme } from '../../../shared/lib/theme';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
 import { ThemedDropdown } from '../../../shared/ui/ThemedDropdown';
+import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -110,15 +111,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ? t.settings.appearanceDarkActive
           : t.settings.appearanceThemeActive(themeLabelMap[theme]);
 
-  const themeOptions: { id: ThemeMode; label: string; icon: React.ReactNode }[] = [
-    { id: 'light', label: t.settings.lightLabel, icon: <Sun className="w-3.5 h-3.5" /> },
-    { id: 'icecream', label: t.settings.icecreamLabel, icon: <IceCreamCone className="w-3.5 h-3.5" /> },
-    { id: 'dark', label: t.settings.darkLabel, icon: <Moon className="w-3.5 h-3.5" /> },
-    { id: 'oled', label: t.settings.oledLabel, icon: <Eclipse className="w-3.5 h-3.5" /> },
-    { id: 'midnight', label: t.settings.midnightLabel, icon: <Waves className="w-3.5 h-3.5" /> },
-    { id: 'forest', label: t.settings.forestLabel, icon: <Trees className="w-3.5 h-3.5" /> },
-    { id: 'amethyst', label: t.settings.amethystLabel, icon: <Gem className="w-3.5 h-3.5" /> },
-    { id: 'system', label: t.settings.systemLabel, icon: <Smartphone className="w-3.5 h-3.5" /> },
+  const themeOptions: { value: ThemeMode; label: string; icon: React.ReactNode }[] = [
+    { value: 'light', label: t.settings.lightLabel, icon: <Sun className="w-3.5 h-3.5" /> },
+    { value: 'icecream', label: t.settings.icecreamLabel, icon: <IceCreamCone className="w-3.5 h-3.5" /> },
+    { value: 'dark', label: t.settings.darkLabel, icon: <Moon className="w-3.5 h-3.5" /> },
+    { value: 'oled', label: t.settings.oledLabel, icon: <Eclipse className="w-3.5 h-3.5" /> },
+    { value: 'midnight', label: t.settings.midnightLabel, icon: <Waves className="w-3.5 h-3.5" /> },
+    { value: 'forest', label: t.settings.forestLabel, icon: <Trees className="w-3.5 h-3.5" /> },
+    { value: 'amethyst', label: t.settings.amethystLabel, icon: <Gem className="w-3.5 h-3.5" /> },
+    { value: 'system', label: t.settings.systemLabel, icon: <Smartphone className="w-3.5 h-3.5" /> },
   ];
 
   return (
@@ -130,23 +131,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="text-xs text-slate-400">{appearanceStatusText}</div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 w-fit max-w-full">
-          {themeOptions.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => onSelectTheme(opt.id)}
-              className={`px-2.5 py-1.5 rounded-[7px] text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                theme === opt.id
-                  ? 'bg-rose-500 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {opt.icon}
-              <span>{opt.label}</span>
-            </button>
-          ))}
-        </div>
+        <SegmentedPills
+          value={theme}
+          options={themeOptions}
+          onChange={onSelectTheme}
+          wrap
+          className="w-fit max-w-full"
+          ariaLabel={t.settings.appearanceTitle}
+        />
       </div>
 
       {/* Idioma */}
@@ -159,22 +151,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 w-fit max-w-full">
-          {LANGUAGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setLanguage(opt.id)}
-              className={`px-2.5 py-1.5 rounded-[7px] text-xs font-medium whitespace-nowrap transition-colors ${
-                language === opt.id
-                  ? 'bg-rose-500 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedPills
+          value={language}
+          options={LANGUAGE_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))}
+          onChange={setLanguage}
+          wrap
+          className="w-fit max-w-full"
+          ariaLabel={t.settings.languageTitle}
+        />
       </div>
 
       {/* Carpeta de descargas */}
@@ -302,27 +286,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="text-[11px] text-slate-400">{t.settings.sponsorBlockSubtitle}</div>
             </div>
           </div>
-          <div className="flex flex-wrap items-center bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 self-start sm:self-auto flex-shrink-0">
-            {([
-              { id: 'off', label: t.settings.sponsorBlockOff },
-              { id: 'sponsor', label: t.settings.sponsorBlockSponsor },
-              { id: 'music', label: t.settings.sponsorBlockMusic },
-              { id: 'all', label: t.settings.sponsorBlockAll }
-            ] as { id: SponsorBlockMode; label: string }[]).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => savePatch({ sponsorBlock: opt.id })}
-                className={`px-2.5 py-1.5 rounded-[7px] text-xs font-medium transition-colors whitespace-nowrap ${
-                  sponsorBlock === opt.id
-                    ? 'bg-rose-500 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedPills
+            value={sponsorBlock}
+            wrap
+            className="self-start sm:self-auto flex-shrink-0"
+            ariaLabel={t.settings.sponsorBlockTitle}
+            onChange={(val) => savePatch({ sponsorBlock: val })}
+            options={[
+              { value: 'off', label: t.settings.sponsorBlockOff },
+              { value: 'sponsor', label: t.settings.sponsorBlockSponsor },
+              { value: 'music', label: t.settings.sponsorBlockMusic },
+              { value: 'all', label: t.settings.sponsorBlockAll }
+            ]}
+          />
         </div>
 
         <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -437,26 +413,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center bg-white/[0.04] border border-white/[0.08] rounded-xl p-1 self-start sm:self-auto flex-shrink-0">
-          {([
-            { id: 'off', label: t.settings.resumeOff },
-            { id: 'non-music', label: t.settings.resumeNonMusic },
-            { id: 'on', label: t.settings.resumeOn }
-          ] as { id: ResumePlaybackMode; label: string }[]).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => savePatch({ resumePlayback: opt.id })}
-              className={`px-3 py-1.5 rounded-[7px] text-xs font-medium transition-colors whitespace-nowrap ${
-                resumePlayback === opt.id
-                  ? 'bg-rose-500 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedPills
+          value={resumePlayback}
+          className="self-start sm:self-auto flex-shrink-0"
+          buttonClassName="px-3 py-1.5"
+          ariaLabel={t.settings.resumePlaybackTitle}
+          onChange={(val) => savePatch({ resumePlayback: val })}
+          options={[
+            { value: 'off', label: t.settings.resumeOff },
+            { value: 'non-music', label: t.settings.resumeNonMusic },
+            { value: 'on', label: t.settings.resumeOn }
+          ]}
+        />
       </div>
 
       {/* Motor de descarga */}

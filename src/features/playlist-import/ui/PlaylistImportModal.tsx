@@ -24,6 +24,8 @@ import { DownloadFormat, PlaylistEntry, VideoCodec, VideoQuality } from '../../.
 import { joinDownloadPath, sanitizeFolderName } from '../../analyzer/domain/playlist';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
+import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
+import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 import { SubtitlePicker } from '../../analyzer/ui/SubtitlePicker';
 import { extractRawErrorMessage, localizeImportError } from '../domain/importErrors';
 import {
@@ -612,36 +614,21 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {!playlist ? (
+          {!playlist && !loadingSource ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-2 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] w-fit">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInputTab('url');
-                    setSourceError(null);
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                    inputTab === 'url' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>{t.importModal.tabUrl}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInputTab('text');
-                    setSourceError(null);
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                    inputTab === 'text' ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{t.importModal.tabText}</span>
-                </button>
-              </div>
+              <SegmentedPills
+                value={inputTab}
+                className="w-fit"
+                buttonClassName="px-3 py-1.5"
+                onChange={(tab) => {
+                  setInputTab(tab);
+                  setSourceError(null);
+                }}
+                options={[
+                  { value: 'url', label: t.importModal.tabUrl, icon: <Link2 className="w-3.5 h-3.5" /> },
+                  { value: 'text', label: t.importModal.tabText, icon: <Upload className="w-3.5 h-3.5" /> },
+                ]}
+              />
 
               {/* Format preference before fetching */}
               <div className="ws-panel-subtle p-3.5 space-y-2">
@@ -815,7 +802,27 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               )}
             </div>
           ) : (
-            <div className="space-y-4">
+            <SkeletonHandoff
+              isLoading={loadingSource || !playlist}
+              skeleton={
+                <div className="space-y-3" aria-hidden="true">
+                  <div className="h-10 w-full rounded-xl skeleton-box" />
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="flex items-center gap-3 p-2.5 rounded-xl border border-white/[0.06]">
+                      <div className="w-4 h-4 rounded skeleton-box flex-shrink-0" />
+                      <div className="w-9 h-9 rounded-lg skeleton-box flex-shrink-0" />
+                      <div className="flex-1 space-y-1.5">
+                        <div className="h-3 w-2/3 rounded skeleton-box" />
+                        <div className="h-2.5 w-1/3 rounded skeleton-box" />
+                      </div>
+                      <div className="w-14 h-7 rounded-[7px] skeleton-box flex-shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              }
+            >
+              {playlist ? (
+                <div className="space-y-4">
               {/* Top summary & mode switcher */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
@@ -1173,7 +1180,9 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   );
                 })}
               </div>
-            </div>
+                </div>
+              ) : null}
+            </SkeletonHandoff>
           )}
         </div>
 
