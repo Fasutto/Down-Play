@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } fr
 import { TopNavbar } from '../shared/ui/TopNavbar';
 import { Sidebar } from '../shared/ui/Sidebar';
 import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
-import { AnalyzerView } from '../features/analyzer/ui/AnalyzerView';
+import { AnalyzerView, PersistedTrimState } from '../features/analyzer/ui/AnalyzerView';
 import { QueueView } from '../features/queue/ui/QueueView';
 import { LibraryView } from '../features/library/ui/LibraryView';
 import { MediaModal } from '../features/player/ui/MediaModal';
@@ -113,6 +113,12 @@ export const App: React.FC = () => {
   const [persistedQuality, setPersistedQuality] = useState<VideoQuality | null>('best');
   const [persistedCodec, setPersistedCodec] = useState<VideoCodec>('VP9');
   const [customTitle, setCustomTitle] = useState<string>('');
+  const [persistedTrim, setPersistedTrim] = useState<PersistedTrimState>({
+    enabled: false,
+    startSec: 0,
+    endSec: 0,
+    splitChapters: false
+  });
   const [playbackSession, setPlaybackSession] = useState<{
     task: DownloadTask;
     playlist: DownloadTask[];
@@ -659,6 +665,14 @@ export const App: React.FC = () => {
       setCustomTitle(data.title);
       setPersistedFormat('video');
       setPersistedQuality('best');
+      if (data.id !== metadata?.id) {
+        setPersistedTrim({
+          enabled: false,
+          startSec: 0,
+          endSec: data.duration || 0,
+          splitChapters: false
+        });
+      }
 
       const liveT = translations[settingsRef.current.language || 'es'];
       if (data.isPlaylist && data.entries) {
@@ -1237,6 +1251,8 @@ export const App: React.FC = () => {
                   onCodecChange={setPersistedCodec}
                   customTitle={customTitle}
                   onCustomTitleChange={setCustomTitle}
+                  trimState={persistedTrim}
+                  onTrimStateChange={setPersistedTrim}
                 />
               )}
 

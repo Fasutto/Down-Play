@@ -24,7 +24,8 @@ import { PlatformService } from '../../../infrastructure/platform/platform';
 import { isSupportedAutoPasteUrl, validateMediaUrl } from '../domain/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../domain/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../domain/playlist';
-import { formatDuration, formatSecondsToTimestamp, validateClipRange } from '../domain/timeRange';
+import { formatDuration, validateClipSeconds } from '../domain/timeRange';
+import { TrimRangeControl } from './TrimRangeControl';
 import { extractBatchUrls } from '../domain/batchUrls';
 import { detectExternalPlaylistSource } from '../../playlist-import/domain/externalPlaylistUrl';
 import { useLanguage } from '../../../app/providers/LanguageContext';
@@ -38,6 +39,13 @@ import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 const PlaylistImportModal = React.lazy(() =>
   import('../../playlist-import/ui/PlaylistImportModal').then((m) => ({ default: m.PlaylistImportModal }))
 );
+
+export interface PersistedTrimState {
+  enabled: boolean;
+  startSec: number;
+  endSec: number;
+  splitChapters: boolean;
+}
 
 interface AnalyzerViewProps {
   metadata: VideoMetadata | null;
@@ -88,6 +96,8 @@ interface AnalyzerViewProps {
   onCodecChange: (c: VideoCodec) => void;
   customTitle: string;
   onCustomTitleChange: (t: string) => void;
+  trimState: PersistedTrimState;
+  onTrimStateChange: (next: PersistedTrimState) => void;
 }
 
 export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
@@ -109,7 +119,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   codec,
   onCodecChange,
   customTitle,
-  onCustomTitleChange
+  onCustomTitleChange,
+  trimState,
+  onTrimStateChange
 }) => {
   const { t } = useLanguage();
   const [inputUrl, setInputUrl] = useState(currentUrl || '');
@@ -117,11 +129,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
-  const [trimEnabled, setTrimEnabled] = useState(false);
-  const [clipStartInput, setClipStartInput] = useState('0:00');
-  const [clipEndInput, setClipEndInput] = useState('0:00');
   const [trimError, setTrimError] = useState<string | null>(null);
-  const [splitChapters, setSplitChapters] = useState(false);
   const [selectedSubLangs, setSelectedSubLangs] = useState<string[]>([]);
   const [playlistSubMode, setPlaylistSubMode] = useState<'none' | 'all' | 'custom'>('none');
   const [playlistSubLangs, setPlaylistSubLangs] = useState<string[]>([]);
@@ -176,16 +184,15 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     if (currentUrl) setInputUrl(currentUrl);
   }, [currentUrl]);
 
+  const trimEnabled = trimState.enabled;
+  const splitChapters = trimState.splitChapters;
+
   useEffect(() => {
     setIsPlayingPreview(false);
-    setTrimEnabled(false);
     setTrimError(null);
-    setSplitChapters(false);
     setSelectedSubLangs([]);
     setPlaylistSubMode('none');
     setPlaylistSubLangs([]);
-    setClipStartInput('0:00');
-    setClipEndInput(formatSecondsToTimestamp(metadata?.duration || 0));
   }, [metadata?.id, metadata?.duration]);
 
   useEffect(() => {
@@ -371,7 +378,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     let clipStart: number | undefined;
     let clipEnd: number | undefined;
     if (trimEnabled && !splitChapters) {
-      const check = validateClipRange(clipStartInput, clipEndInput, metadata.duration);
+      const check = validateClipSeconds(trimState.startSec, trimState.endSec, metadata.duration);
       if (!check.valid) {
         setTrimError(t.analyzer.trimInvalidError);
         return;
@@ -979,43 +986,34 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         checked={trimEnabled}
                         onChange={(e) => {
                           const checked = e.target.checked;
-                          setTrimEnabled(checked);
+                          onTrimStateChange({
+                            ...trimState,
+                            enabled: checked,
+                            endSec: trimState.endSec > 0 ? trimState.endSec : metadata.duration || 0,
+                            splitChapters: checked ? false : trimState.splitChapters
+                          });
                           setTrimError(null);
-                          if (checked) setSplitChapters(false);
                         }}
                         className="w-4 h-4 accent-rose-500"
                       />
                     </label>
                     {trimEnabled && (
                       <div className="space-y-2 pt-1">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div className="space-y-1">
-                            <label className="text-[11px] text-slate-400">{t.analyzer.trimStartLabel}</label>
-                            <input
-                              type="text"
-                              value={clipStartInput}
-                              onChange={(e) => {
-                                setClipStartInput(e.target.value);
-                                setTrimError(null);
-                              }}
-                              placeholder="0:00"
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[11px] text-slate-400">{t.analyzer.trimEndLabel}</label>
-                            <input
-                              type="text"
-                              value={clipEndInput}
-                              onChange={(e) => {
-                                setClipEndInput(e.target.value);
-                                setTrimError(null);
-                              }}
-                              placeholder={formatSecondsToTimestamp(metadata.duration)}
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono focus:outline-none focus:border-rose-500/60"
-                            />
-                          </div>
-                        </div>
+                        <TrimRangeControl
+                          startSec={trimState.startSec}
+                          endSec={trimState.endSec}
+                          duration={metadata.duration}
+                          startLabel={t.analyzer.trimStartLabel}
+                          endLabel={t.analyzer.trimEndLabel}
+                          onChange={(nextStartSec, nextEndSec) => {
+                            onTrimStateChange({
+                              ...trimState,
+                              startSec: nextStartSec,
+                              endSec: nextEndSec
+                            });
+                            setTrimError(null);
+                          }}
+                        />
                         {trimError && (
                           <div className="text-[11px] text-rose-400 flex items-center gap-1">
                             <AlertCircle className="w-3 h-3 flex-shrink-0" />
@@ -1044,9 +1042,12 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         checked={splitChapters}
                         onChange={(e) => {
                           const checked = e.target.checked;
-                          setSplitChapters(checked);
+                          onTrimStateChange({
+                            ...trimState,
+                            splitChapters: checked,
+                            enabled: checked ? false : trimState.enabled
+                          });
                           if (checked) {
-                            setTrimEnabled(false);
                             setTrimError(null);
                           }
                         }}

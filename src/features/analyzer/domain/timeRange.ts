@@ -35,13 +35,72 @@ export function formatDuration(seconds: number, padMinutes = false): string {
   return `${minsStr}:${String(secs).padStart(2, '0')}`;
 }
 
-export function formatSecondsToTimestamp(seconds: number): string {
-  return formatDuration(seconds, false);
+export function formatSecondsToTimestamp(seconds: number, includeMs = false): string {
+  if (!includeMs) {
+    return formatDuration(seconds, false);
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00.000';
+  const totalMs = Math.round(seconds * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const msStr = String(ms).padStart(3, '0');
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${msStr}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}.${msStr}`;
+}
+
+export interface TimeParts {
+  hours: number;
+  minutes: number;
+  seconds: number;
+  ms: number;
+}
+
+export function splitSecondsToParts(totalSeconds: number): TimeParts {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    return { hours: 0, minutes: 0, seconds: 0, ms: 0 };
+  }
+  const totalMs = Math.round(totalSeconds * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  return { hours, minutes, seconds, ms };
+}
+
+export function partsToSeconds(parts: TimeParts): number {
+  const h = Math.max(0, Math.floor(parts.hours || 0));
+  const m = Math.max(0, Math.min(59, Math.floor(parts.minutes || 0)));
+  const s = Math.max(0, Math.min(59, Math.floor(parts.seconds || 0)));
+  const ms = Math.max(0, Math.min(999, Math.floor(parts.ms || 0)));
+  return Number((h * 3600 + m * 60 + s + ms / 1000).toFixed(3));
 }
 
 export type ClipRangeValidation =
   | { valid: true; startSec: number; endSec: number }
   | { valid: false; reason: 'invalid_format' | 'invalid_order' | 'exceeds_duration' };
+
+export function validateClipSeconds(
+  startSec: number,
+  endSec: number,
+  duration?: number
+): ClipRangeValidation {
+  if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec < 0) {
+    return { valid: false, reason: 'invalid_format' };
+  }
+  if (endSec <= startSec) {
+    return { valid: false, reason: 'invalid_order' };
+  }
+  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0 && endSec > duration + 1) {
+    return { valid: false, reason: 'exceeds_duration' };
+  }
+  return { valid: true, startSec, endSec };
+}
 
 export function validateClipRange(
   startRaw: string,
@@ -53,11 +112,5 @@ export function validateClipRange(
   if (startSec === null || endSec === null) {
     return { valid: false, reason: 'invalid_format' };
   }
-  if (endSec <= startSec) {
-    return { valid: false, reason: 'invalid_order' };
-  }
-  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0 && endSec > duration + 1) {
-    return { valid: false, reason: 'exceeds_duration' };
-  }
-  return { valid: true, startSec, endSec };
+  return validateClipSeconds(startSec, endSec, duration);
 }
