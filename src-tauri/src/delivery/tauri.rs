@@ -107,6 +107,15 @@ async fn get_engine_status(app: AppHandle) -> Result<EngineStatus, String> {
 }
 
 #[tauri::command]
+async fn test_cookies(
+    app: AppHandle,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
+) -> Result<downloader::CookieTestResult, String> {
+    Ok(downloader::test_cookies(&app, cookies_browser.as_deref(), cookies_file.as_deref()).await)
+}
+
+#[tauri::command]
 fn get_default_dir(app: AppHandle) -> Result<String, String> {
     let dir = app
         .path()
@@ -957,6 +966,7 @@ pub fn run() {
             cancel_download,
             pause_download,
             get_engine_status,
+            test_cookies,
             get_default_dir,
             scan_library_folder,
             get_playlist_order_json,

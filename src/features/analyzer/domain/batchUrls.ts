@@ -1,3 +1,6 @@
+const VALID_BATCH_URL_REGEX =
+  /^https?:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i;
+
 export function extractBatchUrls(raw: string): string[] {
   if (!raw || typeof raw !== 'string') return [];
 
@@ -13,7 +16,7 @@ export function extractBatchUrls(raw: string): string[] {
         .trim()
         .replace(/^[<("']+/, '')
         .replace(/[.,;)\]}>"']+$/, '');
-      if (!cleaned || !/^https?:\/\//i.test(cleaned)) continue;
+      if (!cleaned || !VALID_BATCH_URL_REGEX.test(cleaned)) continue;
       try {
         const parsed = new URL(cleaned);
         if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {

@@ -3,7 +3,8 @@ use app_lib::application::downloader::{
     enrich_yt_dlp_error, find_in_system_path, format_download_section, is_cookie_db_lock_error,
     is_temp_media_file, load_playlist_order_map, parse_metadata, parse_progress_line,
     parse_track_meta_line, record_playlist_order_entry, sanitize_filename,
-    append_cookie_args, append_js_runtime_args, strip_cookies_args, validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
+    append_cookie_args, append_js_runtime_args, strip_cookies_args, test_cookies_with_binary,
+    validate_cookies_browser, validate_cookies_file, validate_http_url, validate_speed_limit,
     validate_sponsorblock_mode, validate_subtitle_lang,
 };
 use app_lib::application::lyrics::{
@@ -217,6 +218,30 @@ async fn engine_status() -> impl IntoResponse {
         "ytDlpVersion": yt_dlp_version,
         "ffmpegReady": ffmpeg_ready
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TestCookiesBody {
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
+}
+
+async fn test_cookies_handler(Json(body): Json<TestCookiesBody>) -> impl IntoResponse {
+    let Some(yt_dlp) = resolve_bin("yt-dlp") else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "source": "none",
+            "message": "yt-dlp binary not found."
+        }));
+    };
+    let result = test_cookies_with_binary(
+        &yt_dlp,
+        body.cookies_browser.as_deref(),
+        body.cookies_file.as_deref(),
+    )
+    .await;
+    Json(serde_json::json!(result))
 }
 
 async fn info(Query(q): Query<InfoQuery>) -> Response {
@@ -1137,6 +1162,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/engine-status", get(engine_status))
+        .route("/api/test-cookies", post(test_cookies_handler))
         .route("/api/info", get(info))
         .route("/api/download", post(download))
         .route("/api/library", get(library))

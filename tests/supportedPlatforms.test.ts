@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSupportedAutoPasteUrl } from '../src/features/analyzer/domain/supportedPlatforms.ts';
+import { isSupportedAutoPasteUrl, validateMediaUrl } from '../src/features/analyzer/domain/supportedPlatforms.ts';
 
 test('accepts valid video/media URLs from supported platforms', () => {
   const validUrls = [
@@ -65,4 +65,28 @@ test('rejects unsupported sites, non-http protocols, invalid strings, and bare h
   for (const url of rejected) {
     assert.equal(isSupportedAutoPasteUrl(url), false, `Expected "${url}" to be rejected`);
   }
+});
+
+test('validateMediaUrl rejects empty, missing protocol, and invalid hosts before calling yt-dlp', () => {
+  assert.deepEqual(validateMediaUrl('   '), { valid: false, reason: 'empty' });
+  assert.deepEqual(validateMediaUrl('skdjhdjsklfkdjs'), { valid: false, reason: 'protocol' });
+  assert.deepEqual(validateMediaUrl('https://skdjhdjsklfkdjs'), { valid: false, reason: 'invalid' });
+  assert.deepEqual(validateMediaUrl('https://foo/bar'), { valid: false, reason: 'invalid' });
+  assert.deepEqual(validateMediaUrl('https://you tube.com/watch?v=1'), { valid: false, reason: 'invalid' });
+  assert.deepEqual(validateMediaUrl('https://youtu.be'), { valid: false, reason: 'invalid' });
+  assert.deepEqual(validateMediaUrl('https://youtu.be/'), { valid: false, reason: 'invalid' });
+  assert.deepEqual(validateMediaUrl('https://www.youtube.com/'), { valid: false, reason: 'invalid' });
+  assert.deepEqual(validateMediaUrl('https://www.youtube.com/feed/subscriptions'), {
+    valid: false,
+    reason: 'invalid',
+  });
+
+  assert.deepEqual(validateMediaUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), {
+    valid: true,
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  });
+  assert.deepEqual(validateMediaUrl('https://vimeo.com/123456789'), {
+    valid: true,
+    url: 'https://vimeo.com/123456789',
+  });
 });

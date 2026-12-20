@@ -352,11 +352,14 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
   };
 
   const handleSortAZ = () => {
-    setRows((prev) =>
-      [...prev].sort((a, b) =>
-        a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' })
-      )
-    );
+    setEditingPosIdx(null);
+    setRows((prev) => {
+      const sorted = [...prev].sort((a, b) =>
+        a.title.trim().localeCompare(b.title.trim(), undefined, { numeric: true, sensitivity: 'base' })
+      );
+      const alreadyAZ = prev.every((row, idx) => row.fileKey === sorted[idx]?.fileKey);
+      return alreadyAZ ? sorted.reverse() : sorted;
+    });
   };
 
   const handleReverse = () => {

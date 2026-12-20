@@ -24,6 +24,12 @@ export interface ExternalPlaylist {
   tracks: ImportedTrack[];
 }
 
+export interface CookieTestResult {
+  ok: boolean;
+  source: string;
+  message: string;
+}
+
 export interface MatchedTrack {
   index: number;
   source: ImportedTrack;
@@ -249,6 +255,31 @@ export class PlatformService {
       throw new Error(data.error || 'Could not update yt-dlp');
     }
     return data.message || '';
+  }
+
+  public static async testCookies(cookiesBrowser?: string, cookiesFile?: string): Promise<CookieTestResult> {
+    const cleanBrowser = cookiesBrowser && cookiesBrowser !== 'none' ? cookiesBrowser : undefined;
+    const cleanFile = cookiesFile?.trim() ? cookiesFile.trim() : undefined;
+    if (isTauri()) {
+      return await invoke<CookieTestResult>('test_cookies', {
+        cookiesBrowser: cleanBrowser,
+        cookiesFile: cleanFile
+      });
+    }
+    try {
+      const res = await fetch('/api/test-cookies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cookiesBrowser: cleanBrowser, cookiesFile: cleanFile })
+      });
+      const data = await res.json().catch(() => null);
+      if (data && typeof data.ok === 'boolean') {
+        return data as CookieTestResult;
+      }
+    } catch {
+      // ignore
+    }
+    return { ok: false, source: 'none', message: 'Could not reach cookie test endpoint.' };
   }
 
   public static async cancelDownload(taskId: string): Promise<void> {

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone } from 'lucide-react';
+import { Folder, CheckCircle2, AlertCircle, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone } from 'lucide-react';
 import { AppSettings, CookiesBrowser, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../../../shared/types';
-import { PlatformService } from '../../../infrastructure/platform/platform';
+import { CookieTestResult, PlatformService } from '../../../infrastructure/platform/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/domain/speedLimit';
 import { ResolvedTheme } from '../../../shared/lib/theme';
 import { useLanguage } from '../../../app/providers/LanguageContext';
@@ -55,6 +55,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [clearingLogins, setClearingLogins] = useState(false);
   const [loginsCleared, setLoginsCleared] = useState(false);
+  const [testingCookieTarget, setTestingCookieTarget] = useState<'browser' | 'file' | null>(null);
+  const [cookieTestResult, setCookieTestResult] = useState<CookieTestResult | null>(null);
+  const isLight = resolvedTheme === 'light' || resolvedTheme === 'icecream';
+
+  useEffect(() => {
+    setCookieTestResult(null);
+  }, [cookiesBrowser, cookiesFile]);
+
+  const handleTestCookies = async (target: 'browser' | 'file') => {
+    if (testingCookieTarget) return;
+    if (target === 'browser' && cookiesBrowser === 'none') {
+      setCookieTestResult({
+        ok: false,
+        source: 'none',
+        message: t.settings.cookiesTestNone
+      });
+      return;
+    }
+    if (target === 'file' && !cookiesFile.trim()) {
+      setCookieTestResult({
+        ok: false,
+        source: 'none',
+        message: t.settings.cookiesTestNone
+      });
+      return;
+    }
+    setTestingCookieTarget(target);
+    setCookieTestResult(null);
+    try {
+      const result =
+        target === 'browser'
+          ? await PlatformService.testCookies(cookiesBrowser, undefined)
+          : await PlatformService.testCookies(undefined, cookiesFile);
+      setCookieTestResult(result);
+    } catch (err) {
+      setCookieTestResult({
+        ok: false,
+        source: target === 'file' ? 'file' : cookiesBrowser,
+        message: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setTestingCookieTarget(null);
+    }
+  };
 
   const savePatch = (patch: Partial<AppSettings>) => {
     onSave({
@@ -303,26 +347,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Cookie className="w-4 h-4 text-amber-400 flex-shrink-0" />
+            <Cookie className="w-4 h-4 text-amber-500 flex-shrink-0" />
             <div>
               <div className="text-xs font-semibold">{t.settings.cookiesBrowserTitle}</div>
               <div className="text-[11px] text-slate-400">{t.settings.cookiesBrowserSubtitle}</div>
             </div>
           </div>
-          <ThemedDropdown
-            value={cookiesBrowser}
-            ariaLabel={t.settings.cookiesBrowserTitle}
-            className="self-start sm:self-auto flex-shrink-0 min-w-[190px]"
-            onChange={(val) => savePatch({ cookiesBrowser: val })}
-            options={[
-              { value: 'none', label: t.settings.cookiesBrowserNone },
-              { value: 'chrome', label: 'Chrome' },
-              { value: 'edge', label: 'Edge' },
-              { value: 'firefox', label: t.settings.cookiesBrowserFirefoxRecommended },
-              { value: 'brave', label: 'Brave' },
-              { value: 'opera', label: 'Opera' }
-            ]}
-          />
+          <div className="flex items-center gap-2 self-start sm:self-auto flex-shrink-0">
+            <ThemedDropdown
+              value={cookiesBrowser}
+              ariaLabel={t.settings.cookiesBrowserTitle}
+              className="min-w-[190px]"
+              onChange={(val) => savePatch({ cookiesBrowser: val })}
+              options={[
+                { value: 'none', label: t.settings.cookiesBrowserNone },
+                { value: 'chrome', label: 'Chrome' },
+                { value: 'edge', label: 'Edge' },
+                { value: 'firefox', label: t.settings.cookiesBrowserFirefoxRecommended },
+                { value: 'brave', label: 'Brave' },
+                { value: 'opera', label: 'Opera' }
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => handleTestCookies('browser')}
+              disabled={testingCookieTarget !== null}
+              className={`px-3 py-2 rounded-[7px] border text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
+                isLight
+                  ? 'bg-amber-100 hover:bg-amber-200/80 border-amber-400/70 text-amber-950'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-200'
+              }`}
+            >
+              {testingCookieTarget === 'browser' ? t.settings.cookiesTestingBtn : t.settings.cookiesTestBtn}
+            </button>
+          </div>
         </div>
 
         <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
@@ -362,7 +420,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => handleTestCookies('file')}
+              disabled={testingCookieTarget !== null}
+              className={`px-3 py-2 rounded-[7px] border text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
+                isLight
+                  ? 'bg-amber-100 hover:bg-amber-200/80 border-amber-400/70 text-amber-950'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-200'
+              }`}
+            >
+              {testingCookieTarget === 'file' ? t.settings.cookiesTestingBtn : t.settings.cookiesTestBtn}
+            </button>
           </div>
+          {cookieTestResult && (
+            <div
+              className={`flex items-start gap-2 px-3 py-2 rounded-[7px] border text-[11px] whitespace-pre-wrap ${
+                cookieTestResult.ok
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : isLight
+                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              }`}
+            >
+              {cookieTestResult.ok ? (
+                <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+              )}
+              <span>
+                {cookieTestResult.ok
+                  ? `${t.settings.cookiesTestOk} (${cookieTestResult.source})`
+                  : cookieTestResult.message}
+              </span>
+            </div>
+          )}
         </div>
 
         {PlatformService.getPlatform() === 'tauri' && (

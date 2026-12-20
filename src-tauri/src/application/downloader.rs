@@ -12,6 +12,14 @@ use tokio::sync::RwLock as AsyncRwLock;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct CookieTestResult {
+    pub ok: bool,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct VideoFormat {
     pub format_id: String,
     pub resolution: String,
@@ -1156,6 +1164,101 @@ pub fn enrich_yt_dlp_error(raw: &str) -> String {
     } else {
         deduped
     }
+}
+
+/// Tests whether the configured `cookies_file` or `cookies_browser` can be read by `yt-dlp`.
+pub async fn test_cookies_with_binary(
+    yt_dlp: &Path,
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
+) -> CookieTestResult {
+    let raw_file = cookies_file.map(str::trim).filter(|s| !s.is_empty());
+    let (source, cookie_args) = if let Some(file_input) = raw_file {
+        let Some(valid_file) = validate_cookies_file(file_input) else {
+            return CookieTestResult {
+                ok: false,
+                source: "file".to_string(),
+                message: "Invalid or missing .txt cookies file.".to_string(),
+            };
+        };
+        ("file".to_string(), vec!["--cookies".to_string(), valid_file])
+    } else if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
+        (
+            browser.to_string(),
+            vec!["--cookies-from-browser".to_string(), browser.to_string()],
+        )
+    } else {
+        return CookieTestResult {
+            ok: false,
+            source: "none".to_string(),
+            message: "No browser or cookies.txt configured.".to_string(),
+        };
+    };
+
+    let mut args = vec![
+        "--simulate".to_string(),
+        "--skip-download".to_string(),
+        "--no-playlist".to_string(),
+        "--no-warnings".to_string(),
+    ];
+    args.extend(cookie_args);
+    append_js_runtime_args(&mut args);
+    args.push("--".to_string());
+    args.push("https://www.youtube.com/watch?v=jNQXAC9IVRw".to_string());
+
+    let output = match new_command(yt_dlp).args(&args).output().await {
+        Ok(out) => out,
+        Err(e) => {
+            return CookieTestResult {
+                ok: false,
+                source,
+                message: format!("Failed to run yt-dlp: {e}"),
+            };
+        }
+    };
+
+    if output.status.success() {
+        CookieTestResult {
+            ok: true,
+            source,
+            message: String::new(),
+        }
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let raw = if !stderr.trim().is_empty() {
+            stderr.as_ref()
+        } else {
+            stdout.as_ref()
+        };
+        let enriched = enrich_yt_dlp_error(raw);
+        CookieTestResult {
+            ok: false,
+            source,
+            message: if enriched.is_empty() {
+                format!("yt-dlp exited with code {:?}", output.status.code())
+            } else {
+                enriched
+            },
+        }
+    }
+}
+
+/// Tests configured cookies via `yt-dlp` using the app-managed binary.
+pub async fn test_cookies(
+    app: &AppHandle,
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
+) -> CookieTestResult {
+    let _read_guard = yt_dlp_lock().read().await;
+    let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") else {
+        return CookieTestResult {
+            ok: false,
+            source: "none".to_string(),
+            message: "yt-dlp binary not found.".to_string(),
+        };
+    };
+    test_cookies_with_binary(&yt_dlp, cookies_browser, cookies_file).await
 }
 
 /// Fetches video or playlist metadata using `yt-dlp --dump-single-json`.
@@ -2695,6 +2798,67 @@ mod tests {
                 "https://music.youtube.com/watch?v=Z8ehh3ANZak".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn append_cookie_args_supports_all_browsers_and_prefers_cookies_file() {
+        for browser in ["chrome", "edge", "firefox", "brave", "opera"] {
+            let mut args = Vec::new();
+            let added = append_cookie_args(&mut args, None, Some(browser));
+            assert!(added, "expected {browser} to be accepted");
+            assert_eq!(args, vec!["--cookies-from-browser", browser]);
+        }
+
+        let temp_path = std::env::temp_dir().join("downplay_test_cookies.txt");
+        std::fs::write(&temp_path, "# Netscape HTTP Cookie File\n").expect("write temp cookies");
+        let temp_str = temp_path.to_string_lossy().to_string();
+
+        let mut args = Vec::new();
+        let added = append_cookie_args(&mut args, Some(&temp_str), Some("chrome"));
+        let _ = std::fs::remove_file(&temp_path);
+
+        assert!(added);
+        assert_eq!(args, vec!["--cookies", temp_str.as_str()]);
+    }
+
+    #[test]
+    #[ignore = "Requires local browsers and network; run with --ignored --nocapture"]
+    fn live_yt_dlp_browser_cookies_diagnostic() {
+        let yt_dlp = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace root")
+            .join("bin")
+            .join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+        assert!(yt_dlp.is_file(), "yt-dlp binary not found at {}", yt_dlp.display());
+
+        let mut any_ok = false;
+        for browser in ["firefox", "chrome", "edge", "brave", "opera"] {
+            let output = std::process::Command::new(&yt_dlp)
+                .args([
+                    "--cookies-from-browser",
+                    browser,
+                    "--simulate",
+                    "--skip-download",
+                    "--no-playlist",
+                    "--",
+                    "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                ])
+                .output()
+                .expect("failed to spawn yt-dlp");
+
+            if output.status.success() {
+                any_ok = true;
+                println!("[OK] {browser}: cookies loaded cleanly");
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let lock_or_dpapi = is_cookie_db_lock_error(&stderr);
+                println!(
+                    "[FAIL] {browser} (db_lock_or_dpapi={lock_or_dpapi}): {}",
+                    stderr.lines().next().unwrap_or("").trim()
+                );
+            }
+        }
+        assert!(any_ok, "no browser cookie source succeeded with yt-dlp");
     }
 
     #[test]

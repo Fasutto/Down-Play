@@ -1657,6 +1657,103 @@ export function ytDownloaderApiPlugin(): Plugin {
         res.end(JSON.stringify({ ytDlpVersion, ffmpegReady: Boolean(ffmpegPath) }));
       });
 
+      server.middlewares.use('/api/test-cookies', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end('Method Not Allowed');
+          return;
+        }
+        if (!checkLocalRequest(req, res, true)) return;
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => {
+          let cookiesBrowser: unknown;
+          let cookiesFile: unknown;
+          try {
+            const parsed = JSON.parse(body || '{}');
+            cookiesBrowser = parsed.cookiesBrowser;
+            cookiesFile = parsed.cookiesFile;
+          } catch {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, source: 'none', message: 'Invalid JSON body' }));
+            return;
+          }
+
+          if (!ytDlpPath) {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, source: 'none', message: 'yt-dlp binary not found.' }));
+            return;
+          }
+
+          const rawFile = typeof cookiesFile === 'string' ? cookiesFile.trim() : '';
+          let source = 'none';
+          const cookieArgs: string[] = [];
+          if (rawFile) {
+            const validFile = validateCookiesFile(rawFile);
+            if (!validFile) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, source: 'file', message: 'Invalid or missing .txt cookies file.' }));
+              return;
+            }
+            source = 'file';
+            cookieArgs.push('--cookies', validFile);
+          } else {
+            const validBrowser = validateCookiesBrowser(cookiesBrowser);
+            if (!validBrowser) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, source: 'none', message: 'No browser or cookies.txt configured.' }));
+              return;
+            }
+            source = validBrowser;
+            cookieArgs.push('--cookies-from-browser', validBrowser);
+          }
+
+          const child = spawn(
+            ytDlpPath,
+            [
+              '--simulate',
+              '--skip-download',
+              '--no-playlist',
+              '--no-warnings',
+              '--js-runtimes',
+              `node:${process.execPath}`,
+              ...cookieArgs,
+              '--',
+              'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+            ],
+            { windowsHide: true }
+          );
+          let stderr = '';
+          let stdout = '';
+          child.stdout?.on('data', (d) => { stdout += String(d); });
+          child.stderr?.on('data', (d) => { stderr += String(d); });
+          child.on('error', (err) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, source, message: `Failed to run yt-dlp: ${err.message}` }));
+          });
+          child.on('close', (code) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            if (code === 0) {
+              res.end(JSON.stringify({ ok: true, source, message: '' }));
+            } else {
+              const rawErr = stderr.trim() ? stderr : stdout;
+              const enriched = enrichYtDlpError(rawErr);
+              res.end(JSON.stringify({
+                ok: false,
+                source,
+                message: enriched || `yt-dlp exited with code ${code}`
+              }));
+            }
+          });
+        });
+      });
+
       server.middlewares.use('/api/update-engine', (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;

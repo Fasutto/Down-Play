@@ -135,8 +135,8 @@ export const ToastStack: React.FC<ToastStackProps> = ({
                 visibleToasts.length > 1 && !isExpanded ? 'cursor-pointer' : ''
               } ${
                 item.type === 'success'
-                  ? 'bg-emerald-950/92 border-emerald-500/40 text-emerald-200'
-                  : 'bg-rose-950/92 border-rose-500/40 text-rose-200'
+                  ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+                  : 'bg-rose-950/95 border-rose-500/40 text-rose-200'
               }`}
             >
               {item.type === 'success' ? (

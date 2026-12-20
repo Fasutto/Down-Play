@@ -24,6 +24,7 @@ import { saveMediaIsMusic } from '../infrastructure/storage/playbackProgress';
 import { getAdjacentTask } from '../features/player/domain/playerNavigation';
 import { normalizeMediaPathKey } from '../infrastructure/storage/customPlaylists';
 import { extractRawErrorMessage } from '../features/playlist-import/domain/importErrors';
+import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import { LanguageProvider } from './providers/LanguageContext';
 import { normalizeLanguage, translations } from '../shared/i18n/translations';
 import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
@@ -632,11 +633,24 @@ export const App: React.FC = () => {
   }, [applyTaskProgress, finalizeTaskComplete, finalizeTaskError, finalizeTaskStatus, refreshEngineStatus]);
 
   const handleSearch = async (url: string, options?: { noPlaylist?: boolean }) => {
+    const check = validateMediaUrl(url);
+    if (!check.valid) {
+      const liveT = translations[settingsRef.current.language || 'es'];
+      const msg =
+        check.reason === 'empty'
+          ? liveT.analyzer.validationEmpty
+          : check.reason === 'protocol'
+            ? liveT.analyzer.validationProtocol
+            : liveT.analyzer.validationInvalidUrl;
+      showToast(msg, 'error');
+      return;
+    }
+
     setIsLoading(true);
-    setCurrentUrl(url);
+    setCurrentUrl(check.url);
 
     try {
-      const data = await PlatformService.fetchVideoInfo(url, settings.serverUrl, {
+      const data = await PlatformService.fetchVideoInfo(check.url, settings.serverUrl, {
         ...options,
         cookiesBrowser: settingsRef.current.cookiesBrowser,
         cookiesFile: settingsRef.current.cookiesFile

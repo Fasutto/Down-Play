@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
-import { isSupportedAutoPasteUrl } from '../domain/supportedPlatforms';
+import { isSupportedAutoPasteUrl, validateMediaUrl } from '../domain/supportedPlatforms';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../domain/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../domain/playlist';
 import { formatDuration, formatSecondsToTimestamp, validateClipRange } from '../domain/timeRange';
@@ -223,15 +223,20 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     return () => window.removeEventListener('focus', checkClipboard);
   }, [inputUrl]);
 
+  const getValidationErrorMessage = (raw: string): string | null => {
+    const check = validateMediaUrl(raw);
+    if (check.valid) return null;
+    if (check.reason === 'empty') return t.analyzer.validationEmpty;
+    if (check.reason === 'protocol') return t.analyzer.validationProtocol;
+    return t.analyzer.validationInvalidUrl;
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputUrl.trim();
-    if (!trimmed) {
-      setValidationError(t.analyzer.validationEmpty);
-      return;
-    }
-    if (!/^https?:\/\//i.test(trimmed)) {
-      setValidationError(t.analyzer.validationProtocol);
+    const errMsg = getValidationErrorMessage(trimmed);
+    if (errMsg) {
+      setValidationError(errMsg);
       return;
     }
     setValidationError(null);
@@ -265,8 +270,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           setShowImportModal(true);
           return;
         }
-        if (/^https?:\/\//i.test(trimmed)) {
+        if (validateMediaUrl(trimmed).valid) {
           onSearch(trimmed);
+        } else {
+          setValidationError(getValidationErrorMessage(trimmed));
         }
       }
     } catch {
@@ -467,6 +474,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   e.preventDefault();
                   setBatchUrls([]);
                   setInputUrl(pasted);
+                  const errMsg = getValidationErrorMessage(pasted);
+                  if (errMsg) {
+                    setValidationError(errMsg);
+                    return;
+                  }
                   setValidationError(null);
                   if (detectExternalPlaylistSource(pasted)) {
                     setImportInitialUrl(pasted);

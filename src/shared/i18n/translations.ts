@@ -75,6 +75,7 @@ export interface TranslationSchema {
     search: string;
     validationEmpty: string;
     validationProtocol: string;
+    validationInvalidUrl: string;
     emptyTitle: string;
     emptyDescription: string;
     loadingInfo: string;
@@ -339,6 +340,10 @@ export interface TranslationSchema {
     cookiesFileSubtitle: string;
     cookiesFilePlaceholder: string;
     cookiesFilePickBtn: string;
+    cookiesTestBtn: string;
+    cookiesTestingBtn: string;
+    cookiesTestOk: string;
+    cookiesTestNone: string;
     clearWebviewLoginsTitle: string;
     clearWebviewLoginsSubtitle: string;
     clearWebviewLoginsBtn: string;
@@ -508,6 +513,7 @@ export const translations: Record<Language, TranslationSchema> = {
       search: 'Buscar',
       validationEmpty: 'Pega un enlace para comenzar.',
       validationProtocol: 'El enlace debe empezar por http:// o https://',
+      validationInvalidUrl: 'Ingresa una URL válida con dominio (ej. https://youtube.com/...).',
       emptyTitle: 'Listo para descargar',
       emptyDescription:
         'Pega el enlace de YouTube, TikTok, Instagram, Facebook o cualquier sitio compatible y presiona Buscar.',
@@ -795,6 +801,10 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesFileSubtitle: 'Alternativa para Edge/Chrome: exporta tus cookies de YouTube y selecciona el archivo .txt',
       cookiesFilePlaceholder: 'Sin archivo seleccionado',
       cookiesFilePickBtn: 'Elegir .txt',
+      cookiesTestBtn: 'Probar cookies',
+      cookiesTestingBtn: 'Probando...',
+      cookiesTestOk: 'Cookies funcionando correctamente',
+      cookiesTestNone: 'Selecciona un navegador o un archivo cookies.txt primero.',
       clearWebviewLoginsTitle: 'Sesiones web guardadas (Amazon / Apple / Spotify)',
       clearWebviewLoginsSubtitle: 'Elimina las cookies y sesiones iniciadas dentro del navegador integrado de Down-Play.',
       clearWebviewLoginsBtn: 'Borrar sesiones',
@@ -976,6 +986,7 @@ export const translations: Record<Language, TranslationSchema> = {
       search: 'Search',
       validationEmpty: 'Paste a link to get started.',
       validationProtocol: 'The link must start with http:// or https://',
+      validationInvalidUrl: 'Enter a valid URL with a domain (e.g. https://youtube.com/...).',
       emptyTitle: 'Ready to download',
       emptyDescription:
         'Paste a link from YouTube, TikTok, Instagram, Facebook, or any supported site and press Search.',
@@ -1263,6 +1274,10 @@ export const translations: Record<Language, TranslationSchema> = {
       cookiesFileSubtitle: 'Alternative for Edge/Chrome: export your YouTube cookies and select the .txt file',
       cookiesFilePlaceholder: 'No file selected',
       cookiesFilePickBtn: 'Pick .txt',
+      cookiesTestBtn: 'Test cookies',
+      cookiesTestingBtn: 'Testing...',
+      cookiesTestOk: 'Cookies working properly',
+      cookiesTestNone: 'Select a browser or a cookies.txt file first.',
       clearWebviewLoginsTitle: 'Saved web logins (Amazon / Apple / Spotify)',
       clearWebviewLoginsSubtitle: 'Clear cookies and signed-in sessions stored inside Down-Play’s built-in WebView.',
       clearWebviewLoginsBtn: 'Clear logins',
