@@ -75,6 +75,9 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const initialVolumeState = useRef(loadSavedPlayerVolume());
   const lastVolumeRef = useRef<number>(initialVolumeState.current.lastVolume);
   const isDraggingRef = useRef(false);
+  const activeBarPointersRef = useRef<Map<number, boolean>>(new Map());
+  const completedBarPointersRef = useRef<Map<number, boolean>>(new Map());
+  const lastCompletedValidRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(() => {
     const el = videoRef.current;
@@ -337,11 +340,46 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const volumePercent = Math.round((isMuted ? 0 : volume) * 100);
 
+  const isInteractiveBarTarget = (target: EventTarget | null) =>
+    Boolean((target as HTMLElement | null)?.closest('button, input, a, [data-bar-interactive]'));
+
   return (
     <div
+      onPointerDown={(e) => {
+        completedBarPointersRef.current.delete(e.pointerId);
+        activeBarPointersRef.current.set(
+          e.pointerId,
+          e.button === 0 && !isInteractiveBarTarget(e.target)
+        );
+      }}
+      onPointerUp={(e) => {
+        const startedValid = activeBarPointersRef.current.get(e.pointerId) ?? false;
+        activeBarPointersRef.current.delete(e.pointerId);
+        const valid = startedValid && !isInteractiveBarTarget(e.target);
+        if (valid) {
+          completedBarPointersRef.current.set(e.pointerId, true);
+          lastCompletedValidRef.current = true;
+        } else {
+          completedBarPointersRef.current.delete(e.pointerId);
+          lastCompletedValidRef.current = false;
+        }
+      }}
+      onPointerCancel={(e) => {
+        activeBarPointersRef.current.delete(e.pointerId);
+        completedBarPointersRef.current.delete(e.pointerId);
+      }}
       onClick={(e) => {
-        const target = e.target as HTMLElement | null;
-        if (target?.closest('button, input, a, [data-bar-interactive]')) return;
+        const nativeEvent = e.nativeEvent as MouseEvent & { pointerId?: number };
+        const pointerId = nativeEvent.pointerId;
+        let validGesture = false;
+        if (typeof pointerId === 'number') {
+          validGesture = completedBarPointersRef.current.get(pointerId) === true;
+          completedBarPointersRef.current.delete(pointerId);
+        } else {
+          validGesture = lastCompletedValidRef.current;
+        }
+        lastCompletedValidRef.current = false;
+        if (!validGesture || isInteractiveBarTarget(e.target)) return;
         if (lyricsOpen && onToggleLyrics) {
           onToggleLyrics();
         } else {
