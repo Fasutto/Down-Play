@@ -482,20 +482,25 @@ pub fn extract_or_get_cached_thumbnail(
     None
 }
 
-/// Builds (and caches) a lightweight still-image MP4 wrapping an audio file so native `<video>` PiP
-/// has a finite-duration video track with seeking support.
+/// Builds (and caches) a lightweight video-only still-image MP4 matching an audio track's duration
+/// so a muted PiP `<video>` has finite duration and seeking without touching the main audio stream.
 pub fn prepare_or_get_cached_audio_pip_video(
     ffmpeg: Option<&Path>,
     media_path: &Path,
     cache_dir: &Path,
     size_bytes: u64,
     created_at: u64,
+    duration_secs: Option<f64>,
 ) -> Option<PathBuf> {
+    let valid_duration = duration_secs.filter(|d| d.is_finite() && *d > 0.5);
     let mut hasher = DefaultHasher::new();
     media_path.to_string_lossy().hash(&mut hasher);
     size_bytes.hash(&mut hasher);
     created_at.hash(&mut hasher);
-    let key = format!("pip_v4_{:016x}", hasher.finish());
+    if let Some(d) = valid_duration {
+        d.round().to_bits().hash(&mut hasher);
+    }
+    let key = format!("pip_v6_{:016x}", hasher.finish());
 
     let mp4_path = cache_dir.join(format!("{key}.mp4"));
     if mp4_path.is_file() {
@@ -556,37 +561,34 @@ pub fn prepare_or_get_cached_audio_pip_video(
     let tmp_path = cache_dir.join(format!("{key}.{}.{}.tmp.mp4", std::process::id(), nanos));
     let mut cmd = new_std_command(ffmpeg_bin);
     cmd.arg("-y").arg("-loglevel").arg("error");
-    if let Some(ref cover) = cover_path {
-        cmd.args(["-loop", "1", "-framerate", "2", "-i"]).arg(cover);
+    if let Some(dur) = valid_duration {
+        let dur_str = format!("{dur:.2}");
+        if let Some(ref cover) = cover_path {
+            cmd.args(["-loop", "1", "-framerate", "1", "-t", &dur_str, "-i"]).arg(cover);
+        } else {
+            cmd.args(["-f", "lavfi", "-t", &dur_str, "-i", "color=c=#0b0d14:s=360x360:r=1"]);
+        }
+        cmd.args(["-map", "0:v:0", "-an"]);
     } else {
-        cmd.args(["-f", "lavfi", "-i", "color=c=#0b0d14:s=480x480:r=2"]);
-    }
-    cmd.arg("-i").arg(media_path);
-
-    let ext_lower = media_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    if ext_lower == "m4a" {
-        cmd.args(["-c:a", "copy"]);
-    } else {
-        cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+        if let Some(ref cover) = cover_path {
+            cmd.args(["-loop", "1", "-framerate", "1", "-i"]).arg(cover);
+        } else {
+            cmd.args(["-f", "lavfi", "-i", "color=c=#0b0d14:s=360x360:r=1"]);
+        }
+        cmd.arg("-i").arg(media_path);
+        cmd.args(["-map", "0:v:0", "-an", "-shortest"]);
     }
 
     cmd.args([
-        "-map", "0:v:0",
-        "-map", "1:a:0",
-        "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=480:480,format=yuv420p",
+        "-vf", "crop=min(iw\\,ih):min(iw\\,ih),scale=360:360,format=yuv420p",
         "-c:v", "libx264",
         "-profile:v", "main",
         "-level", "3.1",
         "-preset", "ultrafast",
         "-tune", "stillimage",
-        "-r", "2",
-        "-g", "2",
+        "-r", "1",
+        "-g", "60",
         "-pix_fmt", "yuv420p",
-        "-shortest",
         "-movflags", "+faststart",
     ])
     .arg(&tmp_path)

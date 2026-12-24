@@ -595,7 +595,11 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
 }
 
 #[tauri::command]
-async fn prepare_audio_pip_video(app: AppHandle, file_path: String) -> Result<Option<String>, String> {
+async fn prepare_audio_pip_video(
+    app: AppHandle,
+    file_path: String,
+    duration_secs: Option<f64>,
+) -> Result<Option<String>, String> {
     let raw = Path::new(&file_path);
     if !media_protocol::is_allowed_media_ext(raw) {
         return Err("Tipo de archivo no permitido.".to_string());
@@ -630,6 +634,7 @@ async fn prepare_audio_pip_video(app: AppHandle, file_path: String) -> Result<Op
             &cache_dir,
             size_bytes,
             created_at,
+            duration_secs,
         )
     })
     .await
