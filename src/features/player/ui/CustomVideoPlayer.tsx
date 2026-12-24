@@ -120,9 +120,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const pipStreamRef = useRef<MediaStream | null>(null);
   const audioPipCacheRef = useRef<Map<string, string>>(new Map());
-  const pendingSwapRef = useRef<{ time: number; play: boolean } | null>(null);
+  const audioPipInflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const latestFilePathRef = useRef<string | undefined>(filePath);
+  latestFilePathRef.current = filePath;
+  const syncingPipRef = useRef<boolean>(false);
   const timelineRef = useRef<HTMLDivElement>(null);
-  const [audioPipSrc, setAudioPipSrc] = useState<string | null>(null);
   const [showAudioLyrics, setShowAudioLyrics] = useState(initialShowLyrics);
   const prevMinimizedRef = useRef(isMinimized);
   useLayoutEffect(() => {
@@ -551,7 +553,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       const pipVid = document.createElement('video');
       pipVid.muted = true;
       pipVid.playsInline = true;
-      pipVid.className = 'hidden';
+      pipVid.className = 'w-px h-px opacity-0 pointer-events-none absolute';
       containerRef.current?.appendChild(pipVid);
       pipVideoRef.current = pipVid;
     }
@@ -595,16 +597,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     ctx.fillText((trackTitle || 'Audio').slice(0, 32), w / 2, h / 2, w - 48);
   }, []);
 
-  const effectiveSrc = isAudio && audioPipSrc ? audioPipSrc : src;
-
-  const audioPipInflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
-
-  const getOrPrepareAudioPip = useCallback((path: string): Promise<string | null> => {
+  const getOrPrepareAudioPip = useCallback((path: string, dur?: number): Promise<string | null> => {
     const cached = audioPipCacheRef.current.get(path);
     if (cached) return Promise.resolve(cached);
     const inflight = audioPipInflightRef.current.get(path);
     if (inflight) return inflight;
-    const promise = PlatformService.prepareAudioPipVideo(path)
+    const promise = PlatformService.prepareAudioPipVideo(path, dur)
       .then((url) => {
         if (url) audioPipCacheRef.current.set(path, url);
         return url;
@@ -616,36 +614,60 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     return promise;
   }, []);
 
+  // Pre-warm finite-duration video-only PiP MP4 in background so PiP opens instantly without "LIVE"
   useEffect(() => {
-    if (!isAudio || !filePath) {
-      setAudioPipSrc(null);
-      return;
-    }
-    const pipActive = isPipActive || document.pictureInPictureElement === videoRef.current;
-    if (!pipActive) {
-      return;
-    }
-    const cached = audioPipCacheRef.current.get(filePath);
-    if (cached) {
-      setAudioPipSrc(cached);
-      return;
-    }
-    setAudioPipSrc(null);
-    let cancelled = false;
-    getOrPrepareAudioPip(filePath).then((url) => {
-      if (cancelled || !url) return;
-      const vid = videoRef.current;
-      if (vid && (document.pictureInPictureElement === vid || isPipActive)) {
-        pendingSwapRef.current = { time: vid.currentTime || 0, play: !vid.paused };
-        setAudioPipSrc(url);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isAudio, filePath, src, isPipActive, getOrPrepareAudioPip]);
+    if (!isAudio || !filePath || audioPipCacheRef.current.has(filePath)) return;
+    const timer = setTimeout(() => {
+      const dur = videoRef.current?.duration;
+      void getOrPrepareAudioPip(filePath, dur && Number.isFinite(dur) ? dur : undefined);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [isAudio, filePath, duration, getOrPrepareAudioPip]);
 
-  // Función Picture-in-Picture (single-<video> native PiP with cached MP4 cover for audio)
+  const loadPipVideoFile = useCallback(async (pipVid: HTMLVideoElement, pipUrl: string, time: number, rate: number): Promise<boolean> => {
+    pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    pipStreamRef.current = null;
+    pipVid.srcObject = null;
+    pipVid.src = pipUrl;
+    pipVid.load();
+    const loadedOk = await new Promise<boolean>((resolve) => {
+      let done = false;
+      const cleanup = () => {
+        pipVid.removeEventListener('loadedmetadata', onOk);
+        pipVid.removeEventListener('error', onErr);
+      };
+      const onOk = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(true);
+      };
+      const onErr = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(false);
+      };
+      pipVid.addEventListener('loadedmetadata', onOk);
+      pipVid.addEventListener('error', onErr);
+      setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(false);
+      }, 3000);
+    });
+    if (!loadedOk || pipVid.error) return false;
+    syncingPipRef.current = true;
+    pipVid.playbackRate = rate;
+    pipVid.currentTime = Math.max(0, Math.min(time, pipVid.duration || time));
+    setTimeout(() => {
+      syncingPipRef.current = false;
+    }, 150);
+    return true;
+  }, []);
+
+  // Función Picture-in-Picture (muted finite-duration video for audio so playback never cuts and never shows LIVE)
   const togglePictureInPicture = async () => {
     const video = videoRef.current;
     if (!video) return;
@@ -662,75 +684,50 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
       if (isAudio) {
         if (showAudioLyrics) setShowAudioLyrics(false);
-        const pipUrl = filePath ? await getOrPrepareAudioPip(filePath) : null;
-
-        if (pipUrl && filePath) {
-          audioPipCacheRef.current.set(filePath, pipUrl);
-          let loadedOk = true;
-          if (audioPipSrc !== pipUrl) {
-            pendingSwapRef.current = { time: video.currentTime || 0, play: !video.paused };
-            setAudioPipSrc(pipUrl);
-            loadedOk = await new Promise<boolean>((resolve) => {
-              let done = false;
-              const cleanup = () => {
-                video.removeEventListener('loadedmetadata', onOk);
-                video.removeEventListener('error', onErr);
-              };
-              const onOk = () => {
-                if (done) return;
-                done = true;
-                cleanup();
-                resolve(true);
-              };
-              const onErr = () => {
-                if (done) return;
-                done = true;
-                cleanup();
-                resolve(false);
-              };
-              video.addEventListener('loadedmetadata', onOk);
-              video.addEventListener('error', onErr);
-              setTimeout(() => {
-                if (done) return;
-                done = true;
-                cleanup();
-                resolve(false);
-              }, 3000);
-              video.src = pipUrl;
-              video.load();
-            });
-          }
-          if (loadedOk && !video.error && video.requestPictureInPicture) {
-            await video.requestPictureInPicture();
-            setIsPipActive(true);
-            triggerFeedback('pip', t.player.pipLabel);
-            resetHideTimer();
-            return;
-          }
-          audioPipCacheRef.current.delete(filePath);
-          setAudioPipSrc(null);
-          setHasError(false);
-          video.src = src;
-          video.load();
+        const requestedPath = filePath;
+        const { canvas, pipVid } = ensureAudioPipElements();
+        if (!pipVid.requestPictureInPicture) {
+          teardownAudioPipElements();
+          return;
         }
-        {
-          const { canvas, pipVid } = ensureAudioPipElements();
+
+        const pipUrl = requestedPath ? await getOrPrepareAudioPip(requestedPath, video.duration) : null;
+        if (requestedPath !== latestFilePathRef.current) return;
+
+        let ready = false;
+        if (pipUrl) {
+          ready = await loadPipVideoFile(pipVid, pipUrl, video.currentTime || 0, video.playbackRate || 1);
+          if (!ready && requestedPath) {
+            audioPipCacheRef.current.delete(requestedPath);
+          }
+        }
+
+        if (!ready) {
           if (typeof canvas.captureStream !== 'function') {
             teardownAudioPipElements();
             return;
           }
+          pipVid.removeAttribute('src');
           await drawAudioPipCanvas(poster, title);
           pipStreamRef.current?.getTracks().forEach((tr) => tr.stop());
           const stream = canvas.captureStream(1);
           pipStreamRef.current = stream;
           pipVid.srcObject = stream;
-          await pipVid.play();
-          if (pipVid.requestPictureInPicture) {
-            await pipVid.requestPictureInPicture();
-            setIsPipActive(true);
-            triggerFeedback('pip', t.player.pipLabel);
-          }
         }
+
+        syncingPipRef.current = true;
+        pipVid.muted = video.muted;
+        pipVid.volume = video.volume;
+        setTimeout(() => {
+          syncingPipRef.current = false;
+        }, 150);
+        await pipVid.play();
+        await pipVid.requestPictureInPicture();
+        if (video.paused && !pipVid.paused) {
+          pipVid.pause();
+        }
+        setIsPipActive(true);
+        triggerFeedback('pip', t.player.pipLabel);
       } else if (video.requestPictureInPicture) {
         await video.requestPictureInPicture();
         setIsPipActive(true);
@@ -847,17 +844,6 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (video.videoHeight > 0) {
       const h = video.videoHeight;
       setVideoResolution(h >= 2160 ? `${h}p (4K)` : `${h}p`);
-    }
-
-    if (pendingSwapRef.current) {
-      const pending = pendingSwapRef.current;
-      pendingSwapRef.current = null;
-      video.currentTime = pending.time;
-      setCurrentTime(pending.time);
-      if (pending.play && video.paused) {
-        video.play().catch(() => {});
-      }
-      return;
     }
 
     if (resumePromptRef.current !== null) {
@@ -1085,7 +1071,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     };
   }, []);
 
-  // Sync audio canvas PiP with main audio element
+  // Sync audio PiP element with main audio element (play/pause/seek/rate)
   useEffect(() => {
     const pipVid = pipVideoRef.current;
     const mainVid = videoRef.current;
@@ -1097,13 +1083,34 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     const onPipPause = () => {
       if (isAudio && !mainVid.paused && !mainVid.ended) mainVid.pause();
     };
+    const onPipSeeked = () => {
+      if (syncingPipRef.current || !pipVid.src || pipVid.srcObject) return;
+      if (Math.abs(mainVid.currentTime - pipVid.currentTime) > 0.4) {
+        syncingPipRef.current = true;
+        mainVid.currentTime = pipVid.currentTime;
+        setCurrentTime(pipVid.currentTime);
+        setTimeout(() => {
+          syncingPipRef.current = false;
+        }, 150);
+      }
+    };
     const onPipLeave = () => {
       teardownAudioPipElements();
       setIsPipActive(false);
+      if (!mainVid.paused) {
+        PlatformService.focusAppWindow();
+      }
     };
     const onMainPlay = () => {
-      if (isAudio && document.pictureInPictureElement === pipVid && pipVid.paused) {
-        pipVid.play().catch(() => {});
+      if (isAudio && document.pictureInPictureElement === pipVid) {
+        if (pipVid.src && !pipVid.srcObject && Math.abs(pipVid.currentTime - mainVid.currentTime) > 0.5) {
+          syncingPipRef.current = true;
+          pipVid.currentTime = mainVid.currentTime;
+          setTimeout(() => {
+            syncingPipRef.current = false;
+          }, 150);
+        }
+        if (pipVid.paused) pipVid.play().catch(() => {});
       }
     };
     const onMainPause = () => {
@@ -1111,27 +1118,169 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         pipVid.pause();
       }
     };
+    const onMainSeeked = () => {
+      if (syncingPipRef.current) return;
+      if (isAudio && document.pictureInPictureElement === pipVid && pipVid.src && !pipVid.srcObject) {
+        if (Math.abs(pipVid.currentTime - mainVid.currentTime) > 0.4) {
+          syncingPipRef.current = true;
+          pipVid.currentTime = mainVid.currentTime;
+          setTimeout(() => {
+            syncingPipRef.current = false;
+          }, 150);
+        }
+      }
+    };
+    const onMainRateChange = () => {
+      if (isAudio && document.pictureInPictureElement === pipVid) {
+        pipVid.playbackRate = mainVid.playbackRate;
+      }
+    };
+    const onPipVolumeChange = () => {
+      if (syncingPipRef.current || !isAudio || document.pictureInPictureElement !== pipVid) return;
+      if (mainVid.muted !== pipVid.muted || mainVid.volume !== pipVid.volume) {
+        syncingPipRef.current = true;
+        mainVid.muted = pipVid.muted;
+        mainVid.volume = pipVid.volume;
+        setTimeout(() => {
+          syncingPipRef.current = false;
+        }, 150);
+      }
+    };
+    const onMainVolumeChange = () => {
+      if (syncingPipRef.current || !isAudio || document.pictureInPictureElement !== pipVid) return;
+      if (pipVid.muted !== mainVid.muted || pipVid.volume !== mainVid.volume) {
+        syncingPipRef.current = true;
+        pipVid.muted = mainVid.muted;
+        pipVid.volume = mainVid.volume;
+        setTimeout(() => {
+          syncingPipRef.current = false;
+        }, 150);
+      }
+    };
 
     pipVid.addEventListener('play', onPipPlay);
     pipVid.addEventListener('pause', onPipPause);
+    pipVid.addEventListener('seeked', onPipSeeked);
+    pipVid.addEventListener('volumechange', onPipVolumeChange);
     pipVid.addEventListener('leavepictureinpicture', onPipLeave);
     mainVid.addEventListener('play', onMainPlay);
     mainVid.addEventListener('pause', onMainPause);
+    mainVid.addEventListener('seeked', onMainSeeked);
+    mainVid.addEventListener('ratechange', onMainRateChange);
+    mainVid.addEventListener('volumechange', onMainVolumeChange);
 
     return () => {
       pipVid.removeEventListener('play', onPipPlay);
       pipVid.removeEventListener('pause', onPipPause);
+      pipVid.removeEventListener('seeked', onPipSeeked);
+      pipVid.removeEventListener('volumechange', onPipVolumeChange);
       pipVid.removeEventListener('leavepictureinpicture', onPipLeave);
       mainVid.removeEventListener('play', onMainPlay);
       mainVid.removeEventListener('pause', onMainPause);
+      mainVid.removeEventListener('seeked', onMainSeeked);
+      mainVid.removeEventListener('ratechange', onMainRateChange);
+      mainVid.removeEventListener('volumechange', onMainVolumeChange);
     };
   }, [isAudio, isPipActive, teardownAudioPipElements]);
 
+  // Update audio PiP visual when switching tracks while PiP stays open
   useEffect(() => {
-    if (isAudio && isPipActive && pipCanvasRef.current) {
-      drawAudioPipCanvas(poster, title);
+    const pipVid = pipVideoRef.current;
+    const mainVid = videoRef.current;
+    if (!isAudio || !isPipActive || !pipVid || document.pictureInPictureElement !== pipVid) return;
+
+    let cancelled = false;
+    if (pipVid.srcObject && pipCanvasRef.current) {
+      drawAudioPipCanvas(poster, title).then(() => {
+        if (cancelled) return;
+        const track = pipStreamRef.current?.getVideoTracks()[0] as
+          | (MediaStreamTrack & { requestFrame?: () => void })
+          | undefined;
+        track?.requestFrame?.();
+      });
+    } else if (filePath && mainVid) {
+      const dur = Number.isFinite(mainVid.duration) && mainVid.duration > 0 ? mainVid.duration : undefined;
+      getOrPrepareAudioPip(filePath, dur).then(async (pipUrl) => {
+        if (cancelled || !pipUrl || document.pictureInPictureElement !== pipVid) return;
+        const ok = await loadPipVideoFile(pipVid, pipUrl, mainVid.currentTime || 0, mainVid.playbackRate || 1);
+        if (!cancelled && ok && !mainVid.paused && pipVid.paused) {
+          pipVid.play().catch(() => {});
+        }
+      });
     }
-  }, [isAudio, isPipActive, poster, title, drawAudioPipCanvas]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isAudio, isPipActive, filePath, poster, title, duration, getOrPrepareAudioPip, loadPipVideoFile, drawAudioPipCanvas]);
+
+  // MediaSession integration: enables Next, Previous, Seek -10s/+10s and Scrubbing in PiP & OS controls
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.metadata = new MediaMetadata({
+        title: title || 'Down-Play',
+        artist: channel || '',
+        artwork: poster ? [{ src: poster }] : [],
+      });
+    } catch {
+      // ignore invalid artwork URL
+    }
+
+    const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // unsupported action in this WebView
+      }
+    };
+
+    safeSetHandler('play', () => {
+      const vid = videoRef.current;
+      if (vid && vid.paused) vid.play().catch(() => {});
+    });
+    safeSetHandler('pause', () => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused) vid.pause();
+    });
+    safeSetHandler('previoustrack', onPrevious ? () => onPrevious() : null);
+    safeSetHandler('nexttrack', onNext ? () => onNext() : null);
+    safeSetHandler('seekbackward', (details) => {
+      seekRelative(-(details.seekOffset ?? 10));
+    });
+    safeSetHandler('seekforward', (details) => {
+      seekRelative(details.seekOffset ?? 10);
+    });
+    safeSetHandler('seekto', (details) => {
+      const vid = videoRef.current;
+      if (!vid || details.seekTime == null || !Number.isFinite(details.seekTime)) return;
+      const target = Math.max(0, Math.min(details.seekTime, vid.duration || details.seekTime));
+      vid.currentTime = target;
+      setCurrentTime(target);
+    });
+
+    return () => {
+      safeSetHandler('previoustrack', null);
+      safeSetHandler('nexttrack', null);
+      safeSetHandler('seekbackward', null);
+      safeSetHandler('seekforward', null);
+      safeSetHandler('seekto', null);
+    };
+  }, [title, channel, poster, onPrevious, onNext, seekRelative]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: playbackRate || 1,
+        position: Math.max(0, Math.min(currentTime, duration)),
+      });
+    } catch {
+      // ignore out-of-range position updates
+    }
+  }, [duration, currentTime, playbackRate]);
 
   useEffect(() => {
     return () => {
@@ -1166,7 +1315,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       {/* Elemento Video / Audio */}
       <video
         ref={bindVideoRef}
-        src={effectiveSrc}
+        src={src}
         poster={isAudio ? undefined : poster}
         autoPlay={autoPlay && resumePromptTime === null}
         playsInline
@@ -1199,13 +1348,6 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           if (onEnded) onEnded();
         }}
         onError={() => {
-          if (audioPipSrc) {
-            if (filePath) audioPipCacheRef.current.delete(filePath);
-            setAudioPipSrc(null);
-            setHasError(false);
-            setIsBuffering(false);
-            return;
-          }
           setIsBuffering(false);
           setIsPlaying(false);
           setHasError(true);

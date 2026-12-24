@@ -532,10 +532,14 @@ export class PlatformService {
     }
   }
 
-  public static async prepareAudioPipVideo(filePath: string): Promise<string | null> {
+  public static async prepareAudioPipVideo(filePath: string, durationSecs?: number): Promise<string | null> {
     if (isTauri()) {
       try {
-        return await invoke<string | null>('prepare_audio_pip_video', { filePath });
+        return await invoke<string | null>('prepare_audio_pip_video', {
+          filePath,
+          durationSecs:
+            durationSecs && Number.isFinite(durationSecs) && durationSecs > 0 ? durationSecs : null
+        });
       } catch {
         return null;
       }

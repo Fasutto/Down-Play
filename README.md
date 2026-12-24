@@ -11,7 +11,7 @@ Desktop application for downloading, organizing, and playing local video and aud
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Fasutto/Down-Play/releases/latest)
 [![Languages](https://img.shields.io/badge/Languages-9-10b981?style=for-the-badge)](#-themes--languages)
 
-[**⬇ Download Installer (.exe)**](https://github.com/Fasutto/Down-Play/releases/latest) &nbsp;·&nbsp; [**📦 Download Portable (.zip)**](https://github.com/Fasutto/Down-Play/releases/latest) &nbsp;·&nbsp; [**📋 Changelog**](./docs/CHANGELOG.md)
+[**⬇ Download Installer (.exe)**](https://github.com/Fasutto/Down-Play/releases/latest) &nbsp;·&nbsp; [**📦 Download Portable (.zip)**](https://github.com/Fasutto/Down-Play/releases/latest) &nbsp;·&nbsp; [**📱 Android APK**](https://github.com/luischang07/Down-Play-Mobile/releases/latest) &nbsp;·&nbsp; [**📋 Changelog**](./docs/CHANGELOG.md)
 
 <br />
 
@@ -131,7 +131,8 @@ Includes **7 themes** (plus System auto) and **9 languages** (`EN`, `ES`, `ZH`, 
 ## 🖥️ Platform Support
 
 - **Windows (10 / 11):** Available now (Installer & Portable).
-- **Linux & Mobile:** In development.
+- **Android (8.0+ / API 26):** Available now — [**Down-Play Mobile**](https://github.com/luischang07/Down-Play-Mobile) ([**Download APK**](https://github.com/luischang07/Down-Play-Mobile/releases/latest)).
+- **Linux:** In development.
 
 ---
 
