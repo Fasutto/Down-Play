@@ -4,6 +4,17 @@ All notable changes to **Down-Play** since the initial `v0.9.0` release are docu
 
 ---
 
+## `[1.12.2]`
+
+### Added
+- **MediaSession PiP & OS Controls (`CustomVideoPlayer.tsx`)**: Added `MediaSession` metadata, action handlers (`play`, `pause`, `previoustrack`, `nexttrack`, `seekbackward`, `seekforward`, `seekto`), and live `setPositionState` syncing for Picture-in-Picture and Windows media controls.
+- **Down-Play Mobile Links (`README.md`)**: Added Android APK download badge/link and updated platform support documentation.
+
+### Changed
+- **Seamless Audio Picture-in-Picture (`CustomVideoPlayer.tsx`, `downloader.rs`, `tauri.rs`, `platform.ts`)**: Switched audio PiP to a pre-warmed muted secondary `<video>` backed by a lightweight duration-matched video-only still-image MP4 (eliminating audio cuts and the "LIVE" indicator), synced play/pause/seek/rate with main playback, and refocused the app window when leaving PiP while playing.
+
+---
+
 ## `[1.11.7]` — `chang_dev` Branch
 
 ### Added
