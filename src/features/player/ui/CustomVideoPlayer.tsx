@@ -1748,24 +1748,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
           {/* Grupo Derecho: Subtítulos CC, Selector de Velocidad, Picture-in-Picture, Pantalla Completa */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Letra sincronizada (audio) */}
-            {isAudio && filePath && (
-              <button
-                type="button"
-                onClick={toggleLyricsMode}
-                className={`px-2.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all border ${
-                  showAudioLyrics
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                    : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
-                }`}
-                title={t.player.lyricsTitle}
-                aria-label={t.player.lyricsTitle}
-              >
-                <Mic2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {/* Cambio instantáneo Video ↔ Audio/Letras */}
-            {!isAudio && filePath && (
+            {/* Letra sincronizada (audio y video) */}
+            {filePath && (
               <button
                 type="button"
                 onClick={toggleLyricsMode}
@@ -1774,19 +1758,16 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                     : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
                 }`}
-                title={showAudioLyrics ? t.player.switchToVideoTitle : t.player.switchToAudioTitle}
-                aria-label={showAudioLyrics ? t.player.switchToVideoTitle : t.player.switchToAudioTitle}
+                title={!isAudio && showAudioLyrics ? t.player.switchToVideoTitle : t.player.lyricsTitle}
+                aria-label={!isAudio && showAudioLyrics ? t.player.switchToVideoTitle : t.player.lyricsTitle}
               >
-                {showAudioLyrics ? (
+                {!isAudio && showAudioLyrics ? (
                   <>
                     <Film className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">{t.player.switchToVideoLabel}</span>
                   </>
                 ) : (
-                  <>
-                    <Mic2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{t.player.switchToAudioLabel}</span>
-                  </>
+                  <Mic2 className="w-3.5 h-3.5" />
                 )}
               </button>
             )}

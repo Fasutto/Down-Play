@@ -367,6 +367,18 @@ async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), 
     Ok(())
 }
 
+fn persistent_lyrics_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_cache_dir())
+        .ok()
+        .map(|d| d.join("lyrics"))
+}
+
+fn legacy_lyrics_cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|d| d.join("lyrics"))
+}
+
 #[tauri::command]
 async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibraryScanItem> {
     if dir_path.trim().is_empty() {
@@ -383,11 +395,7 @@ async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibrarySca
         .map(|d| d.join("thumbs"))
         .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
 
-    let lyrics_cache_dir = app
-        .path()
-        .app_cache_dir()
-        .ok()
-        .map(|d| d.join("lyrics"));
+    let lyrics_cache_dir = persistent_lyrics_dir(&app);
 
     let app_for_bg = app.clone();
     tokio::task::spawn_blocking(move || {
@@ -573,20 +581,34 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
     }
 
     if lrc_path_opt.is_none() && (is_audio || is_video) {
-        if let Ok(cache_dir) = app.path().app_cache_dir() {
-            let lyrics_cache = cache_dir.join("lyrics");
-            if let Some(cached) = lyrics::read_cached_lrc_path(&lyrics_cache, &canonical) {
+        let persistent_dir = persistent_lyrics_dir(&app);
+        let legacy_dir = legacy_lyrics_cache_dir(&app);
+        if let Some(ref pdir) = persistent_dir {
+            if let Some(cached) = lyrics::read_cached_lrc_path(pdir, &canonical) {
                 lrc_path_opt = Some(cached);
-            } else if is_audio {
-                if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
-                    let canonical_clone = canonical.clone();
-                    if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
-                        lyrics::read_embedded_audio_lyrics(Some(&ffmpeg), &canonical_clone)
-                    })
-                    .await
-                    {
-                        lrc_path_opt = lyrics::write_cached_lrc(&lyrics_cache, &canonical, &lrc_text);
-                    }
+            }
+        }
+        if lrc_path_opt.is_none() {
+            if let Some(ref ldir) = legacy_dir {
+                if let Some(cached) = lyrics::read_cached_lrc_path(ldir, &canonical) {
+                    lrc_path_opt = Some(cached);
+                }
+            }
+        }
+        if lrc_path_opt.is_none() && is_audio {
+            if let (Some(ffmpeg), Some(ref write_dir)) = (
+                downloader::resolve_binary_path(&app, "ffmpeg"),
+                persistent_dir.as_ref().or(legacy_dir.as_ref()),
+            ) {
+                let canonical_clone = canonical.clone();
+                if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
+                    lyrics::read_embedded_audio_lyrics(Some(&ffmpeg), &canonical_clone)
+                })
+                .await
+                {
+                    let _ = std::fs::create_dir_all(write_dir);
+                    let _ = media_protocol::register_trusted_internal_root(write_dir);
+                    lrc_path_opt = lyrics::write_cached_lrc(write_dir, &canonical, &lrc_text);
                 }
             }
         }
@@ -756,7 +778,7 @@ async fn save_manual_lyrics_for_file(
         return Err("El archivo no existe.".to_string());
     }
     let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
-    let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    let lyrics_cache_dir = persistent_lyrics_dir(&app);
     if let Some(ref cache_dir) = lyrics_cache_dir {
         let _ = std::fs::create_dir_all(cache_dir);
         let _ = media_protocol::register_trusted_internal_root(cache_dir);
@@ -835,12 +857,22 @@ async fn fetch_lyrics_for_file(
     let is_audio = media_protocol::is_audio_ext(&ext_lower);
 
     let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
-    let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    let lyrics_cache_dir = persistent_lyrics_dir(&app);
+    let legacy_cache_dir = legacy_lyrics_cache_dir(&app);
     let mut embedded_meta: Option<lyrics::EmbeddedAudioMetadata> = None;
     if let Some(ref cache_dir) = lyrics_cache_dir {
+        let _ = std::fs::create_dir_all(cache_dir);
+        let _ = media_protocol::register_trusted_internal_root(cache_dir);
         if let Some(cached) = lyrics::read_cached_lrc_path(cache_dir, &canonical) {
             return Ok(Some(media_protocol::to_local_media_url(&cached)));
         }
+    }
+    if let Some(ref legacy_dir) = legacy_cache_dir {
+        if let Some(cached) = lyrics::read_cached_lrc_path(legacy_dir, &canonical) {
+            return Ok(Some(media_protocol::to_local_media_url(&cached)));
+        }
+    }
+    if let Some(ref cache_dir) = lyrics_cache_dir {
         if is_audio {
             if let Some(ref ff) = ffmpeg {
                 let ff_clone = ff.clone();
@@ -1079,6 +1111,10 @@ pub fn run() {
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("thumbs"));
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("subs"));
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("lyrics"));
+            }
+            if let Some(lyrics_dir) = persistent_lyrics_dir(app.handle()) {
+                let _ = std::fs::create_dir_all(&lyrics_dir);
+                let _ = media_protocol::register_trusted_internal_root(&lyrics_dir);
             }
             if cfg!(debug_assertions) {
                 app.handle().plugin(

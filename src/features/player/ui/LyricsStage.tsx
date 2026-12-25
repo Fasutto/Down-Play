@@ -24,7 +24,7 @@ interface LyricsStageProps {
   onPrevious?: () => void;
   onNext?: () => void;
   onClose?: () => void;
-  onSwitchToVideo?: () => void;
+  onSwitchToVideo?: (wasFullscreen: boolean) => void;
   onToggleFullscreen?: () => void;
   className?: string;
 }
@@ -657,7 +657,9 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
               {track.format === 'video' && onSwitchToVideo && (
                 <button
                   type="button"
-                  onClick={onSwitchToVideo}
+                  onClick={() =>
+                    onSwitchToVideo(isOwnFullscreen || Boolean(document.fullscreenElement))
+                  }
                   title={t.player.switchToVideoTitle}
                   aria-label={t.player.switchToVideoTitle}
                   className="px-2.5 h-8 rounded-lg bg-black/30 hover:bg-black/45 border border-white/10 text-white/85 hover:text-white flex items-center gap-1.5 text-xs font-semibold transition-colors"
