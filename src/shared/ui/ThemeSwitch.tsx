@@ -1,7 +1,8 @@
 import React from 'react';
-import { Eclipse, Gem, IceCreamCone, Moon, Smartphone, Sun, Trees, Waves } from 'lucide-react';
+import { Eclipse, Gem, IceCreamCone, Moon, Palette, Smartphone, Sun, Trees, Waves } from 'lucide-react';
 import { ThemeMode } from '../types';
 import { useLanguage } from '../../app/providers/LanguageContext';
+import { CUSTOM_SETTINGS_I18N } from '../i18n/customSettingsI18n';
 
 interface ThemeSwitchProps {
   theme: ThemeMode;
@@ -14,7 +15,8 @@ export const ThemeSwitch: React.FC<ThemeSwitchProps> = ({
   onToggle,
   className = ''
 }) => {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const cs = CUSTOM_SETTINGS_I18N[language] || CUSTOM_SETTINGS_I18N.en;
 
   const themeLabel =
     theme === 'dark'
@@ -24,14 +26,16 @@ export const ThemeSwitch: React.FC<ThemeSwitchProps> = ({
         : theme === 'icecream'
           ? t.settings.icecreamLabel
           : theme === 'oled'
-          ? t.settings.oledLabel
-          : theme === 'midnight'
-          ? t.settings.midnightLabel
-          : theme === 'forest'
-            ? t.settings.forestLabel
-            : theme === 'amethyst'
-              ? t.settings.amethystLabel
-              : t.settings.systemLabel;
+            ? t.settings.oledLabel
+            : theme === 'midnight'
+              ? t.settings.midnightLabel
+              : theme === 'forest'
+                ? t.settings.forestLabel
+                : theme === 'amethyst'
+                  ? t.settings.amethystLabel
+                  : theme === 'custom'
+                    ? cs.customThemeLabel
+                    : t.settings.systemLabel;
 
   return (
     <button
@@ -49,6 +53,7 @@ export const ThemeSwitch: React.FC<ThemeSwitchProps> = ({
         {theme === 'midnight' && <Waves size={16} />}
         {theme === 'forest' && <Trees size={16} />}
         {theme === 'amethyst' && <Gem size={16} />}
+        {theme === 'custom' && <Palette size={16} />}
         {theme === 'system' && <Smartphone size={16} />}
       </div>
       <span className="theme-text">{themeLabel}</span>

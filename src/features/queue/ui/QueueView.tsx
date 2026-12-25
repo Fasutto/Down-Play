@@ -563,25 +563,26 @@ export const QueueView: React.FC<QueueViewProps> = ({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredTasks.map((task) => (
-            <QueueTaskRow
-              key={task.id}
-              task={task}
-              isFirstPending={task.id === firstPendingId}
-              isLastPending={task.id === lastPendingId}
-              canReorderPending={pendingIds.length > 1}
-              completedPlaylist={completedTasks}
-              onMoveTaskToTop={onMoveTaskToTop}
-              onMoveTaskUp={onMoveTaskUp}
-              onMoveTaskDown={onMoveTaskDown}
-              onPauseTask={onPauseTask}
-              onResumeTask={onResumeTask}
-              onCancelTask={onCancelTask}
-              onRetryTask={onRetryTask}
-              onRemoveTask={onRemoveTask}
-              onOpenLocation={onOpenLocation}
-              onPlayMedia={onPlayMedia}
-            />
+          {filteredTasks.map((task, idx) => (
+            <div key={task.id} data-walkthrough={idx === 0 ? 'queue-task' : undefined}>
+              <QueueTaskRow
+                task={task}
+                isFirstPending={task.id === firstPendingId}
+                isLastPending={task.id === lastPendingId}
+                canReorderPending={pendingIds.length > 1}
+                completedPlaylist={completedTasks}
+                onMoveTaskToTop={onMoveTaskToTop}
+                onMoveTaskUp={onMoveTaskUp}
+                onMoveTaskDown={onMoveTaskDown}
+                onPauseTask={onPauseTask}
+                onResumeTask={onResumeTask}
+                onCancelTask={onCancelTask}
+                onRetryTask={onRetryTask}
+                onRemoveTask={onRemoveTask}
+                onOpenLocation={onOpenLocation}
+                onPlayMedia={onPlayMedia}
+              />
+            </div>
           ))}
         </div>
       )}

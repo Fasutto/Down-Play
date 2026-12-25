@@ -878,7 +878,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           <div className="lg:col-span-7 ws-panel p-5 flex flex-col justify-between space-y-5">
             <div className="space-y-4">
               {/* Tipo: Video o Audio */}
-              <div className="space-y-2">
+              <div data-walkthrough="analyzer-format" className="space-y-2">
                 <label className="text-xs font-semibold text-slate-300">{t.analyzer.whatToDownload}</label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -910,7 +910,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
               {/* Calidad (solo para video) */}
               {activeFormat === 'video' && (
-                <div className="space-y-2">
+                <div data-walkthrough="analyzer-quality" className="space-y-2">
                   <label className="text-xs font-semibold text-slate-300">{t.analyzer.videoQuality}</label>
                   <div className="flex flex-wrap gap-2">
                     {qualityOptions.map((q) => (
@@ -974,7 +974,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
               {/* Recorte / Capítulos (solo videos individuales) */}
               {!isPlaylist && (
-                <div className="space-y-2.5">
+                <div data-walkthrough="analyzer-options" className="space-y-2.5">
                   <div className="ws-panel-subtle p-3 space-y-2.5">
                     <label className="flex items-center justify-between gap-2 cursor-pointer">
                       <span className="flex items-center gap-2 text-xs font-medium">
@@ -1079,6 +1079,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
             <button
               type="button"
+              data-walkthrough="analyzer-download"
               onClick={handleDownloadClick}
               disabled={isPlaylist && selectedIdx.size === 0}
               className="btn-action-primary w-full py-3 text-sm gap-2"

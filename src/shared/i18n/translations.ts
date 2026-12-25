@@ -23,7 +23,7 @@ export function normalizeLanguage(raw?: string | null): Language {
   if (raw && LANGUAGE_OPTIONS.some((opt) => opt.id === raw)) {
     return raw as Language;
   }
-  return 'es';
+  return 'en';
 }
 
 export interface TranslationSchema {

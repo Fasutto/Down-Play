@@ -27,7 +27,23 @@ import { extractRawErrorMessage } from '../features/playlist-import/domain/impor
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import { LanguageProvider } from './providers/LanguageContext';
 import { normalizeLanguage, translations } from '../shared/i18n/translations';
-import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
+import {
+  buildCustomThemeCssVars,
+  CUSTOM_THEME_VAR_KEYS,
+  isLightHexColor,
+  normalizeThemeMode,
+  resolveTheme,
+  ResolvedTheme,
+  sanitizeCustomTheme,
+  sanitizeSavedCustomThemes,
+  ThemeMode,
+} from '../shared/lib/theme';
+import {
+  getWalkthroughStepTab,
+  WALKTHROUGH_SAMPLE_URL,
+  WALKTHROUGH_STEPS,
+  WelcomeWalkthrough,
+} from '../features/onboarding/ui/WelcomeWalkthrough';
 import {
   clampUiZoom,
   DEFAULT_UI_ZOOM,
@@ -87,7 +103,7 @@ function loadPersistedQueue(): DownloadTask[] {
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
-  language: 'es',
+  language: 'en',
   downloadPath: '',
   serverUrl: DEFAULT_SERVER_URL,
   maxConcurrentDownloads: 5,
@@ -162,6 +178,8 @@ export const App: React.FC = () => {
           ...DEFAULT_SETTINGS,
           ...parsed,
           theme: normalizeThemeMode(parsed.theme),
+          customTheme: parsed.customTheme ? sanitizeCustomTheme(parsed.customTheme) : undefined,
+          savedCustomThemes: sanitizeSavedCustomThemes(parsed.savedCustomThemes),
           language: normalizeLanguage(parsed.language),
         };
       }
@@ -178,6 +196,18 @@ export const App: React.FC = () => {
       window.matchMedia('(prefers-color-scheme: dark)').matches;
     return resolveTheme(normalizeThemeMode(settings.theme), prefersDark);
   });
+
+  const [walkthroughOpen, setWalkthroughOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.walkthroughDone) !== '1';
+    } catch {
+      return false;
+    }
+  });
+  const [walkthroughStep, setWalkthroughStep] = useState(0);
+  const [walkthroughSampleTaskId, setWalkthroughSampleTaskId] = useState<string | null>(null);
+  const [walkthroughLoadError, setWalkthroughLoadError] = useState(false);
+  const walkthroughLoadStartedRef = useRef(false);
 
   const runningTaskIdsRef = useRef<Set<string>>(new Set());
   const tasksRef = useRef<DownloadTask[]>(tasks);
@@ -510,8 +540,12 @@ export const App: React.FC = () => {
       'theme-oled',
       'theme-midnight',
       'theme-forest',
-      'theme-amethyst'
+      'theme-amethyst',
+      'theme-custom'
     );
+    for (const key of CUSTOM_THEME_VAR_KEYS) {
+      document.body.style.removeProperty(key);
+    }
     if (resolvedTheme === 'light') {
       document.body.classList.add('light-theme');
     } else if (resolvedTheme === 'icecream') {
@@ -524,6 +558,16 @@ export const App: React.FC = () => {
       document.body.classList.add('theme-forest');
     } else if (resolvedTheme === 'amethyst') {
       document.body.classList.add('theme-amethyst');
+    } else if (resolvedTheme === 'custom') {
+      const custom = sanitizeCustomTheme(settings.customTheme);
+      const vars = buildCustomThemeCssVars(custom);
+      document.body.classList.add('theme-custom');
+      if (isLightHexColor(custom.bgApp)) {
+        document.body.classList.add('light-theme');
+      }
+      for (const [k, v] of Object.entries(vars)) {
+        document.body.style.setProperty(k, v);
+      }
     }
   }, [settings, resolvedTheme]);
 
@@ -808,9 +852,14 @@ export const App: React.FC = () => {
     };
 
     setTasks((prev) => [newTask, ...prev]);
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = translations[settingsRef.current.language || 'en'];
     showToast(liveT.app.addedToQueue, 'success');
     setCurrentTab('queue');
+    if (walkthroughOpen && WALKTHROUGH_STEPS[walkthroughStep] === 'analyzer-download') {
+      setWalkthroughSampleTaskId(newTask.id);
+      const queueIdx = WALKTHROUGH_STEPS.indexOf('queue-wait');
+      if (queueIdx >= 0) setWalkthroughStep(queueIdx);
+    }
   };
 
   const handleAddPlaylistDownloads = (options: {
@@ -1190,6 +1239,73 @@ export const App: React.FC = () => {
     }
   };
 
+  const walkthroughSampleTask = useMemo(() => {
+    if (walkthroughSampleTaskId) {
+      return tasks.find((t) => t.id === walkthroughSampleTaskId) ?? null;
+    }
+    return tasks.find((t) => t.url.includes('eHHQaoEW30Q')) ?? null;
+  }, [tasks, walkthroughSampleTaskId]);
+
+  const walkthroughQueueStatus: 'idle' | 'downloading' | 'completed' | 'error' =
+    !walkthroughSampleTask
+      ? 'idle'
+      : walkthroughSampleTask.status === 'completed'
+        ? 'completed'
+        : walkthroughSampleTask.status === 'error' || walkthroughSampleTask.status === 'cancelled'
+          ? 'error'
+          : 'downloading';
+
+  const walkthroughQueueProgress = walkthroughSampleTask?.progress ?? 0;
+
+  const markWalkthroughDone = useCallback(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.walkthroughDone, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const dismissWalkthrough = useCallback(() => {
+    markWalkthroughDone();
+    setWalkthroughOpen(false);
+  }, [markWalkthroughDone]);
+
+  const finishWalkthrough = useCallback(() => {
+    markWalkthroughDone();
+    setWalkthroughOpen(false);
+    setCurrentTab('library');
+    const sample = walkthroughSampleTask;
+    if (sample && sample.status === 'completed' && sample.filePath) {
+      handlePlayMedia(sample, [sample]);
+    }
+  }, [markWalkthroughDone, walkthroughSampleTask]);
+
+  const triggerWalkthroughSampleLoad = useCallback(async () => {
+    setCurrentTab('analyzer');
+    setWalkthroughLoadError(false);
+    try {
+      await handleSearch(WALKTHROUGH_SAMPLE_URL, { noPlaylist: true });
+    } catch {
+      setWalkthroughLoadError(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!walkthroughOpen) return;
+    const stepId = WALKTHROUGH_STEPS[walkthroughStep];
+    if (stepId === 'analyzer-load') {
+      if (metadata && currentUrl.includes('eHHQaoEW30Q') && !isLoading) {
+        const formatIdx = WALKTHROUGH_STEPS.indexOf('analyzer-format');
+        if (formatIdx >= 0) setWalkthroughStep(formatIdx);
+        return;
+      }
+      if (!walkthroughLoadStartedRef.current && !isLoading) {
+        walkthroughLoadStartedRef.current = true;
+        void triggerWalkthroughSampleLoad();
+      }
+    }
+  }, [walkthroughOpen, walkthroughStep, metadata, currentUrl, isLoading, triggerWalkthroughSampleLoad]);
+
   const handleTrackEnded = useCallback(() => {
     if (repeatMode === 'one') {
       const el = sharedVideoRef.current;
@@ -1434,6 +1550,13 @@ export const App: React.FC = () => {
                     onSave={handleSaveSettings}
                     onShowToast={showToast}
                     onEngineUpdated={refreshEngineStatus}
+                    onStartWalkthrough={() => {
+                      walkthroughLoadStartedRef.current = false;
+                      setWalkthroughLoadError(false);
+                      setWalkthroughSampleTaskId(null);
+                      setWalkthroughStep(0);
+                      setWalkthroughOpen(true);
+                    }}
                   />
                 </Suspense>
               )}
@@ -1465,11 +1588,18 @@ export const App: React.FC = () => {
                 onClose={closeLyrics}
                 onSwitchToVideo={
                   playbackSession.task.format === 'video'
-                    ? () => {
-                        closeLyrics();
+                    ? (wasFullscreen) => {
+                        setLyricsOpen(false);
                         setPlaybackSession((prev) =>
                           prev ? { ...prev, viewMode: 'modal' } : null
                         );
+                        if (wasFullscreen) {
+                          requestAnimationFrame(() => {
+                            mediaEnterFullscreenRef.current?.();
+                          });
+                        } else if (document.fullscreenElement) {
+                          document.exitFullscreen().catch(() => {});
+                        }
                       }
                     : undefined
                 }
@@ -1602,6 +1732,34 @@ export const App: React.FC = () => {
             onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
           />
         )}
+        <WelcomeWalkthrough
+          open={walkthroughOpen}
+          stepIndex={walkthroughStep}
+          language={normalizeLanguage(settings.language)}
+          onChangeLanguage={(lang) => handleSaveSettings({ ...settings, language: lang })}
+          analyzerLoading={isLoading}
+          analyzerLoadError={walkthroughLoadError}
+          queueDownloadStatus={walkthroughQueueStatus}
+          queueDownloadProgress={walkthroughQueueProgress}
+          onStepChange={(nextIdx) => {
+            const clamped = Math.max(0, Math.min(WALKTHROUGH_STEPS.length - 1, nextIdx));
+            const nextStepId = WALKTHROUGH_STEPS[clamped];
+            const targetTab = getWalkthroughStepTab(nextStepId);
+            if (targetTab) setCurrentTab(targetTab);
+            if (nextStepId === 'analyzer-load') {
+              walkthroughLoadStartedRef.current = false;
+              setWalkthroughLoadError(false);
+            }
+            setWalkthroughStep(clamped);
+          }}
+          onDismiss={dismissWalkthrough}
+          onFinish={finishWalkthrough}
+          onRetryLoadSample={() => {
+            walkthroughLoadStartedRef.current = false;
+            setWalkthroughLoadError(false);
+            void triggerWalkthroughSampleLoad();
+          }}
+        />
       </div>
     </LanguageProvider>
   );

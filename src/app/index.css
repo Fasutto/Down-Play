@@ -327,95 +327,95 @@
   --accent-glow: rgba(139, 92, 246, 0.35);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .btn-action-primary {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .btn-action-primary {
   background: linear-gradient(135deg, var(--accent-pink) 0%, var(--accent-pink-hover) 100%);
   box-shadow: 0 4px 14px var(--accent-glow);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .btn-action-primary:hover:not(:disabled) {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .btn-action-primary:hover:not(:disabled) {
   background: linear-gradient(135deg, var(--accent-text) 0%, var(--accent-pink) 100%);
   box-shadow: 0 6px 24px var(--accent-glow);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500 {
   background-color: var(--accent-pink);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .hover\:bg-rose-500:hover,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface.hover\:bg-rose-500:hover {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .hover\:bg-rose-500:hover,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .dark-surface.hover\:bg-rose-500:hover {
   background-color: var(--accent-pink);
   border-color: var(--accent-pink);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500.hover\:bg-rose-600:hover {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500.hover\:bg-rose-600:hover {
   background-color: var(--accent-pink-hover);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .from-rose-500 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .from-rose-500 {
   --tw-gradient-from: var(--accent-pink) var(--tw-gradient-from-position);
   --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to, var(--accent-pink-hover));
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .to-pink-500,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .to-red-500 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .to-pink-500,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .to-red-500 {
   --tw-gradient-to: var(--accent-pink-hover) var(--tw-gradient-to-position);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .shadow-rose-500\/25 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .shadow-rose-500\/25 {
   box-shadow: 0 10px 15px -3px var(--accent-glow);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/85 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500\/85 {
   background-color: var(--accent-pink);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/10,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/15,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/20,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .bg-rose-500\/30,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .hover\:bg-rose-500\/20:hover,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .hover\:bg-rose-500\/30:hover {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500\/10,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500\/15,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500\/20,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .bg-rose-500\/30,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .hover\:bg-rose-500\/20:hover,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .hover\:bg-rose-500\/30:hover {
   background-color: var(--accent-soft);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .text-rose-400 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .text-rose-400 {
   color: var(--accent-text);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .text-rose-200,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .text-rose-300 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .text-rose-200,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .text-rose-300 {
   color: var(--accent-text-light);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface.text-rose-200,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface .text-rose-200 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .dark-surface.text-rose-200,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .dark-surface .text-rose-200 {
   color: #fecdd3 !important;
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface.text-rose-300,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .dark-surface .text-rose-300 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .dark-surface.text-rose-300,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .dark-surface .text-rose-300 {
   color: #fda4af !important;
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .border-rose-500\/40,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .border-rose-500\/50,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .border-rose-500\/60,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .border-rose-500\/70,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .focus\:border-rose-500\/60:focus {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .border-rose-500\/40,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .border-rose-500\/50,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .border-rose-500\/60,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .border-rose-500\/70,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .focus\:border-rose-500\/60:focus {
   border-color: var(--accent-border);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .ring-rose-500\/40,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .ring-rose-500\/80 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .ring-rose-500\/40,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .ring-rose-500\/80 {
   --tw-ring-color: var(--accent-border);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) .accent-rose-500 {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) .accent-rose-500 {
   accent-color: var(--accent-pink);
 }
 
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream)::selection,
-:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream) *::selection {
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom)::selection,
+:is(.theme-midnight, .theme-forest, .theme-amethyst, .theme-icecream, .theme-custom) *::selection {
   background-color: var(--accent-pink);
   color: #ffffff;
 }
