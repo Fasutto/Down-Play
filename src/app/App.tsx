@@ -137,9 +137,8 @@ export const App: React.FC = () => {
   const lyricsStageRef = useRef<HTMLDivElement | null>(null);
   const lyricsActive =
     lyricsOpen &&
-    Boolean(playbackSession) &&
-    playbackSession?.viewMode === 'bar' &&
-    playbackSession?.task.format === 'audio';
+    Boolean(playbackSession?.task.filePath) &&
+    playbackSession?.viewMode === 'bar';
   const closeLyrics = useCallback(() => {
     if (lyricsStageRef.current && document.fullscreenElement === lyricsStageRef.current) {
       document.exitFullscreen?.().catch(() => {});
@@ -147,7 +146,7 @@ export const App: React.FC = () => {
     setLyricsOpen(false);
   }, []);
   useEffect(() => {
-    if (!playbackSession || playbackSession.task.format !== 'audio') closeLyrics();
+    if (!playbackSession || !playbackSession.task.filePath) closeLyrics();
   }, [playbackSession, closeLyrics]);
   useEffect(() => {
     document.addEventListener('enterpictureinpicture', closeLyrics, true);
@@ -1183,7 +1182,7 @@ export const App: React.FC = () => {
         streamNonce: sameUnchangedTrack ? prev!.streamNonce : Date.now()
       };
     });
-    if (openLyrics && task.format === 'audio') {
+    if (openLyrics && task.filePath) {
       if (document.pictureInPictureElement) {
         document.exitPictureInPicture?.().catch(() => {});
       }
@@ -1464,6 +1463,16 @@ export const App: React.FC = () => {
                     : undefined
                 }
                 onClose={closeLyrics}
+                onSwitchToVideo={
+                  playbackSession.task.format === 'video'
+                    ? () => {
+                        closeLyrics();
+                        setPlaybackSession((prev) =>
+                          prev ? { ...prev, viewMode: 'modal' } : null
+                        );
+                      }
+                    : undefined
+                }
               />
             </Suspense>
           )}
@@ -1544,6 +1553,7 @@ export const App: React.FC = () => {
             playlist={playbackSession.playlist}
             isMinimizedToBar={playbackSession.viewMode === 'bar'}
             initialShowLyrics={lyricsOpen}
+            onLyricsModeChange={(active) => setLyricsOpen(active)}
             streamNonce={playbackSession.streamNonce}
             sharedVideoRef={sharedVideoRef}
             enterFullscreenRef={mediaEnterFullscreenRef}

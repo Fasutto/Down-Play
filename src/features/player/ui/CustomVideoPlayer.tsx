@@ -16,6 +16,7 @@ import {
   SkipBack,
   SkipForward,
   Music,
+  Film,
   X,
   Subtitles,
   Mic2
@@ -47,6 +48,12 @@ import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
 import { useTimelineScrubber } from '../hooks/useTimelineScrubber';
 import { formatDuration } from '../../analyzer/domain/timeRange';
+import {
+  canUseAudioLyricsMode,
+  shouldHideVideoSurface,
+  shouldRenderVideoSubtitles,
+  resolveInitialLyricsMode
+} from '../domain/videoAudioMode';
 
 const LyricsStage = React.lazy(() =>
   import('./LyricsStage').then((m) => ({ default: m.LyricsStage }))
@@ -68,6 +75,7 @@ interface CustomVideoPlayerProps {
   mediaKey?: string;
   isAudio?: boolean;
   initialShowLyrics?: boolean;
+  onLyricsModeChange?: (active: boolean) => void;
   isMinimized?: boolean;
   externalVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
   enterFullscreenRef?: React.MutableRefObject<(() => void) | null>;
@@ -98,6 +106,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   mediaKey,
   isAudio = false,
   initialShowLyrics = false,
+  onLyricsModeChange,
   isMinimized = false,
   externalVideoRef,
   enterFullscreenRef,
@@ -125,16 +134,36 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   latestFilePathRef.current = filePath;
   const syncingPipRef = useRef<boolean>(false);
   const timelineRef = useRef<HTMLDivElement>(null);
-  const [showAudioLyrics, setShowAudioLyrics] = useState(initialShowLyrics);
+  const canUseLyrics = canUseAudioLyricsMode({
+    format: isAudio ? 'audio' : 'video',
+    filePath
+  });
+  const [showAudioLyrics, setShowAudioLyrics] = useState(() =>
+    resolveInitialLyricsMode({
+      canUseLyrics,
+      initialShowLyrics,
+      isPipActive: Boolean(document.pictureInPictureElement)
+    })
+  );
+  const hideVideoSurface = shouldHideVideoSurface({
+    isAudio,
+    showLyricsMode: showAudioLyrics
+  });
   const prevMinimizedRef = useRef(isMinimized);
   useLayoutEffect(() => {
-    if (!isAudio) {
+    if (!canUseLyrics) {
       setShowAudioLyrics(false);
     } else if (isMinimized || prevMinimizedRef.current) {
-      setShowAudioLyrics(Boolean(initialShowLyrics && !document.pictureInPictureElement));
+      setShowAudioLyrics(
+        resolveInitialLyricsMode({
+          canUseLyrics,
+          initialShowLyrics,
+          isPipActive: Boolean(document.pictureInPictureElement)
+        })
+      );
     }
     prevMinimizedRef.current = isMinimized;
-  }, [isAudio, isMinimized, initialShowLyrics]);
+  }, [canUseLyrics, isMinimized, initialShowLyrics]);
   const hideControlsTimerRef = useRef<NodeJS.Timeout | null>(null);
   const showControlsRef = useRef(true);
   const lastHideResetAtRef = useRef(0);
@@ -729,6 +758,10 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         setIsPipActive(true);
         triggerFeedback('pip', t.player.pipLabel);
       } else if (video.requestPictureInPicture) {
+        if (showAudioLyrics) {
+          setShowAudioLyrics(false);
+          onLyricsModeChange?.(false);
+        }
         await video.requestPictureInPicture();
         setIsPipActive(true);
         triggerFeedback('pip', t.player.pipLabel);
@@ -738,6 +771,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     }
     resetHideTimer();
   };
+
+  const toggleLyricsMode = useCallback(() => {
+    if (!canUseLyrics) return;
+    const next = !showAudioLyrics;
+    if (next && (isPipActive || document.pictureInPictureElement)) {
+      document.exitPictureInPicture?.().catch(() => {});
+      setIsPipActive(false);
+    }
+    setShowAudioLyrics(next);
+    onLyricsModeChange?.(next);
+  }, [canUseLyrics, showAudioLyrics, isPipActive, onLyricsModeChange]);
 
   // Pantalla Completa
   const toggleFullscreen = () => {
@@ -1004,6 +1048,12 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           seekRelative(5);
           break;
         case 'l':
+          if (e.shiftKey) {
+            if (e.ctrlKey || e.metaKey || e.altKey || !canUseLyrics) break;
+            e.preventDefault();
+            toggleLyricsMode();
+            break;
+          }
           e.preventDefault();
           seekRelative(10);
           break;
@@ -1025,7 +1075,16 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           toggleFullscreen();
           break;
         case 'c': {
-          if (e.ctrlKey || e.metaKey || e.altKey || isAudio || availableSubs.length === 0) break;
+          if (
+            e.ctrlKey ||
+            e.metaKey ||
+            e.altKey ||
+            isAudio ||
+            showAudioLyrics ||
+            availableSubs.length === 0
+          ) {
+            break;
+          }
           e.preventDefault();
           if (selectedSubLang) {
             applySubtitleSelection('');
@@ -1044,7 +1103,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isMinimized, togglePlay, toggleMute, handleResumeContinue, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported, isAudio, availableSubs, selectedSubLang]);
+  }, [isMinimized, togglePlay, toggleMute, handleResumeContinue, seekRelative, seekToPercent, stepFrame, changeSpeed, playbackRate, volume, isMuted, isPipSupported, isAudio, canUseLyrics, showAudioLyrics, toggleLyricsMode, availableSubs, selectedSubLang]);
 
   // Sincronizar Picture-in-Picture events del elemento video
   useEffect(() => {
@@ -1054,6 +1113,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     const onEnterPip = () => {
       setIsPipActive(true);
       setShowAudioLyrics(false);
+      onLyricsModeChange?.(false);
     };
     const onLeavePip = () => {
       setIsPipActive(false);
@@ -1352,12 +1412,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           setIsPlaying(false);
           setHasError(true);
         }}
-        className={isAudio ? 'w-px h-px opacity-0 pointer-events-none absolute' : 'w-full h-full object-contain pointer-events-none'}
+        className={hideVideoSurface ? 'w-px h-px opacity-0 pointer-events-none absolute' : 'w-full h-full object-contain pointer-events-none'}
       >
       </video>
 
       {/* Custom YouTube-style Subtitle Overlay */}
-      {!isAudio && selectedSubLang && subCues.length > 0 && (
+      {shouldRenderVideoSubtitles({
+        isAudio,
+        showLyricsMode: showAudioLyrics,
+        selectedSubLang,
+        cuesCount: subCues.length
+      }) && (
         <SubtitleOverlay
           cues={subCues}
           currentTime={currentTime}
@@ -1395,12 +1460,18 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         />
       )}
 
-      {/* Capa de letra sincronizada (audio maximizado) */}
-      {isAudio && !hasError && showAudioLyrics && (
+      {/* Capa de letra sincronizada (audio o modo audio/letras en video) */}
+      {canUseLyrics && !hasError && showAudioLyrics && (
         <Suspense fallback={null}>
           <LyricsStage
             embedded
-            track={{ filePath, title: title || '', format: 'audio', thumbnail: poster, channel }}
+            track={{
+              filePath,
+              title: title || '',
+              format: isAudio ? 'audio' : 'video',
+              thumbnail: poster,
+              channel
+            }}
             videoRef={videoRef}
             onToggleFullscreen={toggleFullscreen}
           />
@@ -1681,14 +1752,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             {isAudio && filePath && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = !showAudioLyrics;
-                  if (next && (isPipActive || document.pictureInPictureElement)) {
-                    document.exitPictureInPicture?.().catch(() => {});
-                    setIsPipActive(false);
-                  }
-                  setShowAudioLyrics(next);
-                }}
+                onClick={toggleLyricsMode}
                 className={`px-2.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all border ${
                   showAudioLyrics
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
@@ -1700,8 +1764,34 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                 <Mic2 className="w-3.5 h-3.5" />
               </button>
             )}
+            {/* Cambio instantáneo Video ↔ Audio/Letras */}
+            {!isAudio && filePath && (
+              <button
+                type="button"
+                onClick={toggleLyricsMode}
+                className={`px-2.5 h-8 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all border ${
+                  showAudioLyrics
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white border-white/5'
+                }`}
+                title={showAudioLyrics ? t.player.switchToVideoTitle : t.player.switchToAudioTitle}
+                aria-label={showAudioLyrics ? t.player.switchToVideoTitle : t.player.switchToAudioTitle}
+              >
+                {showAudioLyrics ? (
+                  <>
+                    <Film className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.player.switchToVideoLabel}</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.player.switchToAudioLabel}</span>
+                  </>
+                )}
+              </button>
+            )}
             {/* Botón rápido Subtítulos (CC) */}
-            {!isAudio && availableSubs.length > 0 && (
+            {!isAudio && !showAudioLyrics && availableSubs.length > 0 && (
               <button
                 type="button"
                 onClick={() => {

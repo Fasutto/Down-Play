@@ -80,7 +80,7 @@ export function useSyncedLyrics({
     let cancelled = false;
     const force = retryNonce > 0;
 
-    if (!filePath || format !== 'audio') {
+    if (!filePath || (format !== 'audio' && format !== 'video')) {
       setLines([]);
       setMissing(true);
       setLoading(false);

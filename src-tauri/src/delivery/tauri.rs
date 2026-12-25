@@ -572,19 +572,21 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
         }
     }
 
-    if lrc_path_opt.is_none() && is_audio {
+    if lrc_path_opt.is_none() && (is_audio || is_video) {
         if let Ok(cache_dir) = app.path().app_cache_dir() {
             let lyrics_cache = cache_dir.join("lyrics");
             if let Some(cached) = lyrics::read_cached_lrc_path(&lyrics_cache, &canonical) {
                 lrc_path_opt = Some(cached);
-            } else if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
-                let canonical_clone = canonical.clone();
-                if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
-                    lyrics::read_embedded_audio_lyrics(Some(&ffmpeg), &canonical_clone)
-                })
-                .await
-                {
-                    lrc_path_opt = lyrics::write_cached_lrc(&lyrics_cache, &canonical, &lrc_text);
+            } else if is_audio {
+                if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
+                    let canonical_clone = canonical.clone();
+                    if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
+                        lyrics::read_embedded_audio_lyrics(Some(&ffmpeg), &canonical_clone)
+                    })
+                    .await
+                    {
+                        lrc_path_opt = lyrics::write_cached_lrc(&lyrics_cache, &canonical, &lrc_text);
+                    }
                 }
             }
         }
@@ -825,6 +827,13 @@ async fn fetch_lyrics_for_file(
         return Ok(Some(media_protocol::to_local_media_url(&lrc_existing)));
     }
 
+    let ext_lower = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_audio = media_protocol::is_audio_ext(&ext_lower);
+
     let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
     let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
     let mut embedded_meta: Option<lyrics::EmbeddedAudioMetadata> = None;
@@ -832,18 +841,20 @@ async fn fetch_lyrics_for_file(
         if let Some(cached) = lyrics::read_cached_lrc_path(cache_dir, &canonical) {
             return Ok(Some(media_protocol::to_local_media_url(&cached)));
         }
-        if let Some(ref ff) = ffmpeg {
-            let ff_clone = ff.clone();
-            let can_clone = canonical.clone();
-            embedded_meta = tokio::task::spawn_blocking(move || {
-                lyrics::read_embedded_audio_ffmetadata(&ff_clone, &can_clone)
-            })
-            .await
-            .ok()
-            .flatten();
-            if let Some(ref lrc_text) = embedded_meta.as_ref().and_then(|m| m.lyrics.as_ref()) {
-                if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, lrc_text) {
-                    return Ok(Some(media_protocol::to_local_media_url(&cached)));
+        if is_audio {
+            if let Some(ref ff) = ffmpeg {
+                let ff_clone = ff.clone();
+                let can_clone = canonical.clone();
+                embedded_meta = tokio::task::spawn_blocking(move || {
+                    lyrics::read_embedded_audio_ffmetadata(&ff_clone, &can_clone)
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(ref lrc_text) = embedded_meta.as_ref().and_then(|m| m.lyrics.as_ref()) {
+                    if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, lrc_text) {
+                        return Ok(Some(media_protocol::to_local_media_url(&cached)));
+                    }
                 }
             }
         }
@@ -898,7 +909,7 @@ async fn fetch_lyrics_for_file(
             &resolved_track,
             &resolved_artist,
             duration,
-            ffmpeg.as_deref(),
+            if is_audio { ffmpeg.as_deref() } else { None },
             lyrics_cache_dir.as_deref(),
         ),
     )
