@@ -412,6 +412,34 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, []);
 
+  // Auto-update: check on launch (nothing is running yet), install and relaunch
+  const updateLanguageRef = useRef<string | undefined>(settings.language);
+  updateLanguageRef.current = settings.language;
+  useEffect(() => {
+    if (window.location.hostname === 'localhost' || PlatformService.getPlatform() !== 'tauri') return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const update = await PlatformService.checkForAppUpdate();
+        if (!update) return;
+        if (cancelled) {
+          await update.close().catch(() => {});
+          return;
+        }
+        const tr = translations[normalizeLanguage(updateLanguageRef.current ?? 'en')];
+        showToast(tr.about.updateAvailable(update.version), 'success');
+        await update.downloadAndInstall();
+        await PlatformService.relaunchApp();
+      } catch {
+        // Silent: manual check remains available in About
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showToast]);
+
   // Persist queue structural changes (not transient progress ticks)
   const queuePersistenceSignature = useMemo(
     () => tasks.map((t) => `${t.id}:${t.status}:${t.filePath || ''}:${t.error || ''}`).join('|'),
