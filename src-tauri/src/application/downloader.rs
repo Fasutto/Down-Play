@@ -1443,6 +1443,88 @@ pub async fn test_cookies(
     test_cookies_with_binary(&yt_dlp, cookies_browser, cookies_file).await
 }
 
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+static BROWSER_SITES_CACHE: OnceLock<
+    std::sync::Mutex<Option<(String, std::time::Instant, Vec<crate::infrastructure::cookies::ConnectedSite>)>>,
+> = OnceLock::new();
+static BROWSER_PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub async fn detect_browser_connected_sites(
+    app: &AppHandle,
+    cookies_browser: &str,
+) -> Vec<crate::infrastructure::cookies::ConnectedSite> {
+    let Some(browser) = validate_cookies_browser(cookies_browser) else {
+        return Vec::new();
+    };
+
+    let cache = BROWSER_SITES_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_browser, cached_at, sites)) = guard.as_ref() {
+            if cached_browser == browser
+                && cached_at.elapsed() < std::time::Duration::from_secs(60)
+            {
+                return sites.clone();
+            }
+        }
+    }
+
+    let _read_guard = yt_dlp_lock().read().await;
+    let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") else {
+        return Vec::new();
+    };
+
+    let seq = BROWSER_PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "dp_browser_probe_{}_{}.txt",
+        std::process::id(),
+        seq
+    ));
+    let _guard = TempFileGuard(tmp_path.clone());
+    let tmp_str = tmp_path.to_string_lossy().to_string();
+
+    let mut cmd = new_command(&yt_dlp);
+    cmd.args([
+        "--cookies-from-browser",
+        browser,
+        "--cookies",
+        &tmp_str,
+        "--skip-download",
+        "--no-warnings",
+        "--",
+        "https://invalid.invalid/",
+    ]);
+
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await;
+    let Ok(raw) = std::fs::read_to_string(&tmp_path) else {
+        return Vec::new();
+    };
+
+    let mut chars = browser.chars();
+    let browser_label = match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => browser.to_string(),
+    };
+    let detected =
+        crate::infrastructure::cookies::list_authenticated_browser_sites(&raw, &browser_label);
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((
+            browser.to_string(),
+            std::time::Instant::now(),
+            detected.clone(),
+        ));
+    }
+
+    detected
+}
+
 /// Fetches video or playlist metadata using `yt-dlp --dump-single-json`.
 pub async fn fetch_info(
     app: &AppHandle,

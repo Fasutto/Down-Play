@@ -30,6 +30,7 @@ export interface ConnectedSite {
   cookieCount: number;
   updatedAtMs: number;
   source?: 'app' | 'file' | 'browser';
+  sourceLabel?: string | null;
 }
 
 export interface ConnectedSitesStatus {

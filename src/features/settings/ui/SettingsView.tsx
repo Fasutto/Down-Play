@@ -719,7 +719,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="text-xs font-semibold">{cs.connectedSitesTitle}</div>
                 <div className="text-[11px] text-slate-400">{cs.connectedSitesHint}</div>
               </div>
-              {!connectedSites.some((s) => s.domain === 'youtube.com' || s.source === 'browser') && (
+              {!connectedSites.some((s) => s.domain === 'youtube.com') && (
                 <button
                   type="button"
                   disabled={signingInSiteDomain !== null}
@@ -761,27 +761,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {connectedSites.map((site) => {
                   const source = site.source ?? 'app';
                   if (source === 'browser') {
+                    const browserBadge = site.sourceLabel || 'Browser';
                     return (
                       <div
-                        key={site.domain}
+                        key={`browser:${site.domain}`}
                         className="flex items-center justify-between gap-2 px-3 py-2"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-semibold truncate">{site.label}</div>
                           <div className="text-[10px] text-slate-400 truncate">
-                            {cs.browserCookiesSourceDesc}
+                            {site.domain} · {browserBadge}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            savePatch({ cookiesBrowser: 'none' });
-                            onShowToast(cs.siteSignedOutToast(site.label), 'success');
-                          }}
-                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300 flex-shrink-0"
-                        >
-                          {cs.browserDisconnectBtn}
-                        </button>
+                        <span className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 flex-shrink-0">
+                          {browserBadge}
+                        </span>
                       </div>
                     );
                   }

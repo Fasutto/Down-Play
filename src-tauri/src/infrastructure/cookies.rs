@@ -24,6 +24,8 @@ pub struct ConnectedSite {
     pub cookie_count: u32,
     pub updated_at_ms: u64,
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -302,6 +304,7 @@ pub fn list_connected_sites_with_source(path: &Path, source: &str) -> ConnectedS
             updated_at_ms,
             domain,
             source: source_owned.clone(),
+            source_label: None,
         })
         .collect();
 
@@ -372,6 +375,69 @@ pub fn remove_site_cookies(path: &Path, root_domain: &str) -> Result<ConnectedSi
     std::fs::write(path, format_netscape_cookies(&remaining))
         .map_err(|e| format!("Failed to update cookies file: {e}"))?;
     Ok(list_connected_sites(path))
+}
+
+fn auth_cookie_names_for_domain(root_domain: &str) -> Option<&'static [&'static str]> {
+    match root_domain {
+        "youtube.com" => Some(&["SAPISID", "__Secure-3PSID", "__Secure-1PSID", "LOGIN_INFO"]),
+        "tiktok.com" => Some(&["sessionid", "sessionid_ss", "sid_tt", "uid_tt"]),
+        "instagram.com" => Some(&["sessionid", "ds_user_id"]),
+        "x.com" => Some(&["auth_token", "twid"]),
+        "facebook.com" => Some(&["c_user", "xs"]),
+        "reddit.com" => Some(&["reddit_session", "token_v2"]),
+        "twitch.tv" => Some(&["auth-token", "twilight-user"]),
+        "vimeo.com" => Some(&["vimeo", "is_logged_in"]),
+        "soundcloud.com" => Some(&["oauth_token"]),
+        "bilibili.com" => Some(&["SESSDATA"]),
+        _ => None,
+    }
+}
+
+pub fn list_authenticated_browser_sites(content: &str, browser_label: &str) -> Vec<ConnectedSite> {
+    let entries = parse_netscape_cookies(content);
+    if entries.is_empty() {
+        return Vec::new();
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut authed: HashMap<String, bool> = HashMap::new();
+
+    for entry in &entries {
+        if entry.value.trim().is_empty() {
+            continue;
+        }
+        let root = normalize_root_domain(&entry.domain);
+        let Some(auth_names) = auth_cookie_names_for_domain(&root) else {
+            continue;
+        };
+        let c = counts.entry(root.clone()).or_insert(0);
+        if *c == 0 {
+            order.push(root.clone());
+        }
+        *c += 1;
+        if auth_names.iter().any(|&name| entry.name == name) {
+            authed.insert(root, true);
+        }
+    }
+
+    order
+        .into_iter()
+        .filter(|domain| authed.get(domain).copied().unwrap_or(false))
+        .map(|domain| ConnectedSite {
+            label: site_label(&domain),
+            cookie_count: counts.get(&domain).copied().unwrap_or(0),
+            updated_at_ms: now_ms,
+            domain,
+            source: "browser".to_string(),
+            source_label: Some(browser_label.to_string()),
+        })
+        .collect()
 }
 
 pub fn site_jar_has_domain(path: &Path, url: &str) -> bool {
@@ -447,5 +513,25 @@ mod tests {
         let st4 = remove_site_cookies(&tmp, "youtube.com").expect("remove youtube");
         assert!(st4.sites.is_empty());
         assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn list_authenticated_browser_sites_detects_logged_in_media_sites_only() {
+        let content = "\
+# Netscape HTTP Cookie File
+.youtube.com\tTRUE\t/\tTRUE\t1900000000\tVISITOR_INFO1_LIVE\tv1
+.youtube.com\tTRUE\t/\tTRUE\t1900000000\tSAPISID\tauth_yt
+.tiktok.com\tTRUE\t/\tTRUE\t1900000000\tttwid\tguest_tk
+.instagram.com\tTRUE\t/\tTRUE\t1900000000\tsessionid\tauth_ig
+.example.com\tTRUE\t/\tTRUE\t1900000000\tsessionid\tignored
+";
+        let sites = list_authenticated_browser_sites(content, "Firefox");
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0].domain, "youtube.com");
+        assert_eq!(sites[0].label, "YouTube");
+        assert_eq!(sites[0].source, "browser");
+        assert_eq!(sites[0].source_label.as_deref(), Some("Firefox"));
+        assert_eq!(sites[1].domain, "instagram.com");
+        assert_eq!(sites[1].label, "Instagram");
     }
 }

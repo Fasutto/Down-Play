@@ -1008,7 +1008,7 @@ async fn sign_in_site(
 }
 
 #[tauri::command]
-fn get_connected_sites(
+async fn get_connected_sites(
     app: AppHandle,
     cookies_browser: Option<String>,
     cookies_file: Option<String>,
@@ -1037,18 +1037,12 @@ fn get_connected_sites(
         .as_deref()
         .and_then(downloader::validate_cookies_browser)
     {
-        let mut chars = browser.chars();
-        let label = match chars.next() {
-            Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-            None => browser.to_string(),
-        };
-        status.sites.push(cookies::ConnectedSite {
-            domain: format!("browser:{browser}"),
-            label,
-            cookie_count: 0,
-            updated_at_ms: 0,
-            source: "browser".to_string(),
-        });
+        let browser_sites = downloader::detect_browser_connected_sites(&app, browser).await;
+        for site in browser_sites {
+            if !status.sites.iter().any(|s| s.domain == site.domain) {
+                status.sites.push(site);
+            }
+        }
     }
 
     status
