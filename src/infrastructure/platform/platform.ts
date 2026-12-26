@@ -24,6 +24,18 @@ export interface ExternalPlaylist {
   tracks: ImportedTrack[];
 }
 
+export interface ConnectedSite {
+  domain: string;
+  label: string;
+  cookieCount: number;
+  updatedAtMs: number;
+}
+
+export interface ConnectedSitesStatus {
+  cookiesFile?: string | null;
+  sites: ConnectedSite[];
+}
+
 export interface CookieTestResult {
   ok: boolean;
   source: string;
@@ -892,6 +904,21 @@ export class PlatformService {
   public static async clearWebviewLogins(): Promise<void> {
     if (!isTauri()) return;
     await invoke('clear_webview_logins');
+  }
+
+  public static async signInSite(loginUrl: string, domain: string): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('sign_in_site', { loginUrl, domain });
+  }
+
+  public static async getConnectedSites(): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('get_connected_sites').catch(() => ({ sites: [] }));
+  }
+
+  public static async signOutSite(domain: string): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('sign_out_site', { domain }).catch(() => ({ sites: [] }));
   }
 
   public static async importExternalPlaylist(url: string): Promise<ExternalPlaylist> {

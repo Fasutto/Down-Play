@@ -1124,6 +1124,29 @@ pub fn validate_cookies_file(raw: &str) -> Option<String> {
     }
 }
 
+/// Uses explicit `cookies_file` when provided, otherwise falls back to the app's unified
+/// `site_cookies.txt` jar when it contains cookies for `target_url` (or no browser is selected).
+fn resolve_effective_cookies_file(
+    app: &AppHandle,
+    target_url: &str,
+    explicit_cookies_file: Option<&str>,
+    cookies_browser: Option<&str>,
+) -> Option<String> {
+    if let Some(explicit) = explicit_cookies_file.and_then(validate_cookies_file) {
+        return Some(explicit);
+    }
+    let jar_path = crate::infrastructure::cookies::site_cookies_path(app)?;
+    let jar_str = jar_path.to_string_lossy().to_string();
+    let valid_jar = validate_cookies_file(&jar_str)?;
+    let has_domain = crate::infrastructure::cookies::site_jar_has_domain(&jar_path, target_url);
+    let no_browser = cookies_browser.and_then(validate_cookies_browser).is_none();
+    if has_domain || no_browser {
+        Some(valid_jar)
+    } else {
+        None
+    }
+}
+
 /// Appends `--cookies <file>` (preferred) or `--cookies-from-browser <browser>` when valid.
 /// Returns `true` if any cookie argument was added.
 pub fn append_cookie_args(
@@ -1395,10 +1418,16 @@ pub async fn fetch_info(
         "--no-warnings".to_string(),
         playlist_flag.to_string(),
     ];
+    let effective_cookies_file =
+        resolve_effective_cookies_file(app, &clean_url, cookies_file, cookies_browser);
     let has_browser_cookies =
-        cookies_file.and_then(validate_cookies_file).is_none()
+        effective_cookies_file.is_none()
             && cookies_browser.and_then(validate_cookies_browser).is_some();
-    append_cookie_args(&mut args, cookies_file, cookies_browser);
+    append_cookie_args(
+        &mut args,
+        effective_cookies_file.as_deref(),
+        cookies_browser,
+    );
     append_js_runtime_args(&mut args);
     args.push("--".to_string());
     args.push(clean_url);
@@ -1956,10 +1985,12 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .cookies_browser
             .as_deref()
             .and_then(validate_cookies_browser);
-        let valid_cookies_file = options
-            .cookies_file
-            .as_deref()
-            .and_then(validate_cookies_file);
+        let valid_cookies_file = resolve_effective_cookies_file(
+            &app,
+            &clean_url,
+            options.cookies_file.as_deref(),
+            valid_cookies_browser,
+        );
 
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";

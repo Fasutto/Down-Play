@@ -1,5 +1,5 @@
 use crate::application::{downloader, lyrics, playlist_import};
-use crate::infrastructure::{media_protocol, webview as webview_import};
+use crate::infrastructure::{cookies, media_protocol, webview as webview_import};
 
 use downloader::{CachedThumbStatus, DownloadOptions, EngineStatus, VideoMetadata};
 use serde::Serialize;
@@ -992,7 +992,41 @@ fn clear_webview_logins(app: AppHandle) -> Result<(), String> {
         win.clear_all_browsing_data()
             .map_err(|e| format!("Failed to clear WebView logins: {e}"))?;
     }
+    if let Some(jar_path) = cookies::site_cookies_path(&app) {
+        let _ = std::fs::remove_file(jar_path);
+    }
     Ok(())
+}
+
+#[tauri::command]
+async fn sign_in_site(
+    app: AppHandle,
+    login_url: String,
+    domain: String,
+) -> Result<cookies::ConnectedSitesStatus, String> {
+    webview_import::open_site_login_window(&app, &login_url, &domain).await
+}
+
+#[tauri::command]
+fn get_connected_sites(app: AppHandle) -> cookies::ConnectedSitesStatus {
+    match cookies::site_cookies_path(&app) {
+        Some(path) => cookies::list_connected_sites(&path),
+        None => cookies::ConnectedSitesStatus {
+            cookies_file: None,
+            sites: Vec::new(),
+        },
+    }
+}
+
+#[tauri::command]
+fn sign_out_site(app: AppHandle, domain: String) -> Result<cookies::ConnectedSitesStatus, String> {
+    let Some(path) = cookies::site_cookies_path(&app) else {
+        return Ok(cookies::ConnectedSitesStatus {
+            cookies_file: None,
+            sites: Vec::new(),
+        });
+    };
+    cookies::remove_site_cookies(&path, &domain)
 }
 
 #[tauri::command]
@@ -1099,6 +1133,9 @@ pub fn run() {
             open_spotify_login_webview,
             open_apple_login_webview,
             clear_webview_logins,
+            sign_in_site,
+            get_connected_sites,
+            sign_out_site,
             parse_playlist_text,
             match_imported_tracks,
             cancel_playlist_import

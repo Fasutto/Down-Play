@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Folder, CheckCircle2, AlertCircle, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone, Palette, RotateCcw, Plus, Compass } from 'lucide-react';
 import { AppSettings, CookiesBrowser, CustomThemeConfig, ResumePlaybackMode, SavedCustomTheme, SponsorBlockMode, ThemeMode } from '../../../shared/types';
-import { CookieTestResult, PlatformService } from '../../../infrastructure/platform/platform';
+import { ConnectedSite, CookieTestResult, PlatformService } from '../../../infrastructure/platform/platform';
+import { localizeAppError } from '../../../shared/lib/errorMessages';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/domain/speedLimit';
 import {
   BUILTIN_THEME_PALETTES,
@@ -71,6 +72,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [loginsCleared, setLoginsCleared] = useState(false);
   const [testingCookieTarget, setTestingCookieTarget] = useState<'browser' | 'file' | null>(null);
   const [cookieTestResult, setCookieTestResult] = useState<CookieTestResult | null>(null);
+  const [connectedSites, setConnectedSites] = useState<ConnectedSite[]>([]);
+  const [signingInSiteDomain, setSigningInSiteDomain] = useState<string | null>(null);
+
+  const refreshConnectedSites = async () => {
+    const status = await PlatformService.getConnectedSites().catch(() => ({
+      sites: [] as ConnectedSite[],
+    }));
+    setConnectedSites(status.sites);
+  };
+
+  useEffect(() => {
+    if (PlatformService.getPlatform() === 'tauri') {
+      void refreshConnectedSites();
+    }
+  }, []);
   const [activeCustomColorKey, setActiveCustomColorKey] =
     useState<keyof CustomThemeConfig | null>(() => persistedActiveCustomColorKey);
   const [savedThemeName, setSavedThemeName] = useState('');
@@ -691,6 +707,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {PlatformService.getPlatform() === 'tauri' && (
+          <div className="pt-3 border-t border-white/[0.06] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold">{cs.connectedSitesTitle}</div>
+                <div className="text-[11px] text-slate-400">{cs.connectedSitesHint}</div>
+              </div>
+              {!connectedSites.some((s) => s.domain === 'youtube.com') && (
+                <button
+                  type="button"
+                  disabled={signingInSiteDomain !== null}
+                  onClick={async () => {
+                    setSigningInSiteDomain('youtube.com');
+                    try {
+                      const status = await PlatformService.signInSite(
+                        'https://accounts.google.com/ServiceLogin?service=youtube',
+                        'youtube.com'
+                      );
+                      setConnectedSites(status.sites);
+                      if (status.sites.some((s) => s.domain === 'youtube.com')) {
+                        onShowToast(cs.siteSignedInToast('YouTube'), 'success');
+                      }
+                    } catch (err) {
+                      onShowToast(localizeAppError(err, language), 'error');
+                    } finally {
+                      setSigningInSiteDomain(null);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold self-start sm:self-auto flex-shrink-0 transition-colors disabled:opacity-50"
+                >
+                  {signingInSiteDomain === 'youtube.com' ? '…' : cs.youtubeSignInBtn}
+                </button>
+              )}
+            </div>
+
+            {connectedSites.length === 0 ? (
+              <div className="text-[11px] text-slate-400 px-3 py-2 rounded-[7px] bg-white/[0.03] border border-[var(--border-subtle)]">
+                {cs.connectedSitesEmpty}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)] rounded-[7px] border border-[var(--border-subtle)] bg-white/[0.02] overflow-hidden">
+                {connectedSites.map((site) => {
+                  const loginUrl =
+                    site.domain === 'youtube.com'
+                      ? 'https://accounts.google.com/ServiceLogin?service=youtube'
+                      : site.domain === 'tiktok.com'
+                        ? 'https://www.tiktok.com/login'
+                        : site.domain === 'instagram.com'
+                          ? 'https://www.instagram.com/accounts/login/'
+                          : site.domain === 'x.com'
+                            ? 'https://x.com/i/flow/login'
+                            : `https://${site.domain}/`;
+                  const isBusy = signingInSiteDomain === site.domain;
+                  return (
+                    <div
+                      key={site.domain}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{site.label}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {site.domain} · {new Date(site.updatedAtMs).toLocaleDateString()}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <button
+                          type="button"
+                          disabled={signingInSiteDomain !== null}
+                          onClick={async () => {
+                            setSigningInSiteDomain(site.domain);
+                            try {
+                              const status = await PlatformService.signInSite(loginUrl, site.domain);
+                              setConnectedSites(status.sites);
+                              onShowToast(cs.siteSignedInToast(site.label), 'success');
+                            } catch (err) {
+                              onShowToast(localizeAppError(err, language), 'error');
+                            } finally {
+                              setSigningInSiteDomain(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {isBusy ? '…' : cs.youtubeRefreshBtn}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={signingInSiteDomain !== null}
+                          onClick={async () => {
+                            const status = await PlatformService.signOutSite(site.domain);
+                            setConnectedSites(status.sites);
+                            onShowToast(cs.siteSignedOutToast(site.label), 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300"
+                        >
+                          {cs.youtubeSignOutBtn}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {PlatformService.getPlatform() === 'tauri' && (
           <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold">{t.settings.clearWebviewLoginsTitle}</div>
@@ -704,6 +825,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setLoginsCleared(false);
                 try {
                   await PlatformService.clearWebviewLogins();
+                  setConnectedSites([]);
                   setLoginsCleared(true);
                   setTimeout(() => setLoginsCleared(false), 3000);
                 } finally {

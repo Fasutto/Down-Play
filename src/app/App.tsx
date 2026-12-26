@@ -27,6 +27,12 @@ import { extractRawErrorMessage } from '../features/playlist-import/domain/impor
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import { LanguageProvider } from './providers/LanguageContext';
 import { normalizeLanguage, translations } from '../shared/i18n/translations';
+import { CUSTOM_SETTINGS_I18N } from '../shared/i18n/customSettingsI18n';
+import {
+  AuthPromptTarget,
+  detectAuthPromptTarget,
+  localizeAppError,
+} from '../shared/lib/errorMessages';
 import {
   buildCustomThemeCssVars,
   CUSTOM_THEME_VAR_KEYS,
@@ -208,6 +214,12 @@ export const App: React.FC = () => {
   const [walkthroughSampleTaskId, setWalkthroughSampleTaskId] = useState<string | null>(null);
   const [walkthroughLoadError, setWalkthroughLoadError] = useState(false);
   const walkthroughLoadStartedRef = useRef(false);
+  const [analyzerAuthPrompt, setAnalyzerAuthPrompt] = useState<{
+    url: string;
+    target: AuthPromptTarget;
+    message: string;
+  } | null>(null);
+  const [signingInSite, setSigningInSite] = useState(false);
 
   const runningTaskIdsRef = useRef<Set<string>>(new Set());
   const tasksRef = useRef<DownloadTask[]>(tasks);
@@ -670,8 +682,10 @@ export const App: React.FC = () => {
         finalizeTaskComplete(taskId, filePath, isMusic, liveT.app.downloadComplete);
       },
       onError: ({ taskId, error }) => {
-        const liveT = translations[settingsRef.current.language || 'es'];
-        finalizeTaskError(taskId, error, liveT.app.downloadError(error));
+        const lang = settingsRef.current.language || 'en';
+        const failedTask = tasksRef.current.find((t) => t.id === taskId);
+        const localized = localizeAppError(error, lang, 'ERR_GENERIC_DOWNLOAD', failedTask?.url);
+        finalizeTaskError(taskId, error || localized, localized);
       },
       onCancelled: ({ taskId }) => finalizeTaskStatus(taskId, 'cancelled'),
       onPaused: ({ taskId }) => finalizeTaskStatus(taskId, 'paused'),
@@ -699,6 +713,7 @@ export const App: React.FC = () => {
 
     setIsLoading(true);
     setCurrentUrl(check.url);
+    setAnalyzerAuthPrompt(null);
 
     try {
       const data = await PlatformService.fetchVideoInfo(check.url, settings.serverUrl, {
@@ -719,15 +734,21 @@ export const App: React.FC = () => {
         });
       }
 
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = translations[settingsRef.current.language || 'en'];
       if (data.isPlaylist && data.entries) {
         showToast(liveT.analyzer.playlistAnalyzeSuccess(data.entries.length), 'success');
       } else {
         showToast(liveT.app.analyzeSuccess, 'success');
       }
     } catch (err: unknown) {
-      const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(extractRawErrorMessage(err, liveT.app.analyzeError), 'error');
+      const lang = settingsRef.current.language || 'en';
+      const raw = extractRawErrorMessage(err, '');
+      const localized = localizeAppError(raw, lang, 'ERR_GENERIC_DOWNLOAD', check.url);
+      const target = detectAuthPromptTarget(raw, check.url);
+      if (target) {
+        setAnalyzerAuthPrompt({ url: check.url, target, message: localized });
+      }
+      showToast(localized, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -1023,6 +1044,28 @@ export const App: React.FC = () => {
       PlatformService.cancelDownload(id).catch(() => {});
     });
   }, []);
+
+  const handleSignInForSite = useCallback(
+    async (target: AuthPromptTarget, onAfterSignIn?: () => void) => {
+      if (signingInSite) return;
+      setSigningInSite(true);
+      const lang = settingsRef.current.language || 'en';
+      const cs = CUSTOM_SETTINGS_I18N[lang] || CUSTOM_SETTINGS_I18N.en;
+      try {
+        const status = await PlatformService.signInSite(target.loginUrl, target.domain);
+        const connected = status.sites.some((s) => s.domain === target.domain);
+        if (connected || status.cookiesFile) {
+          showToast(cs.siteSignedInToast(target.label), 'success');
+          onAfterSignIn?.();
+        }
+      } catch (err) {
+        showToast(localizeAppError(err, lang), 'error');
+      } finally {
+        setSigningInSite(false);
+      }
+    },
+    [signingInSite, showToast]
+  );
 
   const handleRetryTask = useCallback((taskId: string) => {
     runningTaskIdsRef.current.delete(taskId);
@@ -1480,6 +1523,17 @@ export const App: React.FC = () => {
                   onCustomTitleChange={setCustomTitle}
                   trimState={persistedTrim}
                   onTrimStateChange={setPersistedTrim}
+                  authPrompt={analyzerAuthPrompt}
+                  signingInSite={signingInSite}
+                  onSignInForAuthPrompt={() => {
+                    if (!analyzerAuthPrompt) return;
+                    const retryUrl = analyzerAuthPrompt.url;
+                    void handleSignInForSite(analyzerAuthPrompt.target, () => {
+                      setAnalyzerAuthPrompt(null);
+                      void handleSearch(retryUrl);
+                    });
+                  }}
+                  onDismissAuthPrompt={() => setAnalyzerAuthPrompt(null)}
                 />
               )}
 
@@ -1505,6 +1559,9 @@ export const App: React.FC = () => {
                   onOpenLocation={handleOpenLocation}
                   onPlayMedia={handlePlayMedia}
                   onGoToAnalyzer={() => setCurrentTab('analyzer')}
+                  onSignInAndRetry={(task, target) => {
+                    void handleSignInForSite(target, () => handleRetryTask(task.id));
+                  }}
                 />
               )}
 
