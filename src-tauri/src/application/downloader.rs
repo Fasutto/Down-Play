@@ -1161,6 +1161,21 @@ fn resolve_effective_cookies_file(
     }
 }
 
+fn is_transient_tiktok_auth_error(url: &str, stderr: &str) -> bool {
+    let low_url = url.to_ascii_lowercase();
+    if !low_url.contains("tiktok.com") && !low_url.contains("tiktokv.com") {
+        return false;
+    }
+    let low = stderr.to_ascii_lowercase();
+    low.contains("403")
+        || low.contains("log in")
+        || low.contains("login")
+        || low.contains("cookies")
+        || low.contains("restricted")
+        || low.contains("not be comfortable")
+        || low.contains("unable to extract")
+}
+
 /// Appends browser User-Agent (and `--impersonate chrome` when requested) for non-YouTube
 /// URLs authenticated via the in-app WebView cookie jar, so anti-bot/WAF cookies (e.g. TikTok)
 /// match the client signature that created them.
@@ -2369,6 +2384,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         args.push("--".into());
         let yt_dlp_for_lyrics = yt_dlp.clone();
         let url_for_lyrics = clean_url.clone();
+        let url_for_retry = clean_url.clone();
         let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
         let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
         let cookies_file_for_lyrics = valid_cookies_file.clone();
@@ -2653,6 +2669,13 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                         if attempt == 0 && used_cookies && is_cookie_db_lock_error(&stderr_text) {
                             current_args = strip_cookies_args(&current_args);
                             used_cookies = false;
+                            continue;
+                        }
+                        if attempt == 0
+                            && used_site_jar
+                            && is_transient_tiktok_auth_error(&url_for_retry, &stderr_text)
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(600));
                             continue;
                         }
                         cleanup_stale_temp_artifacts(&last_file_path);
