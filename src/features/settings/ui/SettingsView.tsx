@@ -1,13 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, CheckCircle2, AlertCircle, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone } from 'lucide-react';
-import { AppSettings, CookiesBrowser, ResumePlaybackMode, SponsorBlockMode, ThemeMode } from '../../../shared/types';
-import { CookieTestResult, PlatformService } from '../../../infrastructure/platform/platform';
+import { Folder, CheckCircle2, AlertCircle, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone, Palette, RotateCcw, Plus, Compass } from 'lucide-react';
+import { AppSettings, CookiesBrowser, CustomThemeConfig, ResumePlaybackMode, SavedCustomTheme, SponsorBlockMode, ThemeMode } from '../../../shared/types';
+import { ConnectedSite, CookieTestResult, PlatformService } from '../../../infrastructure/platform/platform';
+import { localizeAppError } from '../../../shared/lib/errorMessages';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/domain/speedLimit';
-import { ResolvedTheme } from '../../../shared/lib/theme';
+import {
+  BUILTIN_THEME_PALETTES,
+  DEFAULT_CUSTOM_THEME,
+  isLightHexColor,
+  ResolvedTheme,
+  sanitizeCustomTheme,
+  sanitizeSavedCustomThemes,
+} from '../../../shared/lib/theme';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
+import { CUSTOM_SETTINGS_I18N } from '../../../shared/i18n/customSettingsI18n';
 import { ThemedDropdown } from '../../../shared/ui/ThemedDropdown';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
+import { CustomColorPicker } from './CustomColorPicker';
+
+let persistedActiveCustomColorKey: keyof CustomThemeConfig | null = null;
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -17,6 +29,7 @@ interface SettingsViewProps {
   onSave: (newSettings: AppSettings) => void;
   onShowToast: (message: string, type: 'success' | 'error') => void;
   onEngineUpdated?: () => void;
+  onStartWalkthrough?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -26,9 +39,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSelectTheme,
   onSave,
   onShowToast,
-  onEngineUpdated
+  onEngineUpdated,
+  onStartWalkthrough
 }) => {
   const { language, setLanguage, t } = useLanguage();
+  const cs = CUSTOM_SETTINGS_I18N[language] || CUSTOM_SETTINGS_I18N.en;
 
   const initialSpeed = parseSpeedLimit(settings.speedLimit);
   const [isSpeedUnlimited, setIsSpeedUnlimited] = useState(initialSpeed.isUnlimited);
@@ -57,7 +72,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [loginsCleared, setLoginsCleared] = useState(false);
   const [testingCookieTarget, setTestingCookieTarget] = useState<'browser' | 'file' | null>(null);
   const [cookieTestResult, setCookieTestResult] = useState<CookieTestResult | null>(null);
-  const isLight = resolvedTheme === 'light' || resolvedTheme === 'icecream';
+  const [connectedSites, setConnectedSites] = useState<ConnectedSite[]>([]);
+  const [signingInSiteDomain, setSigningInSiteDomain] = useState<string | null>(null);
+
+  const refreshConnectedSites = async (
+    nextBrowser: string = cookiesBrowser,
+    nextFile: string = cookiesFile
+  ) => {
+    const status = await PlatformService.getConnectedSites({
+      cookiesBrowser: nextBrowser,
+      cookiesFile: nextFile,
+    }).catch(() => ({
+      sites: [] as ConnectedSite[],
+    }));
+    setConnectedSites(status.sites);
+  };
+
+  useEffect(() => {
+    if (PlatformService.getPlatform() === 'tauri') {
+      void refreshConnectedSites(cookiesBrowser, cookiesFile);
+    }
+  }, [cookiesBrowser, cookiesFile]);
+  const [activeCustomColorKey, setActiveCustomColorKey] =
+    useState<keyof CustomThemeConfig | null>(() => persistedActiveCustomColorKey);
+  const [savedThemeName, setSavedThemeName] = useState('');
+  const selectCustomColorKey = (next: keyof CustomThemeConfig | null) => {
+    persistedActiveCustomColorKey = next;
+    setActiveCustomColorKey(next);
+  };
+  const customTheme = sanitizeCustomTheme(settings.customTheme);
+  const savedCustomThemes = sanitizeSavedCustomThemes(settings.savedCustomThemes);
+  const isLight =
+    resolvedTheme === 'light' ||
+    resolvedTheme === 'icecream' ||
+    (resolvedTheme === 'custom' && isLightHexColor(customTheme.bgApp));
 
   useEffect(() => {
     setCookieTestResult(null);
@@ -144,6 +192,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     midnight: t.settings.midnightLabel,
     forest: t.settings.forestLabel,
     amethyst: t.settings.amethystLabel,
+    custom: cs.customThemeLabel,
   };
   const resolvedThemeLabel = themeLabelMap[resolvedTheme];
   const appearanceStatusText =
@@ -163,13 +212,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     { value: 'midnight', label: t.settings.midnightLabel, icon: <Waves className="w-3.5 h-3.5" /> },
     { value: 'forest', label: t.settings.forestLabel, icon: <Trees className="w-3.5 h-3.5" /> },
     { value: 'amethyst', label: t.settings.amethystLabel, icon: <Gem className="w-3.5 h-3.5" /> },
+    { value: 'custom', label: cs.customThemeLabel, icon: <Palette className="w-3.5 h-3.5" /> },
     { value: 'system', label: t.settings.systemLabel, icon: <Smartphone className="w-3.5 h-3.5" /> },
+  ];
+
+  const updateCustomColor = (key: keyof CustomThemeConfig, value: string) => {
+    savePatch({
+      theme: 'custom',
+      customTheme: {
+        ...customTheme,
+        [key]: value,
+      },
+    });
+  };
+
+  const customColorFields: { key: keyof CustomThemeConfig; label: string; value: string }[] = [
+    { key: 'bgApp', label: cs.customThemeBgLabel, value: customTheme.bgApp },
+    { key: 'bgSurface', label: cs.customThemeSurfaceLabel, value: customTheme.bgSurface },
+    { key: 'textPrimary', label: cs.customThemeTextLabel, value: customTheme.textPrimary },
+    { key: 'accent', label: cs.customThemeAccentLabel, value: customTheme.accent },
   ];
 
   return (
     <div className="max-w-3xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Apariencia y Tema */}
-      <div className="ws-panel p-5 space-y-3">
+      <div data-walkthrough="settings-appearance" className="ws-panel p-5 space-y-3">
         <div>
           <div className="text-sm font-semibold">{t.settings.appearanceTitle}</div>
           <div className="text-xs text-slate-400">{appearanceStatusText}</div>
@@ -183,6 +250,192 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           className="w-fit max-w-full"
           ariaLabel={t.settings.appearanceTitle}
         />
+
+        {theme === 'custom' && (
+          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+            {/* Existing themes as base */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-400">
+                  {cs.customThemeBaseLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    savePatch({ theme: 'custom', customTheme: { ...DEFAULT_CUSTOM_THEME } })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{cs.customThemeResetBtn}</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 py-0.5">
+                {(
+                  [
+                    'light',
+                    'icecream',
+                    'dark',
+                    'oled',
+                    'midnight',
+                    'forest',
+                    'amethyst',
+                  ] as const
+                ).map((baseId) => {
+                  const palette = BUILTIN_THEME_PALETTES[baseId];
+                  return (
+                    <button
+                      key={baseId}
+                      type="button"
+                      onClick={() => savePatch({ theme: 'custom', customTheme: { ...palette } })}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[11px] font-medium flex-shrink-0 transition-colors"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-3 h-3 rounded-full border border-white/25 overflow-hidden flex flex-shrink-0"
+                      >
+                        <span className="w-1/2 h-full" style={{ backgroundColor: palette.bgApp }} />
+                        <span className="w-1/2 h-full" style={{ backgroundColor: palette.accent }} />
+                      </span>
+                      <span>{themeLabelMap[baseId]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Saved custom themes */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={savedThemeName}
+                  maxLength={48}
+                  onChange={(e) => setSavedThemeName(e.target.value)}
+                  placeholder={cs.customThemeNamePlaceholder}
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-rose-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextEntry: SavedCustomTheme = {
+                      id: `ct-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      name:
+                        savedThemeName.trim() ||
+                        `${cs.customThemeLabel} ${savedCustomThemes.length + 1}`,
+                      theme: { ...customTheme },
+                    };
+                    savePatch({
+                      theme: 'custom',
+                      customTheme: { ...customTheme },
+                      savedCustomThemes: [nextEntry, ...savedCustomThemes].slice(0, 24),
+                    });
+                    setSavedThemeName('');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold flex-shrink-0 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{cs.customThemeSaveNewBtn}</span>
+                </button>
+              </div>
+
+              {savedCustomThemes.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-slate-400">
+                    {cs.customThemeSavedLabel}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 py-0.5">
+                    {savedCustomThemes.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="inline-flex items-center rounded-full bg-white/[0.05] border border-[var(--border-subtle)] flex-shrink-0 overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            savePatch({ theme: 'custom', customTheme: { ...entry.theme } })
+                          }
+                          className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 hover:bg-white/[0.08] text-[11px] font-medium transition-colors"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="w-3 h-3 rounded-full border border-white/25 overflow-hidden flex flex-shrink-0"
+                          >
+                            <span
+                              className="w-1/2 h-full"
+                              style={{ backgroundColor: entry.theme.bgApp }}
+                            />
+                            <span
+                              className="w-1/2 h-full"
+                              style={{ backgroundColor: entry.theme.accent }}
+                            />
+                          </span>
+                          <span className="max-w-[140px] truncate">{entry.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t.common.close}
+                          onClick={() =>
+                            savePatch({
+                              savedCustomThemes: savedCustomThemes.filter((s) => s.id !== entry.id),
+                            })
+                          }
+                          className="px-1.5 py-1 text-slate-400 hover:text-rose-400 hover:bg-white/[0.08] transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {customColorFields.map((field) => {
+                const isSelected = activeCustomColorKey === field.key;
+                return (
+                  <button
+                    key={field.key}
+                    type="button"
+                    onClick={() => selectCustomColorKey(isSelected ? null : field.key)}
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border text-left transition-all ${
+                      isSelected
+                        ? 'bg-rose-500/15 border-rose-500/60 ring-1 ring-rose-500/40'
+                        : 'bg-white/[0.04] border-[var(--border-subtle)] hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-7 h-7 rounded-full border border-white/25 flex-shrink-0 shadow-inner"
+                      style={{ backgroundColor: field.value }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium truncate">{field.label}</div>
+                      <div className="text-[10px] font-mono text-slate-400 uppercase">
+                        {field.value}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeCustomColorKey && (() => {
+              const activeField = customColorFields.find((f) => f.key === activeCustomColorKey);
+              if (!activeField) return null;
+              return (
+                <CustomColorPicker
+                  label={activeField.label}
+                  value={activeField.value}
+                  saveLabel={cs.customThemeSaveBtn}
+                  onChange={(hex) => updateCustomColor(activeField.key, hex)}
+                  onSave={() => selectCustomColorKey(null)}
+                />
+              );
+            })()}
+          </div>
+        )}
       </div>
 
       {/* Idioma */}
@@ -460,6 +713,161 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {PlatformService.getPlatform() === 'tauri' && (
+          <div className="pt-3 border-t border-white/[0.06] space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold">{cs.connectedSitesTitle}</div>
+                <div className="text-[11px] text-slate-400">{cs.connectedSitesHint}</div>
+              </div>
+              {!connectedSites.some((s) => s.domain === 'youtube.com') && (
+                <button
+                  type="button"
+                  disabled={signingInSiteDomain !== null}
+                  onClick={async () => {
+                    setSigningInSiteDomain('youtube.com');
+                    try {
+                      await PlatformService.signInSite(
+                        'https://accounts.google.com/ServiceLogin?service=youtube',
+                        'youtube.com'
+                      );
+                      await refreshConnectedSites();
+                      const refreshed = await PlatformService.getConnectedSites({
+                        cookiesBrowser,
+                        cookiesFile,
+                      });
+                      setConnectedSites(refreshed.sites);
+                      if (refreshed.sites.some((s) => s.domain === 'youtube.com')) {
+                        onShowToast(cs.siteSignedInToast('YouTube'), 'success');
+                      }
+                    } catch (err) {
+                      onShowToast(localizeAppError(err, language), 'error');
+                    } finally {
+                      setSigningInSiteDomain(null);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold self-start sm:self-auto flex-shrink-0 transition-colors disabled:opacity-50"
+                >
+                  {signingInSiteDomain === 'youtube.com' ? '…' : cs.youtubeSignInBtn}
+                </button>
+              )}
+            </div>
+
+            {connectedSites.length === 0 ? (
+              <div className="text-[11px] text-slate-400 px-3 py-2 rounded-[7px] bg-white/[0.03] border border-[var(--border-subtle)]">
+                {cs.connectedSitesEmpty}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)] rounded-[7px] border border-[var(--border-subtle)] bg-white/[0.02] overflow-hidden">
+                {connectedSites.map((site) => {
+                  const source = site.source ?? 'app';
+                  if (source === 'browser') {
+                    const browserBadge = site.sourceLabel || 'Browser';
+                    return (
+                      <div
+                        key={`browser:${site.domain}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{site.label}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {site.domain} · {browserBadge}
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 flex-shrink-0">
+                          {browserBadge}
+                        </span>
+                      </div>
+                    );
+                  }
+                  if (source === 'file') {
+                    return (
+                      <div
+                        key={`file:${site.domain}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{site.label}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {site.domain} · {cs.fileCookiesSourceBadge}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            savePatch({ cookiesFile: '' });
+                            onShowToast(cs.siteSignedOutToast(site.label), 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300 flex-shrink-0"
+                        >
+                          {cs.browserDisconnectBtn}
+                        </button>
+                      </div>
+                    );
+                  }
+                  const loginUrl =
+                    site.domain === 'youtube.com'
+                      ? 'https://accounts.google.com/ServiceLogin?service=youtube'
+                      : site.domain === 'tiktok.com'
+                        ? 'https://www.tiktok.com/login'
+                        : site.domain === 'instagram.com'
+                          ? 'https://www.instagram.com/accounts/login/'
+                          : site.domain === 'x.com'
+                            ? 'https://x.com/i/flow/login'
+                            : `https://${site.domain}/`;
+                  const isBusy = signingInSiteDomain === site.domain;
+                  return (
+                    <div
+                      key={site.domain}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{site.label}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {site.domain} · {new Date(site.updatedAtMs).toLocaleDateString()}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <button
+                          type="button"
+                          disabled={signingInSiteDomain !== null}
+                          onClick={async () => {
+                            setSigningInSiteDomain(site.domain);
+                            try {
+                              await PlatformService.signInSite(loginUrl, site.domain);
+                              await refreshConnectedSites();
+                              onShowToast(cs.siteSignedInToast(site.label), 'success');
+                            } catch (err) {
+                              onShowToast(localizeAppError(err, language), 'error');
+                            } finally {
+                              setSigningInSiteDomain(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {isBusy ? '…' : cs.youtubeRefreshBtn}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={signingInSiteDomain !== null}
+                          onClick={async () => {
+                            await PlatformService.signOutSite(site.domain);
+                            await refreshConnectedSites();
+                            onShowToast(cs.siteSignedOutToast(site.label), 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300"
+                        >
+                          {cs.youtubeSignOutBtn}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {PlatformService.getPlatform() === 'tauri' && (
           <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold">{t.settings.clearWebviewLoginsTitle}</div>
@@ -473,6 +881,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setLoginsCleared(false);
                 try {
                   await PlatformService.clearWebviewLogins();
+                  await refreshConnectedSites();
                   setLoginsCleared(true);
                   setTimeout(() => setLoginsCleared(false), 3000);
                 } finally {
@@ -539,6 +948,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{isUpdatingEngine ? t.settings.updatingEngine : t.settings.updateEngine}</span>
         </button>
       </div>
+
+      {onStartWalkthrough && (
+        <div
+          data-walkthrough="settings-walkthrough"
+          className="ws-panel p-5 flex items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Compass className="w-4 h-4 text-rose-400 flex-shrink-0" />
+            <div className="min-w-0">
+              <div className="text-sm font-semibold">{cs.walkthroughSettingsTitle}</div>
+              <div className="text-xs text-slate-400">{cs.walkthroughSettingsDesc}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onStartWalkthrough}
+            className="px-4 py-2 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.12] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-2 transition-colors flex-shrink-0"
+          >
+            <Compass className="w-3.5 h-3.5 text-rose-400" />
+            <span>{cs.walkthroughStartBtn}</span>
+          </button>
+        </div>
+      )}
 
       <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400 pt-1">
         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />

@@ -23,7 +23,7 @@ export function normalizeLanguage(raw?: string | null): Language {
   if (raw && LANGUAGE_OPTIONS.some((opt) => opt.id === raw)) {
     return raw as Language;
   }
-  return 'es';
+  return 'en';
 }
 
 export interface TranslationSchema {
@@ -286,6 +286,10 @@ export interface TranslationSchema {
     lyricsSearchBtn: string;
     lyricsSearchEmpty: string;
     lyricsApplyBtn: string;
+    switchToAudioLabel: string;
+    switchToVideoLabel: string;
+    switchToAudioTitle: string;
+    switchToVideoTitle: string;
     settingsTitle: string;
     subtitlesMenuLabel: string;
     speedMenuLabel: string;
@@ -742,6 +746,10 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsSearchBtn: 'Buscar',
       lyricsSearchEmpty: 'No se encontraron letras sincronizadas.',
       lyricsApplyBtn: 'Usar',
+      switchToAudioLabel: 'Audio',
+      switchToVideoLabel: 'Video',
+      switchToAudioTitle: 'Cambiar a modo audio y letra (Shift+L)',
+      switchToVideoTitle: 'Volver a modo video (Shift+L)',
       settingsTitle: 'Configuración',
       subtitlesMenuLabel: 'Subtítulos',
       speedMenuLabel: 'Velocidad de reproducción',
@@ -1231,6 +1239,10 @@ export const translations: Record<Language, TranslationSchema> = {
       lyricsSearchBtn: 'Search',
       lyricsSearchEmpty: 'No synced lyrics found.',
       lyricsApplyBtn: 'Use',
+      switchToAudioLabel: 'Audio',
+      switchToVideoLabel: 'Video',
+      switchToAudioTitle: 'Switch to audio & lyrics mode (Shift+L)',
+      switchToVideoTitle: 'Switch back to video mode (Shift+L)',
       settingsTitle: 'Settings',
       subtitlesMenuLabel: 'Subtitles/CC',
       speedMenuLabel: 'Playback speed',

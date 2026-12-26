@@ -1277,7 +1277,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <>
           {bulkActionBar}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visibleList.map((item) => {
+            {visibleList.map((item, idx) => {
               const fileKey = item.filePath ? normalizeMediaPathKey(item.filePath) : '';
               const popoverOpen = Boolean(fileKey) && openPopoverItemKey === fileKey;
               const isCollapsing = Boolean(fileKey) && collapsingKeys.has(fileKey);
@@ -1285,6 +1285,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               return (
                 <div
                   key={item.id}
+                  data-walkthrough={idx === 0 ? 'library-item' : undefined}
                   data-grid-card={fileKey || item.id}
                   ref={(el) => {
                     const refKey = fileKey || item.id;
@@ -1603,6 +1604,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     <div ref={rootRef} className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
       {/* Barra superior */}
       <div
+        data-walkthrough="library-bar"
         className={`ws-panel p-3 flex flex-col gap-3 sticky top-0 z-20 transition-all duration-300 ease-out will-change-transform ${
           hideTopBar
             ? '-translate-y-[120%] opacity-0 pointer-events-none'

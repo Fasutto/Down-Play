@@ -15,6 +15,7 @@ interface MediaModalProps {
   playlist?: DownloadTask[];
   isMinimizedToBar?: boolean;
   initialShowLyrics?: boolean;
+  onLyricsModeChange?: (active: boolean) => void;
   streamNonce?: number;
   sharedVideoRef?: React.MutableRefObject<HTMLVideoElement | null>;
   enterFullscreenRef?: React.MutableRefObject<(() => void) | null>;
@@ -36,6 +37,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
   playlist = [],
   isMinimizedToBar = false,
   initialShowLyrics = false,
+  onLyricsModeChange,
   streamNonce,
   sharedVideoRef,
   enterFullscreenRef,
@@ -261,6 +263,7 @@ export const MediaModal: React.FC<MediaModalProps> = ({
                 mediaKey={task.filePath}
                 isAudio={task.format === 'audio'}
                 initialShowLyrics={initialShowLyrics}
+                onLyricsModeChange={onLyricsModeChange}
                 isMinimized={isMinimizedToBar}
                 externalVideoRef={sharedVideoRef}
                 enterFullscreenRef={enterFullscreenRef}

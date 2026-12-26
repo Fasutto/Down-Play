@@ -1,6 +1,9 @@
 use crate::application::playlist_import::{
     self, ExternalPlaylist, ImportedTrack, decode_html_entities_basic, parse_clock_duration,
 };
+use crate::infrastructure::cookies::{
+    self, ConnectedSitesStatus, CookieEntry as JarCookieEntry,
+};
 use reqwest::Url as ReqwestUrl;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -1048,6 +1051,248 @@ pub async fn open_apple_login_window(app: &AppHandle, raw_url: &str) -> Result<b
         },
     )
     .await
+}
+
+const SITE_LOGIN_PILL_SCRIPT: &str = r##"(function() {
+  if (window.top !== window) return;
+  const NONCE = "__DOWNPLAY_NONCE__";
+  const BRIDGE = "https://__DOWNPLAY_BRIDGE_HOST__/done?nonce=" + encodeURIComponent(NONCE);
+  function injectBtn() {
+    if (document.getElementById("dp-save-cookies-btn")) return;
+    if (!document.body) return;
+    const btn = document.createElement("button");
+    btn.id = "dp-save-cookies-btn";
+    btn.type = "button";
+    btn.textContent = "Save & Close";
+    Object.assign(btn.style, {
+      position: "fixed",
+      top: "12px",
+      right: "12px",
+      zIndex: "2147483647",
+      padding: "8px 14px",
+      borderRadius: "9999px",
+      border: "1px solid rgba(255,255,255,0.22)",
+      background: "#f43f5e",
+      color: "#ffffff",
+      fontFamily: "system-ui, -apple-system, Segoe UI, sans-serif",
+      fontSize: "12px",
+      fontWeight: "600",
+      boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+      cursor: "pointer"
+    });
+    btn.addEventListener("click", function() {
+      location.href = BRIDGE;
+    });
+    document.body.appendChild(btn);
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", injectBtn, { once: true });
+  } else {
+    injectBtn();
+  }
+  setInterval(injectBtn, 1500);
+})();"##;
+
+fn is_local_or_ip_host(host: &str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>().is_ok()
+}
+
+fn is_site_login_url_allowed(url: &TauriUrl) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    !is_local_or_ip_host(&host)
+}
+
+fn extract_window_cookies_for_root(
+    window: &WebviewWindow,
+    root_domain: &str,
+) -> Vec<JarCookieEntry> {
+    let mut urls: Vec<String> = vec![
+        format!("https://{root_domain}"),
+        format!("https://www.{root_domain}"),
+        format!("https://m.{root_domain}"),
+    ];
+    if root_domain == "youtube.com" {
+        urls.push("https://music.youtube.com".to_string());
+        urls.push("https://www.google.com".to_string());
+        urls.push("https://accounts.google.com".to_string());
+    } else if root_domain == "x.com" {
+        urls.push("https://twitter.com".to_string());
+    }
+    if let Ok(cur) = window.url() {
+        if cur.scheme() == "https" {
+            urls.push(cur.to_string());
+        }
+    }
+
+    let default_exp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64 + 86400 * 365)
+        .unwrap_or(1_900_000_000);
+
+    let mut out = Vec::new();
+    let mut seen_urls = HashSet::new();
+    let mut apex_seen: HashSet<(String, String)> = HashSet::new();
+    for raw in urls {
+        if !seen_urls.insert(raw.clone()) {
+            continue;
+        }
+        let Ok(parsed) = TauriUrl::parse(&raw) else {
+            continue;
+        };
+        let Ok(list) = window.cookies_for_url(parsed) else {
+            continue;
+        };
+        let fallback_host = raw
+            .trim_start_matches("https://")
+            .split('/')
+            .next()
+            .unwrap_or(root_domain);
+        for c in list {
+            let domain_clean = c
+                .domain()
+                .unwrap_or(fallback_host)
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            if domain_clean.is_empty() {
+                continue;
+            }
+            let is_apex = domain_clean == cookies::normalize_root_domain(&domain_clean);
+            let name = c.name().to_string();
+            let value = c.value().to_string();
+            if is_apex {
+                apex_seen.insert((name.clone(), value.clone()));
+            } else if apex_seen.contains(&(name.clone(), value.clone())) {
+                continue;
+            }
+            let (domain, include_subdomains) = if is_apex {
+                (format!(".{domain_clean}"), true)
+            } else {
+                (domain_clean, false)
+            };
+            let expires = c
+                .expires_datetime()
+                .map(|dt| dt.unix_timestamp())
+                .unwrap_or(default_exp);
+            out.push(JarCookieEntry {
+                domain,
+                include_subdomains,
+                path: c.path().unwrap_or("/").to_string(),
+                secure: c.secure().unwrap_or(false),
+                expires_epoch_sec: expires.max(0),
+                name,
+                value,
+                http_only: c.http_only().unwrap_or(false),
+            });
+        }
+    }
+    out
+}
+
+pub async fn open_site_login_window(
+    app: &AppHandle,
+    raw_url: &str,
+    raw_domain: &str,
+) -> Result<ConnectedSitesStatus, String> {
+    let target_url = TauriUrl::parse(raw_url.trim())
+        .map_err(|_| "ERR_SITE_LOGIN_INVALID_URL".to_string())?;
+    if !is_site_login_url_allowed(&target_url) {
+        return Err("ERR_SITE_LOGIN_INVALID_URL".to_string());
+    }
+    let fallback_host = target_url.host_str().unwrap_or_default();
+    let root_domain = cookies::normalize_root_domain(if raw_domain.trim().is_empty() {
+        fallback_host
+    } else {
+        raw_domain
+    });
+    if root_domain.is_empty() {
+        return Err("ERR_SITE_LOGIN_INVALID_URL".to_string());
+    }
+
+    let jar_path = cookies::site_cookies_path(app)
+        .ok_or_else(|| "ERR_SITE_LOGIN_STORAGE".to_string())?;
+    let label = cookies::site_label(&root_domain);
+    let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let win_label = format!("site-login-{seq}");
+    let nonce = next_nonce(seq);
+    let init_script = render_bridge_script(SITE_LOGIN_PILL_SCRIPT, &nonce);
+
+    let (tx, rx) = oneshot::channel::<()>();
+    let signal: Arc<Mutex<Option<oneshot::Sender<()>>>> = Arc::new(Mutex::new(Some(tx)));
+    let nav_signal = Arc::clone(&signal);
+    let nav_nonce = nonce.clone();
+
+    let window = WebviewWindowBuilder::new(app, &win_label, WebviewUrl::External(target_url))
+        .title(format!("{label} Sign In — Down-Play"))
+        .visible(true)
+        .focused(true)
+        .inner_size(980.0, 740.0)
+        .user_agent(playlist_import::BROWSER_USER_AGENT)
+        .initialization_script(&init_script)
+        .on_new_window(|url, _| {
+            if is_site_login_url_allowed(&url) {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
+        .on_download(|_, _| false)
+        .on_navigation(move |url| {
+            if url
+                .host_str()
+                .map(|h| h.eq_ignore_ascii_case(BRIDGE_HOST))
+                .unwrap_or(false)
+            {
+                let valid = url
+                    .query_pairs()
+                    .any(|(k, v)| k == "nonce" && v == nav_nonce);
+                if valid {
+                    if let Ok(mut guard) = nav_signal.lock() {
+                        if let Some(sender) = guard.take() {
+                            let _ = sender.send(());
+                        }
+                    }
+                }
+                return false;
+            }
+            is_site_login_url_allowed(url)
+        })
+        .build()
+        .map_err(|e| format!("ERR_SITE_LOGIN_WEBVIEW_INIT: {e}"))?;
+
+    let ev_signal = Arc::clone(&signal);
+    window.on_window_event(move |event| {
+        if matches!(
+            event,
+            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+        ) {
+            if let Ok(mut guard) = ev_signal.lock() {
+                if let Some(sender) = guard.take() {
+                    let _ = sender.send(());
+                }
+            }
+        }
+    });
+
+    let _ = tokio::time::timeout(Duration::from_secs(300), rx).await;
+    let extracted = extract_window_cookies_for_root(&window, &root_domain);
+    let _ = window.destroy();
+
+    if extracted.is_empty() {
+        return Ok(cookies::list_connected_sites(&jar_path));
+    }
+    cookies::merge_site_cookies(&jar_path, &root_domain, extracted)
 }
 
 #[cfg(test)]

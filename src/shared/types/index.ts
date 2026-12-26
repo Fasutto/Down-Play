@@ -1,5 +1,5 @@
-import type { ThemeMode } from '../lib/theme';
-export type { ThemeMode };
+import type { CustomThemeConfig, SavedCustomTheme, ThemeMode } from '../lib/theme';
+export type { CustomThemeConfig, SavedCustomTheme, ThemeMode };
 
 export type PlatformType = 'tauri' | 'web';
 export type ActiveTab = 'analyzer' | 'queue' | 'library' | 'settings' | 'about';
@@ -90,6 +90,8 @@ export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox' | 'brave' | 
 
 export interface AppSettings {
   theme?: ThemeMode;
+  customTheme?: CustomThemeConfig;
+  savedCustomThemes?: SavedCustomTheme[];
   language?: Language;
   downloadPath: string;
   serverUrl: string; // Used for Capacitor / mobile remote backend

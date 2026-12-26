@@ -24,6 +24,20 @@ export interface ExternalPlaylist {
   tracks: ImportedTrack[];
 }
 
+export interface ConnectedSite {
+  domain: string;
+  label: string;
+  cookieCount: number;
+  updatedAtMs: number;
+  source?: 'app' | 'file' | 'browser';
+  sourceLabel?: string | null;
+}
+
+export interface ConnectedSitesStatus {
+  cookiesFile?: string | null;
+  sites: ConnectedSite[];
+}
+
 export interface CookieTestResult {
   ok: boolean;
   source: string;
@@ -892,6 +906,32 @@ export class PlatformService {
   public static async clearWebviewLogins(): Promise<void> {
     if (!isTauri()) return;
     await invoke('clear_webview_logins');
+  }
+
+  public static async signInSite(loginUrl: string, domain: string): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('sign_in_site', { loginUrl, domain });
+  }
+
+  public static async getConnectedSites(options?: {
+    cookiesBrowser?: string;
+    cookiesFile?: string;
+  }): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    const cleanBrowser =
+      options?.cookiesBrowser && options.cookiesBrowser !== 'none'
+        ? options.cookiesBrowser
+        : undefined;
+    const cleanFile = options?.cookiesFile?.trim() ? options.cookiesFile.trim() : undefined;
+    return await invoke<ConnectedSitesStatus>('get_connected_sites', {
+      cookiesBrowser: cleanBrowser,
+      cookiesFile: cleanFile,
+    }).catch(() => ({ sites: [] }));
+  }
+
+  public static async signOutSite(domain: string): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('sign_out_site', { domain }).catch(() => ({ sites: [] }));
   }
 
   public static async importExternalPlaylist(url: string): Promise<ExternalPlaylist> {

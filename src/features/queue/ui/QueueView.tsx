@@ -1,6 +1,12 @@
 import React, { memo, useMemo, useState } from 'react';
 import { DownloadTask } from '../../../shared/types';
 import { computeQueueMetrics } from '../domain/downloadEma';
+import {
+  AuthPromptTarget,
+  detectAuthPromptTarget,
+  localizeAppError,
+} from '../../../shared/lib/errorMessages';
+import { CUSTOM_SETTINGS_I18N } from '../../../shared/i18n/customSettingsI18n';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
@@ -19,7 +25,8 @@ import {
   RotateCw,
   ChevronsUp,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  LogIn
 } from 'lucide-react';
 
 interface QueueViewProps {
@@ -43,6 +50,7 @@ interface QueueViewProps {
   onOpenLocation: (filePath?: string) => void;
   onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
+  onSignInAndRetry?: (task: DownloadTask, target: AuthPromptTarget) => void;
 }
 
 interface QueueTaskRowProps {
@@ -61,6 +69,7 @@ interface QueueTaskRowProps {
   onRemoveTask: (taskId: string) => void;
   onOpenLocation: (filePath?: string) => void;
   onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
+  onSignInAndRetry?: (task: DownloadTask, target: AuthPromptTarget) => void;
 }
 
 const QueueTaskRow = memo<QueueTaskRowProps>(({
@@ -79,8 +88,20 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
   onRemoveTask,
   onOpenLocation,
   onPlayMedia,
+  onSignInAndRetry,
 }) => {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const cs = CUSTOM_SETTINGS_I18N[language] || CUSTOM_SETTINGS_I18N.en;
+  const authTarget =
+    task.status === 'error'
+      ? detectAuthPromptTarget(task.error || '', task.url)
+      : null;
+  const displayError =
+    task.status === 'error'
+      ? task.error
+        ? localizeAppError(task.error, language, 'ERR_GENERIC_DOWNLOAD', task.url)
+        : t.queue.downloadErrorFallback
+      : '';
   return (
     <div className="ws-panel p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
       <div className="flex items-center gap-3.5 flex-1 min-w-0">
@@ -141,7 +162,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                 <AlertCircle className="w-3 h-3 flex-shrink-0" />
                 <TitleTooltip
                   as="span"
-                  text={task.error || t.queue.downloadErrorFallback}
+                  text={displayError}
                   className="truncate"
                 />
               </span>
@@ -244,7 +265,17 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
         )}
 
         {(task.status === 'error' || task.status === 'cancelled') && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {authTarget && onSignInAndRetry && (
+              <button
+                type="button"
+                onClick={() => onSignInAndRetry(task, authTarget)}
+                className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>{cs.signInToSiteBtn(authTarget.label)}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onRetryTask(task.id)}
@@ -319,7 +350,8 @@ export const QueueView: React.FC<QueueViewProps> = ({
   onMoveTaskDown,
   onOpenLocation,
   onPlayMedia,
-  onGoToAnalyzer
+  onGoToAnalyzer,
+  onSignInAndRetry
 }) => {
   const { t } = useLanguage();
   const [filter, setFilter] = useState<'all' | 'active' | 'pending' | 'completed' | 'error'>('all');
@@ -563,25 +595,27 @@ export const QueueView: React.FC<QueueViewProps> = ({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredTasks.map((task) => (
-            <QueueTaskRow
-              key={task.id}
-              task={task}
-              isFirstPending={task.id === firstPendingId}
-              isLastPending={task.id === lastPendingId}
-              canReorderPending={pendingIds.length > 1}
-              completedPlaylist={completedTasks}
-              onMoveTaskToTop={onMoveTaskToTop}
-              onMoveTaskUp={onMoveTaskUp}
-              onMoveTaskDown={onMoveTaskDown}
-              onPauseTask={onPauseTask}
-              onResumeTask={onResumeTask}
-              onCancelTask={onCancelTask}
-              onRetryTask={onRetryTask}
-              onRemoveTask={onRemoveTask}
-              onOpenLocation={onOpenLocation}
-              onPlayMedia={onPlayMedia}
-            />
+          {filteredTasks.map((task, idx) => (
+            <div key={task.id} data-walkthrough={idx === 0 ? 'queue-task' : undefined}>
+              <QueueTaskRow
+                task={task}
+                isFirstPending={task.id === firstPendingId}
+                isLastPending={task.id === lastPendingId}
+                canReorderPending={pendingIds.length > 1}
+                completedPlaylist={completedTasks}
+                onMoveTaskToTop={onMoveTaskToTop}
+                onMoveTaskUp={onMoveTaskUp}
+                onMoveTaskDown={onMoveTaskDown}
+                onPauseTask={onPauseTask}
+                onResumeTask={onResumeTask}
+                onCancelTask={onCancelTask}
+                onRetryTask={onRetryTask}
+                onRemoveTask={onRemoveTask}
+                onOpenLocation={onOpenLocation}
+                onPlayMedia={onPlayMedia}
+                onSignInAndRetry={onSignInAndRetry}
+              />
+            </div>
           ))}
         </div>
       )}

@@ -1,5 +1,5 @@
 use crate::application::{downloader, lyrics, playlist_import};
-use crate::infrastructure::{media_protocol, webview as webview_import};
+use crate::infrastructure::{cookies, media_protocol, webview as webview_import};
 
 use downloader::{CachedThumbStatus, DownloadOptions, EngineStatus, VideoMetadata};
 use serde::Serialize;
@@ -367,6 +367,18 @@ async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), 
     Ok(())
 }
 
+fn persistent_lyrics_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_cache_dir())
+        .ok()
+        .map(|d| d.join("lyrics"))
+}
+
+fn legacy_lyrics_cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|d| d.join("lyrics"))
+}
+
 #[tauri::command]
 async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibraryScanItem> {
     if dir_path.trim().is_empty() {
@@ -383,11 +395,7 @@ async fn scan_library_folder(app: AppHandle, dir_path: String) -> Vec<LibrarySca
         .map(|d| d.join("thumbs"))
         .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
 
-    let lyrics_cache_dir = app
-        .path()
-        .app_cache_dir()
-        .ok()
-        .map(|d| d.join("lyrics"));
+    let lyrics_cache_dir = persistent_lyrics_dir(&app);
 
     let app_for_bg = app.clone();
     tokio::task::spawn_blocking(move || {
@@ -572,19 +580,35 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
         }
     }
 
-    if lrc_path_opt.is_none() && is_audio {
-        if let Ok(cache_dir) = app.path().app_cache_dir() {
-            let lyrics_cache = cache_dir.join("lyrics");
-            if let Some(cached) = lyrics::read_cached_lrc_path(&lyrics_cache, &canonical) {
+    if lrc_path_opt.is_none() && (is_audio || is_video) {
+        let persistent_dir = persistent_lyrics_dir(&app);
+        let legacy_dir = legacy_lyrics_cache_dir(&app);
+        if let Some(ref pdir) = persistent_dir {
+            if let Some(cached) = lyrics::read_cached_lrc_path(pdir, &canonical) {
                 lrc_path_opt = Some(cached);
-            } else if let Some(ffmpeg) = downloader::resolve_binary_path(&app, "ffmpeg") {
+            }
+        }
+        if lrc_path_opt.is_none() {
+            if let Some(ref ldir) = legacy_dir {
+                if let Some(cached) = lyrics::read_cached_lrc_path(ldir, &canonical) {
+                    lrc_path_opt = Some(cached);
+                }
+            }
+        }
+        if lrc_path_opt.is_none() && is_audio {
+            if let (Some(ffmpeg), Some(ref write_dir)) = (
+                downloader::resolve_binary_path(&app, "ffmpeg"),
+                persistent_dir.as_ref().or(legacy_dir.as_ref()),
+            ) {
                 let canonical_clone = canonical.clone();
                 if let Ok(Some(lrc_text)) = tokio::task::spawn_blocking(move || {
                     lyrics::read_embedded_audio_lyrics(Some(&ffmpeg), &canonical_clone)
                 })
                 .await
                 {
-                    lrc_path_opt = lyrics::write_cached_lrc(&lyrics_cache, &canonical, &lrc_text);
+                    let _ = std::fs::create_dir_all(write_dir);
+                    let _ = media_protocol::register_trusted_internal_root(write_dir);
+                    lrc_path_opt = lyrics::write_cached_lrc(write_dir, &canonical, &lrc_text);
                 }
             }
         }
@@ -754,7 +778,7 @@ async fn save_manual_lyrics_for_file(
         return Err("El archivo no existe.".to_string());
     }
     let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
-    let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    let lyrics_cache_dir = persistent_lyrics_dir(&app);
     if let Some(ref cache_dir) = lyrics_cache_dir {
         let _ = std::fs::create_dir_all(cache_dir);
         let _ = media_protocol::register_trusted_internal_root(cache_dir);
@@ -825,25 +849,44 @@ async fn fetch_lyrics_for_file(
         return Ok(Some(media_protocol::to_local_media_url(&lrc_existing)));
     }
 
+    let ext_lower = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_audio = media_protocol::is_audio_ext(&ext_lower);
+
     let ffmpeg = downloader::resolve_binary_path(&app, "ffmpeg");
-    let lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    let lyrics_cache_dir = persistent_lyrics_dir(&app);
+    let legacy_cache_dir = legacy_lyrics_cache_dir(&app);
     let mut embedded_meta: Option<lyrics::EmbeddedAudioMetadata> = None;
     if let Some(ref cache_dir) = lyrics_cache_dir {
+        let _ = std::fs::create_dir_all(cache_dir);
+        let _ = media_protocol::register_trusted_internal_root(cache_dir);
         if let Some(cached) = lyrics::read_cached_lrc_path(cache_dir, &canonical) {
             return Ok(Some(media_protocol::to_local_media_url(&cached)));
         }
-        if let Some(ref ff) = ffmpeg {
-            let ff_clone = ff.clone();
-            let can_clone = canonical.clone();
-            embedded_meta = tokio::task::spawn_blocking(move || {
-                lyrics::read_embedded_audio_ffmetadata(&ff_clone, &can_clone)
-            })
-            .await
-            .ok()
-            .flatten();
-            if let Some(ref lrc_text) = embedded_meta.as_ref().and_then(|m| m.lyrics.as_ref()) {
-                if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, lrc_text) {
-                    return Ok(Some(media_protocol::to_local_media_url(&cached)));
+    }
+    if let Some(ref legacy_dir) = legacy_cache_dir {
+        if let Some(cached) = lyrics::read_cached_lrc_path(legacy_dir, &canonical) {
+            return Ok(Some(media_protocol::to_local_media_url(&cached)));
+        }
+    }
+    if let Some(ref cache_dir) = lyrics_cache_dir {
+        if is_audio {
+            if let Some(ref ff) = ffmpeg {
+                let ff_clone = ff.clone();
+                let can_clone = canonical.clone();
+                embedded_meta = tokio::task::spawn_blocking(move || {
+                    lyrics::read_embedded_audio_ffmetadata(&ff_clone, &can_clone)
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(ref lrc_text) = embedded_meta.as_ref().and_then(|m| m.lyrics.as_ref()) {
+                    if let Some(cached) = lyrics::write_cached_lrc(cache_dir, &canonical, lrc_text) {
+                        return Ok(Some(media_protocol::to_local_media_url(&cached)));
+                    }
                 }
             }
         }
@@ -898,7 +941,7 @@ async fn fetch_lyrics_for_file(
             &resolved_track,
             &resolved_artist,
             duration,
-            ffmpeg.as_deref(),
+            if is_audio { ffmpeg.as_deref() } else { None },
             lyrics_cache_dir.as_deref(),
         ),
     )
@@ -949,7 +992,71 @@ fn clear_webview_logins(app: AppHandle) -> Result<(), String> {
         win.clear_all_browsing_data()
             .map_err(|e| format!("Failed to clear WebView logins: {e}"))?;
     }
+    if let Some(jar_path) = cookies::site_cookies_path(&app) {
+        let _ = std::fs::remove_file(jar_path);
+    }
     Ok(())
+}
+
+#[tauri::command]
+async fn sign_in_site(
+    app: AppHandle,
+    login_url: String,
+    domain: String,
+) -> Result<cookies::ConnectedSitesStatus, String> {
+    webview_import::open_site_login_window(&app, &login_url, &domain).await
+}
+
+#[tauri::command]
+async fn get_connected_sites(
+    app: AppHandle,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
+) -> cookies::ConnectedSitesStatus {
+    let mut status = match cookies::site_cookies_path(&app) {
+        Some(path) => cookies::list_connected_sites_with_source(&path, "app"),
+        None => cookies::ConnectedSitesStatus {
+            cookies_file: None,
+            sites: Vec::new(),
+        },
+    };
+
+    if let Some(valid_file) = cookies_file
+        .as_deref()
+        .and_then(downloader::validate_cookies_file)
+    {
+        let file_status = cookies::list_connected_sites_with_source(Path::new(&valid_file), "file");
+        for site in file_status.sites {
+            if !status.sites.iter().any(|s| s.domain == site.domain) {
+                status.sites.push(site);
+            }
+        }
+    }
+
+    if let Some(browser) = cookies_browser
+        .as_deref()
+        .and_then(downloader::validate_cookies_browser)
+    {
+        let browser_sites = downloader::detect_browser_connected_sites(&app, browser).await;
+        for site in browser_sites {
+            if !status.sites.iter().any(|s| s.domain == site.domain) {
+                status.sites.push(site);
+            }
+        }
+    }
+
+    status
+}
+
+#[tauri::command]
+fn sign_out_site(app: AppHandle, domain: String) -> Result<cookies::ConnectedSitesStatus, String> {
+    let Some(path) = cookies::site_cookies_path(&app) else {
+        return Ok(cookies::ConnectedSitesStatus {
+            cookies_file: None,
+            sites: Vec::new(),
+        });
+    };
+    cookies::remove_site_cookies(&path, &domain)
 }
 
 #[tauri::command]
@@ -1056,6 +1163,9 @@ pub fn run() {
             open_spotify_login_webview,
             open_apple_login_webview,
             clear_webview_logins,
+            sign_in_site,
+            get_connected_sites,
+            sign_out_site,
             parse_playlist_text,
             match_imported_tracks,
             cancel_playlist_import
@@ -1068,6 +1178,10 @@ pub fn run() {
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("thumbs"));
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("subs"));
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("lyrics"));
+            }
+            if let Some(lyrics_dir) = persistent_lyrics_dir(app.handle()) {
+                let _ = std::fs::create_dir_all(&lyrics_dir);
+                let _ = media_protocol::register_trusted_internal_root(&lyrics_dir);
             }
             if cfg!(debug_assertions) {
                 app.handle().plugin(

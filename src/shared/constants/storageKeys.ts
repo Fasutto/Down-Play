@@ -11,4 +11,5 @@ export const STORAGE_KEYS = {
   subtitleStyle: 'downplay_subtitle_style',
   subtitleState: 'downplay_subtitle_state',
   uiZoom: 'downplay_ui_zoom',
+  walkthroughDone: 'downplay_walkthrough_done_v1',
 } as const;

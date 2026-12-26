@@ -8,7 +8,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
 pub const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -1896,26 +1895,52 @@ async fn search_yt_music_songs(query: &str) -> Vec<MatchCandidate> {
         "query": query,
         "params": YTM_SONGS_SEARCH_PARAMS
     });
-    let Ok(resp) = client
-        .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
-        .header("Content-Type", "application/json")
-        .header("Origin", "https://music.youtube.com")
-        .header("Referer", "https://music.youtube.com/")
-        .header("X-YouTube-Client-Name", YTM_INNERTUBE_CLIENT_NAME_ID)
-        .header("X-YouTube-Client-Version", YTM_INNERTUBE_CLIENT_VERSION)
-        .json(&body)
-        .send()
-        .await
-    else {
-        return Vec::new();
-    };
-    if !resp.status().is_success() {
-        return Vec::new();
+    const BACKOFF_MS: [u64; 2] = [450, 1100];
+    for attempt in 0..=BACKOFF_MS.len() {
+        let resp_res = client
+            .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("X-YouTube-Client-Name", YTM_INNERTUBE_CLIENT_NAME_ID)
+            .header("X-YouTube-Client-Version", YTM_INNERTUBE_CLIENT_VERSION)
+            .json(&body)
+            .send()
+            .await;
+
+        match resp_res {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        return parse_yt_music_search_json(&json);
+                    }
+                    return Vec::new();
+                }
+                let retryable = status.as_u16() == 429 || status.is_server_error();
+                if retryable && attempt < BACKOFF_MS.len() {
+                    let retry_after_ms = resp
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .map(|secs| secs.saturating_mul(1000).min(3000));
+                    let delay = retry_after_ms.unwrap_or(BACKOFF_MS[attempt]);
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Vec::new();
+            }
+            Err(_) => {
+                if attempt < BACKOFF_MS.len() {
+                    tokio::time::sleep(Duration::from_millis(BACKOFF_MS[attempt])).await;
+                    continue;
+                }
+                return Vec::new();
+            }
+        }
     }
-    let Ok(json) = resp.json::<serde_json::Value>().await else {
-        return Vec::new();
-    };
-    parse_yt_music_search_json(&json)
+    Vec::new()
 }
 
 async fn search_youtube_http(query: &str) -> Vec<MatchCandidate> {
@@ -2199,15 +2224,22 @@ where
         map.insert(session_id.clone(), cancel_flag.clone());
     }
 
-    let semaphore = Arc::new(Semaphore::new(6));
+    let queue = Arc::new(Mutex::new(
+        tracks
+            .into_iter()
+            .enumerate()
+            .collect::<std::collections::VecDeque<(usize, ImportedTrack)>>(),
+    ));
     let completed_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let cb = Arc::new(on_progress);
     let yt_dlp_buf = yt_dlp.to_path_buf();
     let cookies_file_arc = cookies_file;
+    let worker_count = total.clamp(1, 4);
+    let pace_ms: u64 = if total > 20 { 120 } else { 0 };
 
-    let mut handles = Vec::with_capacity(total);
-    for (idx, track) in tracks.into_iter().enumerate() {
-        let sem = semaphore.clone();
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let queue_clone = Arc::clone(&queue);
         let flag = cancel_flag.clone();
         let counter = completed_counter.clone();
         let cb_clone = cb.clone();
@@ -2217,118 +2249,130 @@ where
         let mode_str = mode_norm.clone();
 
         handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire_owned().await.ok();
-            if flag.load(Ordering::SeqCst) {
-                return MatchedTrack {
-                    index: idx,
-                    source: track,
-                    matched: None,
-                    alternatives: Vec::new(),
-                    confidence: 0.0,
-                    match_mode: mode_str,
+            let mut local_results = Vec::new();
+            loop {
+                let next_job = queue_clone.lock().ok().and_then(|mut q| q.pop_front());
+                let Some((idx, track)) = next_job else {
+                    break;
                 };
-            }
+                if flag.load(Ordering::SeqCst) {
+                    local_results.push(MatchedTrack {
+                        index: idx,
+                        source: track,
+                        matched: None,
+                        alternatives: Vec::new(),
+                        confidence: 0.0,
+                        match_mode: mode_str.clone(),
+                    });
+                    continue;
+                }
 
-            let base_query = if track.artist.trim().is_empty() {
-                track.title.trim().to_string()
-            } else {
-                format!("{} {}", track.artist.trim(), track.title.trim())
-            };
+                let base_query = if track.artist.trim().is_empty() {
+                    track.title.trim().to_string()
+                } else {
+                    format!("{} {}", track.artist.trim(), track.title.trim())
+                };
 
-            let mut resolved_mode = mode_str.clone();
-            let mut ranked: Vec<(f64, MatchCandidate)> = Vec::new();
+                let mut resolved_mode = mode_str.clone();
+                let mut ranked: Vec<(f64, MatchCandidate)> = Vec::new();
 
-            if mode_str == "video" {
-                let candidates = search_youtube_candidates(
-                    &bin,
-                    &format!("{base_query} official music video"),
-                    cookies.as_deref(),
-                    cfile.as_deref(),
-                )
-                .await;
+                if mode_str == "video" {
+                    let candidates = search_youtube_candidates(
+                        &bin,
+                        &format!("{base_query} official music video"),
+                        cookies.as_deref(),
+                        cfile.as_deref(),
+                    )
+                    .await;
 
-                let prepared = PreparedTrackQuery::new(&track);
-                let credible_mvs: Vec<(f64, MatchCandidate)> = candidates
-                    .iter()
-                    .filter(|cand| is_credible_official_mv_prepared(&prepared, cand))
-                    .map(|cand| (score_youtube_candidate_prepared(&prepared, cand, "video"), cand.clone()))
-                    .collect();
+                    let prepared = PreparedTrackQuery::new(&track);
+                    let credible_mvs: Vec<(f64, MatchCandidate)> = candidates
+                        .iter()
+                        .filter(|cand| is_credible_official_mv_prepared(&prepared, cand))
+                        .map(|cand| (score_youtube_candidate_prepared(&prepared, cand, "video"), cand.clone()))
+                        .collect();
 
-                if !credible_mvs.is_empty() {
-                    push_ranked_candidates(&mut ranked, credible_mvs, 5);
-                } else if !flag.load(Ordering::SeqCst) {
-                    // Stage 2 fallback: no credible Official MV -> fetch clean YouTube Music studio track
-                    let audio_ranked = rank_audio_candidates(
+                    if !credible_mvs.is_empty() {
+                        push_ranked_candidates(&mut ranked, credible_mvs, 5);
+                    } else if !flag.load(Ordering::SeqCst) {
+                        // Stage 2 fallback: no credible Official MV -> fetch clean YouTube Music studio track
+                        let audio_ranked = rank_audio_candidates(
+                            &track,
+                            &base_query,
+                            &bin,
+                            cookies.as_deref(),
+                            cfile.as_deref(),
+                            &flag,
+                            candidates,
+                            false,
+                            5,
+                        )
+                        .await;
+                        if audio_ranked.first().is_some_and(|(score, _)| *score >= 10.0) {
+                            resolved_mode = "audio-fallback".to_string();
+                        }
+                        ranked = audio_ranked;
+                    }
+                } else {
+                    ranked = rank_audio_candidates(
                         &track,
                         &base_query,
                         &bin,
                         cookies.as_deref(),
                         cfile.as_deref(),
                         &flag,
-                        candidates,
-                        false,
+                        Vec::new(),
+                        true,
                         5,
                     )
                     .await;
-                    if audio_ranked.first().is_some_and(|(score, _)| *score >= 10.0) {
-                        resolved_mode = "audio-fallback".to_string();
+                }
+
+                let (confidence, matched, alternatives) = match ranked.first() {
+                    Some((score, _cand)) if *score >= 10.0 => {
+                        let top = candidate_to_playlist_entry(&ranked[0].1);
+                        let alts = ranked[1..]
+                            .iter()
+                            .take(4)
+                            .map(|(_, c)| candidate_to_playlist_entry(c))
+                            .collect();
+                        (*score, Some(top), alts)
                     }
-                    ranked = audio_ranked;
+                    _ => {
+                        let alts = ranked
+                            .iter()
+                            .take(5)
+                            .filter(|(s, _)| *s > -1000.0)
+                            .map(|(_, c)| candidate_to_playlist_entry(c))
+                            .collect();
+                        (0.0, None, alts)
+                    }
+                };
+
+                let item = MatchedTrack {
+                    index: idx,
+                    source: track,
+                    matched,
+                    alternatives,
+                    confidence,
+                    match_mode: resolved_mode,
+                };
+                let done = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                cb_clone(done, total, item.clone());
+                local_results.push(item);
+
+                if pace_ms > 0 && !flag.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(pace_ms)).await;
                 }
-            } else {
-                ranked = rank_audio_candidates(
-                    &track,
-                    &base_query,
-                    &bin,
-                    cookies.as_deref(),
-                    cfile.as_deref(),
-                    &flag,
-                    Vec::new(),
-                    true,
-                    5,
-                )
-                .await;
             }
-
-            let (confidence, matched, alternatives) = match ranked.first() {
-                Some((score, _cand)) if *score >= 10.0 => {
-                    let top = candidate_to_playlist_entry(&ranked[0].1);
-                    let alts = ranked[1..]
-                        .iter()
-                        .take(4)
-                        .map(|(_, c)| candidate_to_playlist_entry(c))
-                        .collect();
-                    (*score, Some(top), alts)
-                }
-                _ => {
-                    let alts = ranked
-                        .iter()
-                        .take(5)
-                        .filter(|(s, _)| *s > -1000.0)
-                        .map(|(_, c)| candidate_to_playlist_entry(c))
-                        .collect();
-                    (0.0, None, alts)
-                }
-            };
-
-            let item = MatchedTrack {
-                index: idx,
-                source: track,
-                matched,
-                alternatives,
-                confidence,
-                match_mode: resolved_mode,
-            };
-            let done = counter.fetch_add(1, Ordering::SeqCst) + 1;
-            cb_clone(done, total, item.clone());
-            item
+            local_results
         }));
     }
 
     let mut results = Vec::with_capacity(total);
     for handle in handles {
-        if let Ok(item) = handle.await {
-            results.push(item);
+        if let Ok(mut batch) = handle.await {
+            results.append(&mut batch);
         }
     }
     if let Ok(mut map) = cancel_tokens().lock() {
