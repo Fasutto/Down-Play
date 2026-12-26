@@ -27,7 +27,29 @@ import { extractRawErrorMessage } from '../features/playlist-import/domain/impor
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import { LanguageProvider } from './providers/LanguageContext';
 import { normalizeLanguage, translations } from '../shared/i18n/translations';
-import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
+import { CUSTOM_SETTINGS_I18N } from '../shared/i18n/customSettingsI18n';
+import {
+  AuthPromptTarget,
+  detectAuthPromptTarget,
+  localizeAppError,
+} from '../shared/lib/errorMessages';
+import {
+  buildCustomThemeCssVars,
+  CUSTOM_THEME_VAR_KEYS,
+  isLightHexColor,
+  normalizeThemeMode,
+  resolveTheme,
+  ResolvedTheme,
+  sanitizeCustomTheme,
+  sanitizeSavedCustomThemes,
+  ThemeMode,
+} from '../shared/lib/theme';
+import {
+  getWalkthroughStepTab,
+  WALKTHROUGH_SAMPLE_URL,
+  WALKTHROUGH_STEPS,
+  WelcomeWalkthrough,
+} from '../features/onboarding/ui/WelcomeWalkthrough';
 import {
   clampUiZoom,
   DEFAULT_UI_ZOOM,
@@ -87,7 +109,7 @@ function loadPersistedQueue(): DownloadTask[] {
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
-  language: 'es',
+  language: 'en',
   downloadPath: '',
   serverUrl: DEFAULT_SERVER_URL,
   maxConcurrentDownloads: 5,
@@ -137,9 +159,8 @@ export const App: React.FC = () => {
   const lyricsStageRef = useRef<HTMLDivElement | null>(null);
   const lyricsActive =
     lyricsOpen &&
-    Boolean(playbackSession) &&
-    playbackSession?.viewMode === 'bar' &&
-    playbackSession?.task.format === 'audio';
+    Boolean(playbackSession?.task.filePath) &&
+    playbackSession?.viewMode === 'bar';
   const closeLyrics = useCallback(() => {
     if (lyricsStageRef.current && document.fullscreenElement === lyricsStageRef.current) {
       document.exitFullscreen?.().catch(() => {});
@@ -147,7 +168,7 @@ export const App: React.FC = () => {
     setLyricsOpen(false);
   }, []);
   useEffect(() => {
-    if (!playbackSession || playbackSession.task.format !== 'audio') closeLyrics();
+    if (!playbackSession || !playbackSession.task.filePath) closeLyrics();
   }, [playbackSession, closeLyrics]);
   useEffect(() => {
     document.addEventListener('enterpictureinpicture', closeLyrics, true);
@@ -163,6 +184,8 @@ export const App: React.FC = () => {
           ...DEFAULT_SETTINGS,
           ...parsed,
           theme: normalizeThemeMode(parsed.theme),
+          customTheme: parsed.customTheme ? sanitizeCustomTheme(parsed.customTheme) : undefined,
+          savedCustomThemes: sanitizeSavedCustomThemes(parsed.savedCustomThemes),
           language: normalizeLanguage(parsed.language),
         };
       }
@@ -179,6 +202,24 @@ export const App: React.FC = () => {
       window.matchMedia('(prefers-color-scheme: dark)').matches;
     return resolveTheme(normalizeThemeMode(settings.theme), prefersDark);
   });
+
+  const [walkthroughOpen, setWalkthroughOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.walkthroughDone) !== '1';
+    } catch {
+      return false;
+    }
+  });
+  const [walkthroughStep, setWalkthroughStep] = useState(0);
+  const [walkthroughSampleTaskId, setWalkthroughSampleTaskId] = useState<string | null>(null);
+  const [walkthroughLoadError, setWalkthroughLoadError] = useState(false);
+  const walkthroughLoadStartedRef = useRef(false);
+  const [analyzerAuthPrompt, setAnalyzerAuthPrompt] = useState<{
+    url: string;
+    target: AuthPromptTarget;
+    message: string;
+  } | null>(null);
+  const [signingInSite, setSigningInSite] = useState(false);
 
   const runningTaskIdsRef = useRef<Set<string>>(new Set());
   const tasksRef = useRef<DownloadTask[]>(tasks);
@@ -371,6 +412,34 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, []);
 
+  // Auto-update: check on launch (nothing is running yet), install and relaunch
+  const updateLanguageRef = useRef<string | undefined>(settings.language);
+  updateLanguageRef.current = settings.language;
+  useEffect(() => {
+    if (window.location.hostname === 'localhost' || PlatformService.getPlatform() !== 'tauri') return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const update = await PlatformService.checkForAppUpdate();
+        if (!update) return;
+        if (cancelled) {
+          await update.close().catch(() => {});
+          return;
+        }
+        const tr = translations[normalizeLanguage(updateLanguageRef.current ?? 'en')];
+        showToast(tr.about.updateAvailable(update.version), 'success');
+        await update.downloadAndInstall();
+        await PlatformService.relaunchApp();
+      } catch {
+        // Silent: manual check remains available in About
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showToast]);
+
   // Persist queue structural changes (not transient progress ticks)
   const queuePersistenceSignature = useMemo(
     () => tasks.map((t) => `${t.id}:${t.status}:${t.filePath || ''}:${t.error || ''}`).join('|'),
@@ -511,8 +580,12 @@ export const App: React.FC = () => {
       'theme-oled',
       'theme-midnight',
       'theme-forest',
-      'theme-amethyst'
+      'theme-amethyst',
+      'theme-custom'
     );
+    for (const key of CUSTOM_THEME_VAR_KEYS) {
+      document.body.style.removeProperty(key);
+    }
     if (resolvedTheme === 'light') {
       document.body.classList.add('light-theme');
     } else if (resolvedTheme === 'icecream') {
@@ -525,6 +598,16 @@ export const App: React.FC = () => {
       document.body.classList.add('theme-forest');
     } else if (resolvedTheme === 'amethyst') {
       document.body.classList.add('theme-amethyst');
+    } else if (resolvedTheme === 'custom') {
+      const custom = sanitizeCustomTheme(settings.customTheme);
+      const vars = buildCustomThemeCssVars(custom);
+      document.body.classList.add('theme-custom');
+      if (isLightHexColor(custom.bgApp)) {
+        document.body.classList.add('light-theme');
+      }
+      for (const [k, v] of Object.entries(vars)) {
+        document.body.style.setProperty(k, v);
+      }
     }
   }, [settings, resolvedTheme]);
 
@@ -627,8 +710,10 @@ export const App: React.FC = () => {
         finalizeTaskComplete(taskId, filePath, isMusic, liveT.app.downloadComplete);
       },
       onError: ({ taskId, error }) => {
-        const liveT = translations[settingsRef.current.language || 'es'];
-        finalizeTaskError(taskId, error, liveT.app.downloadError(error));
+        const lang = settingsRef.current.language || 'en';
+        const failedTask = tasksRef.current.find((t) => t.id === taskId);
+        const localized = localizeAppError(error, lang, 'ERR_GENERIC_DOWNLOAD', failedTask?.url);
+        finalizeTaskError(taskId, error || localized, localized);
       },
       onCancelled: ({ taskId }) => finalizeTaskStatus(taskId, 'cancelled'),
       onPaused: ({ taskId }) => finalizeTaskStatus(taskId, 'paused'),
@@ -656,6 +741,7 @@ export const App: React.FC = () => {
 
     setIsLoading(true);
     setCurrentUrl(check.url);
+    setAnalyzerAuthPrompt(null);
 
     try {
       const data = await PlatformService.fetchVideoInfo(check.url, settings.serverUrl, {
@@ -676,15 +762,21 @@ export const App: React.FC = () => {
         });
       }
 
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = translations[settingsRef.current.language || 'en'];
       if (data.isPlaylist && data.entries) {
         showToast(liveT.analyzer.playlistAnalyzeSuccess(data.entries.length), 'success');
       } else {
         showToast(liveT.app.analyzeSuccess, 'success');
       }
     } catch (err: unknown) {
-      const liveT = translations[settingsRef.current.language || 'es'];
-      showToast(extractRawErrorMessage(err, liveT.app.analyzeError), 'error');
+      const lang = settingsRef.current.language || 'en';
+      const raw = extractRawErrorMessage(err, '');
+      const localized = localizeAppError(raw, lang, 'ERR_GENERIC_DOWNLOAD', check.url);
+      const target = detectAuthPromptTarget(raw, check.url);
+      if (target) {
+        setAnalyzerAuthPrompt({ url: check.url, target, message: localized });
+      }
+      showToast(localized, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -809,9 +901,14 @@ export const App: React.FC = () => {
     };
 
     setTasks((prev) => [newTask, ...prev]);
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = translations[settingsRef.current.language || 'en'];
     showToast(liveT.app.addedToQueue, 'success');
     setCurrentTab('queue');
+    if (walkthroughOpen && WALKTHROUGH_STEPS[walkthroughStep] === 'analyzer-download') {
+      setWalkthroughSampleTaskId(newTask.id);
+      const queueIdx = WALKTHROUGH_STEPS.indexOf('queue-wait');
+      if (queueIdx >= 0) setWalkthroughStep(queueIdx);
+    }
   };
 
   const handleAddPlaylistDownloads = (options: {
@@ -975,6 +1072,28 @@ export const App: React.FC = () => {
       PlatformService.cancelDownload(id).catch(() => {});
     });
   }, []);
+
+  const handleSignInForSite = useCallback(
+    async (target: AuthPromptTarget, onAfterSignIn?: () => void) => {
+      if (signingInSite) return;
+      setSigningInSite(true);
+      const lang = settingsRef.current.language || 'en';
+      const cs = CUSTOM_SETTINGS_I18N[lang] || CUSTOM_SETTINGS_I18N.en;
+      try {
+        const status = await PlatformService.signInSite(target.loginUrl, target.domain);
+        const connected = status.sites.some((s) => s.domain === target.domain);
+        if (connected || status.cookiesFile) {
+          showToast(cs.siteSignedInToast(target.label), 'success');
+          onAfterSignIn?.();
+        }
+      } catch (err) {
+        showToast(localizeAppError(err, lang), 'error');
+      } finally {
+        setSigningInSite(false);
+      }
+    },
+    [signingInSite, showToast]
+  );
 
   const handleRetryTask = useCallback((taskId: string) => {
     runningTaskIdsRef.current.delete(taskId);
@@ -1183,13 +1302,80 @@ export const App: React.FC = () => {
         streamNonce: sameUnchangedTrack ? prev!.streamNonce : Date.now()
       };
     });
-    if (openLyrics && task.format === 'audio') {
+    if (openLyrics && task.filePath) {
       if (document.pictureInPictureElement) {
         document.exitPictureInPicture?.().catch(() => {});
       }
       setLyricsOpen(true);
     }
   };
+
+  const walkthroughSampleTask = useMemo(() => {
+    if (walkthroughSampleTaskId) {
+      return tasks.find((t) => t.id === walkthroughSampleTaskId) ?? null;
+    }
+    return tasks.find((t) => t.url.includes('eHHQaoEW30Q')) ?? null;
+  }, [tasks, walkthroughSampleTaskId]);
+
+  const walkthroughQueueStatus: 'idle' | 'downloading' | 'completed' | 'error' =
+    !walkthroughSampleTask
+      ? 'idle'
+      : walkthroughSampleTask.status === 'completed'
+        ? 'completed'
+        : walkthroughSampleTask.status === 'error' || walkthroughSampleTask.status === 'cancelled'
+          ? 'error'
+          : 'downloading';
+
+  const walkthroughQueueProgress = walkthroughSampleTask?.progress ?? 0;
+
+  const markWalkthroughDone = useCallback(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.walkthroughDone, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const dismissWalkthrough = useCallback(() => {
+    markWalkthroughDone();
+    setWalkthroughOpen(false);
+  }, [markWalkthroughDone]);
+
+  const finishWalkthrough = useCallback(() => {
+    markWalkthroughDone();
+    setWalkthroughOpen(false);
+    setCurrentTab('library');
+    const sample = walkthroughSampleTask;
+    if (sample && sample.status === 'completed' && sample.filePath) {
+      handlePlayMedia(sample, [sample]);
+    }
+  }, [markWalkthroughDone, walkthroughSampleTask]);
+
+  const triggerWalkthroughSampleLoad = useCallback(async () => {
+    setCurrentTab('analyzer');
+    setWalkthroughLoadError(false);
+    try {
+      await handleSearch(WALKTHROUGH_SAMPLE_URL, { noPlaylist: true });
+    } catch {
+      setWalkthroughLoadError(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!walkthroughOpen) return;
+    const stepId = WALKTHROUGH_STEPS[walkthroughStep];
+    if (stepId === 'analyzer-load') {
+      if (metadata && currentUrl.includes('eHHQaoEW30Q') && !isLoading) {
+        const formatIdx = WALKTHROUGH_STEPS.indexOf('analyzer-format');
+        if (formatIdx >= 0) setWalkthroughStep(formatIdx);
+        return;
+      }
+      if (!walkthroughLoadStartedRef.current && !isLoading) {
+        walkthroughLoadStartedRef.current = true;
+        void triggerWalkthroughSampleLoad();
+      }
+    }
+  }, [walkthroughOpen, walkthroughStep, metadata, currentUrl, isLoading, triggerWalkthroughSampleLoad]);
 
   const handleTrackEnded = useCallback(() => {
     if (repeatMode === 'one') {
@@ -1365,6 +1551,17 @@ export const App: React.FC = () => {
                   onCustomTitleChange={setCustomTitle}
                   trimState={persistedTrim}
                   onTrimStateChange={setPersistedTrim}
+                  authPrompt={analyzerAuthPrompt}
+                  signingInSite={signingInSite}
+                  onSignInForAuthPrompt={() => {
+                    if (!analyzerAuthPrompt) return;
+                    const retryUrl = analyzerAuthPrompt.url;
+                    void handleSignInForSite(analyzerAuthPrompt.target, () => {
+                      setAnalyzerAuthPrompt(null);
+                      void handleSearch(retryUrl);
+                    });
+                  }}
+                  onDismissAuthPrompt={() => setAnalyzerAuthPrompt(null)}
                 />
               )}
 
@@ -1390,6 +1587,9 @@ export const App: React.FC = () => {
                   onOpenLocation={handleOpenLocation}
                   onPlayMedia={handlePlayMedia}
                   onGoToAnalyzer={() => setCurrentTab('analyzer')}
+                  onSignInAndRetry={(task, target) => {
+                    void handleSignInForSite(target, () => handleRetryTask(task.id));
+                  }}
                 />
               )}
 
@@ -1435,6 +1635,13 @@ export const App: React.FC = () => {
                     onSave={handleSaveSettings}
                     onShowToast={showToast}
                     onEngineUpdated={refreshEngineStatus}
+                    onStartWalkthrough={() => {
+                      walkthroughLoadStartedRef.current = false;
+                      setWalkthroughLoadError(false);
+                      setWalkthroughSampleTaskId(null);
+                      setWalkthroughStep(0);
+                      setWalkthroughOpen(true);
+                    }}
                   />
                 </Suspense>
               )}
@@ -1464,6 +1671,23 @@ export const App: React.FC = () => {
                     : undefined
                 }
                 onClose={closeLyrics}
+                onSwitchToVideo={
+                  playbackSession.task.format === 'video'
+                    ? (wasFullscreen) => {
+                        setLyricsOpen(false);
+                        setPlaybackSession((prev) =>
+                          prev ? { ...prev, viewMode: 'modal' } : null
+                        );
+                        if (wasFullscreen) {
+                          requestAnimationFrame(() => {
+                            mediaEnterFullscreenRef.current?.();
+                          });
+                        } else if (document.fullscreenElement) {
+                          document.exitFullscreen().catch(() => {});
+                        }
+                      }
+                    : undefined
+                }
               />
             </Suspense>
           )}
@@ -1544,6 +1768,7 @@ export const App: React.FC = () => {
             playlist={playbackSession.playlist}
             isMinimizedToBar={playbackSession.viewMode === 'bar'}
             initialShowLyrics={lyricsOpen}
+            onLyricsModeChange={(active) => setLyricsOpen(active)}
             streamNonce={playbackSession.streamNonce}
             sharedVideoRef={sharedVideoRef}
             enterFullscreenRef={mediaEnterFullscreenRef}
@@ -1592,6 +1817,34 @@ export const App: React.FC = () => {
             onOpenLocation={(path) => path && PlatformService.shareOrOpenFile(path)}
           />
         )}
+        <WelcomeWalkthrough
+          open={walkthroughOpen}
+          stepIndex={walkthroughStep}
+          language={normalizeLanguage(settings.language)}
+          onChangeLanguage={(lang) => handleSaveSettings({ ...settings, language: lang })}
+          analyzerLoading={isLoading}
+          analyzerLoadError={walkthroughLoadError}
+          queueDownloadStatus={walkthroughQueueStatus}
+          queueDownloadProgress={walkthroughQueueProgress}
+          onStepChange={(nextIdx) => {
+            const clamped = Math.max(0, Math.min(WALKTHROUGH_STEPS.length - 1, nextIdx));
+            const nextStepId = WALKTHROUGH_STEPS[clamped];
+            const targetTab = getWalkthroughStepTab(nextStepId);
+            if (targetTab) setCurrentTab(targetTab);
+            if (nextStepId === 'analyzer-load') {
+              walkthroughLoadStartedRef.current = false;
+              setWalkthroughLoadError(false);
+            }
+            setWalkthroughStep(clamped);
+          }}
+          onDismiss={dismissWalkthrough}
+          onFinish={finishWalkthrough}
+          onRetryLoadSample={() => {
+            walkthroughLoadStartedRef.current = false;
+            setWalkthroughLoadError(false);
+            void triggerWalkthroughSampleLoad();
+          }}
+        />
       </div>
     </LanguageProvider>
   );

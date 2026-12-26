@@ -9,6 +9,7 @@ import {
   Languages,
   Minus,
   Moon,
+  Palette,
   Smartphone,
   Square,
   Sun,
@@ -20,6 +21,7 @@ import { PlatformType, ThemeMode } from '../types';
 import { PlatformService } from '../../infrastructure/platform/platform';
 import { useLanguage } from '../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../i18n/translations';
+import { CUSTOM_SETTINGS_I18N } from '../i18n/customSettingsI18n';
 import { APP_VERSION } from '../lib/appVersion';
 
 interface TopNavbarProps {
@@ -37,6 +39,7 @@ const THEME_SWATCH: Record<ThemeMode, string> = {
   midnight: '#06b6d4',
   forest: '#10b981',
   amethyst: '#8b5cf6',
+  custom: 'conic-gradient(from 0deg, #f43f5e, #f97316, #eab308, #22c55e, #06b6d4, #8b5cf6, #f43f5e)',
   system: 'linear-gradient(135deg, #f8fafc 50%, #0f111a 50%)',
 };
 
@@ -47,6 +50,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onSelectTheme,
 }) => {
   const { language, setLanguage, t } = useLanguage();
+  const cs = CUSTOM_SETTINGS_I18N[language] || CUSTOM_SETTINGS_I18N.en;
   const [openMenu, setOpenMenu] = useState<'theme' | 'language' | null>(null);
   const menusRef = useRef<HTMLDivElement | null>(null);
 
@@ -78,6 +82,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
     { id: 'midnight', label: t.settings.midnightLabel, icon: <Waves className="w-3.5 h-3.5" /> },
     { id: 'forest', label: t.settings.forestLabel, icon: <Trees className="w-3.5 h-3.5" /> },
     { id: 'amethyst', label: t.settings.amethystLabel, icon: <Gem className="w-3.5 h-3.5" /> },
+    { id: 'custom', label: cs.customThemeLabel, icon: <Palette className="w-3.5 h-3.5" /> },
     { id: 'system', label: t.settings.systemLabel, icon: <Smartphone className="w-3.5 h-3.5" /> },
   ];
 

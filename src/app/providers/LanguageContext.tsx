@@ -9,9 +9,9 @@ interface LanguageContextValue {
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
-  language: 'es',
+  language: 'en',
   setLanguage: () => {},
-  t: translations.es,
+  t: translations.en,
 });
 
 export const LanguageProvider: React.FC<{
@@ -23,7 +23,7 @@ export const LanguageProvider: React.FC<{
     () => ({
       language,
       setLanguage: onChangeLanguage,
-      t: translations[language] || translations.es,
+      t: translations[language] || translations.en,
     }),
     [language, onChangeLanguage]
   );

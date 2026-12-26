@@ -1124,6 +1124,88 @@ pub fn validate_cookies_file(raw: &str) -> Option<String> {
     }
 }
 
+/// Uses explicit `cookies_file` when provided, otherwise falls back to the app's unified
+/// `site_cookies.txt` jar when it contains cookies for `target_url` (or no browser is selected).
+/// Returns `(Option<cookies_file_path>, used_site_jar)`.
+fn resolve_effective_cookies_file(
+    app: &AppHandle,
+    target_url: &str,
+    explicit_cookies_file: Option<&str>,
+    cookies_browser: Option<&str>,
+) -> (Option<String>, bool) {
+    if let Some(explicit) = explicit_cookies_file.and_then(validate_cookies_file) {
+        return (Some(explicit), false);
+    }
+    let Some(jar_path) = crate::infrastructure::cookies::site_cookies_path(app) else {
+        return (None, false);
+    };
+    if let Ok(raw) = std::fs::read_to_string(&jar_path) {
+        if crate::infrastructure::cookies::needs_cookie_jar_heal(&raw) {
+            let parsed = crate::infrastructure::cookies::parse_netscape_cookies(&raw);
+            let _ = std::fs::write(
+                &jar_path,
+                crate::infrastructure::cookies::format_netscape_cookies(&parsed),
+            );
+        }
+    }
+    let jar_str = jar_path.to_string_lossy().to_string();
+    let Some(valid_jar) = validate_cookies_file(&jar_str) else {
+        return (None, false);
+    };
+    let has_domain = crate::infrastructure::cookies::site_jar_has_domain(&jar_path, target_url);
+    let no_browser = cookies_browser.and_then(validate_cookies_browser).is_none();
+    if has_domain || no_browser {
+        (Some(valid_jar), true)
+    } else {
+        (None, false)
+    }
+}
+
+fn is_transient_tiktok_auth_error(url: &str, stderr: &str) -> bool {
+    let low_url = url.to_ascii_lowercase();
+    if !low_url.contains("tiktok.com") && !low_url.contains("tiktokv.com") {
+        return false;
+    }
+    let low = stderr.to_ascii_lowercase();
+    low.contains("403")
+        || low.contains("log in")
+        || low.contains("login")
+        || low.contains("cookies")
+        || low.contains("restricted")
+        || low.contains("not be comfortable")
+        || low.contains("unable to extract")
+}
+
+/// Appends browser User-Agent (and `--impersonate chrome` when requested) for non-YouTube
+/// URLs authenticated via the in-app WebView cookie jar, so anti-bot/WAF cookies (e.g. TikTok)
+/// match the client signature that created them.
+pub fn append_site_cookie_client_args(
+    args: &mut Vec<String>,
+    target_url: &str,
+    used_site_jar: bool,
+    include_impersonate: bool,
+) {
+    if !used_site_jar {
+        return;
+    }
+    let Ok(parsed) = reqwest::Url::parse(target_url.trim()) else {
+        return;
+    };
+    let Some(host) = parsed.host_str() else {
+        return;
+    };
+    if crate::infrastructure::cookies::normalize_root_domain(host) == "youtube.com" {
+        return;
+    }
+    if include_impersonate {
+        args.push("--impersonate".into());
+        args.push("chrome".into());
+    } else {
+        args.push("--user-agent".into());
+        args.push(crate::application::playlist_import::BROWSER_USER_AGENT.into());
+    }
+}
+
 /// Appends `--cookies <file>` (preferred) or `--cookies-from-browser <browser>` when valid.
 /// Returns `true` if any cookie argument was added.
 pub fn append_cookie_args(
@@ -1373,6 +1455,88 @@ pub async fn test_cookies(
     test_cookies_with_binary(&yt_dlp, cookies_browser, cookies_file).await
 }
 
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+static BROWSER_SITES_CACHE: OnceLock<
+    std::sync::Mutex<Option<(String, std::time::Instant, Vec<crate::infrastructure::cookies::ConnectedSite>)>>,
+> = OnceLock::new();
+static BROWSER_PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub async fn detect_browser_connected_sites(
+    app: &AppHandle,
+    cookies_browser: &str,
+) -> Vec<crate::infrastructure::cookies::ConnectedSite> {
+    let Some(browser) = validate_cookies_browser(cookies_browser) else {
+        return Vec::new();
+    };
+
+    let cache = BROWSER_SITES_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_browser, cached_at, sites)) = guard.as_ref() {
+            if cached_browser == browser
+                && cached_at.elapsed() < std::time::Duration::from_secs(60)
+            {
+                return sites.clone();
+            }
+        }
+    }
+
+    let _read_guard = yt_dlp_lock().read().await;
+    let Some(yt_dlp) = resolve_binary_path(app, "yt-dlp") else {
+        return Vec::new();
+    };
+
+    let seq = BROWSER_PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "dp_browser_probe_{}_{}.txt",
+        std::process::id(),
+        seq
+    ));
+    let _guard = TempFileGuard(tmp_path.clone());
+    let tmp_str = tmp_path.to_string_lossy().to_string();
+
+    let mut cmd = new_command(&yt_dlp);
+    cmd.args([
+        "--cookies-from-browser",
+        browser,
+        "--cookies",
+        &tmp_str,
+        "--skip-download",
+        "--no-warnings",
+        "--",
+        "https://invalid.invalid/",
+    ]);
+
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await;
+    let Ok(raw) = std::fs::read_to_string(&tmp_path) else {
+        return Vec::new();
+    };
+
+    let mut chars = browser.chars();
+    let browser_label = match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => browser.to_string(),
+    };
+    let detected =
+        crate::infrastructure::cookies::list_authenticated_browser_sites(&raw, &browser_label);
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((
+            browser.to_string(),
+            std::time::Instant::now(),
+            detected.clone(),
+        ));
+    }
+
+    detected
+}
+
 /// Fetches video or playlist metadata using `yt-dlp --dump-single-json`.
 pub async fn fetch_info(
     app: &AppHandle,
@@ -1395,19 +1559,50 @@ pub async fn fetch_info(
         "--no-warnings".to_string(),
         playlist_flag.to_string(),
     ];
+    let (effective_cookies_file, used_site_jar) =
+        resolve_effective_cookies_file(app, &clean_url, cookies_file, cookies_browser);
     let has_browser_cookies =
-        cookies_file.and_then(validate_cookies_file).is_none()
+        effective_cookies_file.is_none()
             && cookies_browser.and_then(validate_cookies_browser).is_some();
-    append_cookie_args(&mut args, cookies_file, cookies_browser);
+    append_cookie_args(
+        &mut args,
+        effective_cookies_file.as_deref(),
+        cookies_browser,
+    );
+    append_site_cookie_client_args(&mut args, &clean_url, used_site_jar, true);
     append_js_runtime_args(&mut args);
     args.push("--".to_string());
-    args.push(clean_url);
+    args.push(clean_url.clone());
 
     let mut output = new_command(&yt_dlp)
         .args(&args)
         .output()
         .await
         .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
+
+    if !output.status.success() && used_site_jar {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.to_ascii_lowercase().contains("impersonate") {
+            let mut no_imp_args: Vec<String> = Vec::with_capacity(args.len());
+            let mut skip_next = false;
+            for a in &args {
+                if skip_next {
+                    skip_next = false;
+                    continue;
+                }
+                if a == "--impersonate" {
+                    skip_next = true;
+                    continue;
+                }
+                no_imp_args.push(a.clone());
+            }
+            output = new_command(&yt_dlp)
+                .args(&no_imp_args)
+                .output()
+                .await
+                .map_err(|e| format!("No se pudo ejecutar yt-dlp: {e}"))?;
+        }
+    }
 
     if !output.status.success() && has_browser_cookies {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1839,6 +2034,10 @@ fn resolve_unique_output_template(
         template.into(),
     ];
     append_cookie_args(&mut probe_args, cookies_file, cookies_browser);
+    let used_site_jar = cookies_file
+        .map(|p| p.ends_with("site_cookies.txt"))
+        .unwrap_or(false);
+    append_site_cookie_client_args(&mut probe_args, url, used_site_jar, false);
     append_js_runtime_args(&mut probe_args);
     if is_audio {
         probe_args.extend(["-x".into(), "--audio-format".into(), "mp3".into()]);
@@ -1956,10 +2155,12 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .cookies_browser
             .as_deref()
             .and_then(validate_cookies_browser);
-        let valid_cookies_file = options
-            .cookies_file
-            .as_deref()
-            .and_then(validate_cookies_file);
+        let (valid_cookies_file, used_site_jar) = resolve_effective_cookies_file(
+            &app,
+            &clean_url,
+            options.cookies_file.as_deref(),
+            valid_cookies_browser,
+        );
 
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
@@ -2065,6 +2266,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "--windows-filenames".into(),
         ];
         append_cookie_args(&mut args, valid_cookies_file.as_deref(), valid_cookies_browser);
+        append_site_cookie_client_args(&mut args, &clean_url, used_site_jar, true);
         append_js_runtime_args(&mut args);
         let clip_section = if !options.split_chapters.unwrap_or(false) {
             match (options.clip_start, options.clip_end) {
@@ -2182,6 +2384,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         args.push("--".into());
         let yt_dlp_for_lyrics = yt_dlp.clone();
         let url_for_lyrics = clean_url.clone();
+        let url_for_retry = clean_url.clone();
         let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
         let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
         let cookies_file_for_lyrics = valid_cookies_file.clone();
@@ -2466,6 +2669,13 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                         if attempt == 0 && used_cookies && is_cookie_db_lock_error(&stderr_text) {
                             current_args = strip_cookies_args(&current_args);
                             used_cookies = false;
+                            continue;
+                        }
+                        if attempt == 0
+                            && used_site_jar
+                            && is_transient_tiktok_auth_error(&url_for_retry, &stderr_text)
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(600));
                             continue;
                         }
                         cleanup_stale_temp_artifacts(&last_file_path);
@@ -2938,6 +3148,43 @@ mod tests {
 
         assert!(added);
         assert_eq!(args, vec!["--cookies", temp_str.as_str()]);
+    }
+
+    #[test]
+    fn append_site_cookie_client_args_applies_ua_and_impersonate_for_non_youtube_site_jar() {
+        let mut tiktok_args = Vec::new();
+        append_site_cookie_client_args(
+            &mut tiktok_args,
+            "https://www.tiktok.com/@user/video/12345",
+            true,
+            true,
+        );
+        assert!(!tiktok_args.contains(&"--user-agent".to_string()));
+        assert!(tiktok_args.contains(&"--impersonate".to_string()));
+        assert!(tiktok_args.contains(&"chrome".to_string()));
+
+        let mut no_imp_args = Vec::new();
+        append_site_cookie_client_args(
+            &mut no_imp_args,
+            "https://www.tiktok.com/@user/video/12345",
+            true,
+            false,
+        );
+        assert!(no_imp_args.contains(&"--user-agent".to_string()));
+        assert!(!no_imp_args.contains(&"--impersonate".to_string()));
+
+        let mut yt_args = Vec::new();
+        append_site_cookie_client_args(&mut yt_args, "https://youtu.be/eHHQaoEW30Q", true, true);
+        assert!(yt_args.is_empty());
+
+        let mut explicit_args = Vec::new();
+        append_site_cookie_client_args(
+            &mut explicit_args,
+            "https://www.tiktok.com/@user/video/12345",
+            false,
+            true,
+        );
+        assert!(explicit_args.is_empty());
     }
 
     #[test]

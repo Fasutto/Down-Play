@@ -1,5 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Upload, X } from 'lucide-react';
+import { Film, Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Upload, X } from 'lucide-react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
 import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
@@ -24,6 +24,7 @@ interface LyricsStageProps {
   onPrevious?: () => void;
   onNext?: () => void;
   onClose?: () => void;
+  onSwitchToVideo?: (wasFullscreen: boolean) => void;
   onToggleFullscreen?: () => void;
   className?: string;
 }
@@ -100,7 +101,7 @@ function shade([r, g, b]: Rgb, f: number): string {
 const formatTime = (s: number) => formatDuration(s);
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
-  ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, onToggleFullscreen, className = '' }, ref) => {
+  ({ track, videoRef, embedded = false, resumePromptTime = null, onPrevious, onNext, onClose, onSwitchToVideo, onToggleFullscreen, className = '' }, ref) => {
     const { language, t } = useLanguage();
     const lyrics = useSyncedLyrics({ task: track, videoRef, enabled: true });
     const localRef = useRef<HTMLDivElement | null>(null);
@@ -653,6 +654,20 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
 
           {!embedded && (
             <>
+              {track.format === 'video' && onSwitchToVideo && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSwitchToVideo(isOwnFullscreen || Boolean(document.fullscreenElement))
+                  }
+                  title={t.player.switchToVideoTitle}
+                  aria-label={t.player.switchToVideoTitle}
+                  className="px-2.5 h-8 rounded-lg bg-black/30 hover:bg-black/45 border border-white/10 text-white/85 hover:text-white flex items-center gap-1.5 text-xs font-semibold transition-colors"
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{t.player.switchToVideoLabel}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleFullscreen}

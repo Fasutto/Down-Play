@@ -258,7 +258,7 @@ fn pick_best_lrclib_record(
 fn clean_track_query(raw: &str) -> String {
     static PAREN_NOISE_RE: OnceLock<Regex> = OnceLock::new();
     let re = PAREN_NOISE_RE.get_or_init(|| {
-        Regex::new(r"(?i)[\(\[](?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video)|m/v|mv|hd|4k|lyrics?|audio)[\)\]]")
+        Regex::new(r"(?i)[\(\[](?:\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|visualizer)|video\s*oficial|letra(?:\s*oficial)?|video\s*clip|videoclip|visualizer|remastered|full\s*hd|1080p|60fps|m/v|mv|hd|4k|lyrics?|audio)\s*)+[\)\]]")
             .expect("valid cleanup regex")
     });
     re.replace_all(raw, " ")
@@ -1089,13 +1089,16 @@ pub fn escape_ffmetadata_value(val: &str) -> String {
 }
 
 pub fn embed_lyrics_in_audio(ffmpeg: &Path, audio_path: &Path, lrc_text: &str) -> bool {
-    let Some(parent) = audio_path.parent() else {
-        return false;
-    };
     let ext = audio_path
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("mp3");
+        .unwrap_or("");
+    if !crate::infrastructure::media_protocol::is_audio_ext(&ext.to_ascii_lowercase()) {
+        return false;
+    }
+    let Some(parent) = audio_path.parent() else {
+        return false;
+    };
     let stem = audio_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -1878,5 +1881,64 @@ mod tests {
 
         assert!(has_embedded_mp3_lyrics(&path));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn embed_lyrics_in_audio_skips_video_extensions() {
+        assert!(!embed_lyrics_in_audio(
+            Path::new("ffmpeg"),
+            Path::new("clip.mp4"),
+            "[00:01.00]Hi"
+        ));
+        assert!(!embed_lyrics_in_audio(
+            Path::new("ffmpeg"),
+            Path::new("clip.mkv"),
+            "[00:01.00]Hi"
+        ));
+        assert!(!embed_lyrics_in_audio(
+            Path::new("ffmpeg"),
+            Path::new("clip.webm"),
+            "[00:01.00]Hi"
+        ));
+    }
+
+    #[test]
+    fn clean_track_query_strips_music_video_noise() {
+        assert_eq!(
+            clean_track_query("Mi Cancion (Video Oficial) [4K 60fps]"),
+            "Mi Cancion"
+        );
+        assert_eq!(
+            clean_track_query("Song Name (Official Visualizer) (Letra)"),
+            "Song Name"
+        );
+        assert_eq!(
+            clean_track_query("Track [Full HD] (Remastered) (Videoclip)"),
+            "Track"
+        );
+    }
+
+    #[test]
+    fn save_manual_lyrics_for_video_uses_cache_only() {
+        let base = std::env::temp_dir().join(format!(
+            "downplay_vid_lyrics_test_{}",
+            std::process::id()
+        ));
+        let media_dir = base.join("media");
+        let cache_dir = base.join("cache");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let mp4 = media_dir.join("song.mp4");
+        std::fs::write(&mp4, b"dummy").unwrap();
+
+        let saved = save_manual_lyrics_for_file(&mp4, "[00:01.00]Test", None, Some(&cache_dir))
+            .expect("should cache lyrics for video");
+        assert!(saved.starts_with(&cache_dir));
+        assert!(std::fs::read_to_string(&saved).unwrap().contains("[00:01.00]Test"));
+        assert!(!media_dir.join("song.lrc").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

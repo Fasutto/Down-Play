@@ -566,7 +566,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
         {/* Right: Lyrics, Folder, Volume, Maximize & Close */}
         <div className="flex items-center justify-end gap-1.5 sm:gap-2">
-          {task.format === 'audio' && task.filePath && (
+          {task.filePath && (
             <button
               type="button"
               onClick={onToggleLyrics}
