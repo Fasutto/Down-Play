@@ -1008,14 +1008,50 @@ async fn sign_in_site(
 }
 
 #[tauri::command]
-fn get_connected_sites(app: AppHandle) -> cookies::ConnectedSitesStatus {
-    match cookies::site_cookies_path(&app) {
-        Some(path) => cookies::list_connected_sites(&path),
+fn get_connected_sites(
+    app: AppHandle,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
+) -> cookies::ConnectedSitesStatus {
+    let mut status = match cookies::site_cookies_path(&app) {
+        Some(path) => cookies::list_connected_sites_with_source(&path, "app"),
         None => cookies::ConnectedSitesStatus {
             cookies_file: None,
             sites: Vec::new(),
         },
+    };
+
+    if let Some(valid_file) = cookies_file
+        .as_deref()
+        .and_then(downloader::validate_cookies_file)
+    {
+        let file_status = cookies::list_connected_sites_with_source(Path::new(&valid_file), "file");
+        for site in file_status.sites {
+            if !status.sites.iter().any(|s| s.domain == site.domain) {
+                status.sites.push(site);
+            }
+        }
     }
+
+    if let Some(browser) = cookies_browser
+        .as_deref()
+        .and_then(downloader::validate_cookies_browser)
+    {
+        let mut chars = browser.chars();
+        let label = match chars.next() {
+            Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+            None => browser.to_string(),
+        };
+        status.sites.push(cookies::ConnectedSite {
+            domain: format!("browser:{browser}"),
+            label,
+            cookie_count: 0,
+            updated_at_ms: 0,
+            source: "browser".to_string(),
+        });
+    }
+
+    status
 }
 
 #[tauri::command]

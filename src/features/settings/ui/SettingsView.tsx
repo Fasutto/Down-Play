@@ -75,8 +75,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [connectedSites, setConnectedSites] = useState<ConnectedSite[]>([]);
   const [signingInSiteDomain, setSigningInSiteDomain] = useState<string | null>(null);
 
-  const refreshConnectedSites = async () => {
-    const status = await PlatformService.getConnectedSites().catch(() => ({
+  const refreshConnectedSites = async (
+    nextBrowser: string = cookiesBrowser,
+    nextFile: string = cookiesFile
+  ) => {
+    const status = await PlatformService.getConnectedSites({
+      cookiesBrowser: nextBrowser,
+      cookiesFile: nextFile,
+    }).catch(() => ({
       sites: [] as ConnectedSite[],
     }));
     setConnectedSites(status.sites);
@@ -84,9 +90,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     if (PlatformService.getPlatform() === 'tauri') {
-      void refreshConnectedSites();
+      void refreshConnectedSites(cookiesBrowser, cookiesFile);
     }
-  }, []);
+  }, [cookiesBrowser, cookiesFile]);
   const [activeCustomColorKey, setActiveCustomColorKey] =
     useState<keyof CustomThemeConfig | null>(() => persistedActiveCustomColorKey);
   const [savedThemeName, setSavedThemeName] = useState('');
@@ -713,19 +719,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="text-xs font-semibold">{cs.connectedSitesTitle}</div>
                 <div className="text-[11px] text-slate-400">{cs.connectedSitesHint}</div>
               </div>
-              {!connectedSites.some((s) => s.domain === 'youtube.com') && (
+              {!connectedSites.some((s) => s.domain === 'youtube.com' || s.source === 'browser') && (
                 <button
                   type="button"
                   disabled={signingInSiteDomain !== null}
                   onClick={async () => {
                     setSigningInSiteDomain('youtube.com');
                     try {
-                      const status = await PlatformService.signInSite(
+                      await PlatformService.signInSite(
                         'https://accounts.google.com/ServiceLogin?service=youtube',
                         'youtube.com'
                       );
-                      setConnectedSites(status.sites);
-                      if (status.sites.some((s) => s.domain === 'youtube.com')) {
+                      await refreshConnectedSites();
+                      const refreshed = await PlatformService.getConnectedSites({
+                        cookiesBrowser,
+                        cookiesFile,
+                      });
+                      setConnectedSites(refreshed.sites);
+                      if (refreshed.sites.some((s) => s.domain === 'youtube.com')) {
                         onShowToast(cs.siteSignedInToast('YouTube'), 'success');
                       }
                     } catch (err) {
@@ -748,6 +759,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ) : (
               <div className="divide-y divide-[var(--border-subtle)] rounded-[7px] border border-[var(--border-subtle)] bg-white/[0.02] overflow-hidden">
                 {connectedSites.map((site) => {
+                  const source = site.source ?? 'app';
+                  if (source === 'browser') {
+                    return (
+                      <div
+                        key={site.domain}
+                        className="flex items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{site.label}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {cs.browserCookiesSourceDesc}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            savePatch({ cookiesBrowser: 'none' });
+                            onShowToast(cs.siteSignedOutToast(site.label), 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300 flex-shrink-0"
+                        >
+                          {cs.browserDisconnectBtn}
+                        </button>
+                      </div>
+                    );
+                  }
+                  if (source === 'file') {
+                    return (
+                      <div
+                        key={`file:${site.domain}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{site.label}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {site.domain} · {cs.fileCookiesSourceBadge}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            savePatch({ cookiesFile: '' });
+                            onShowToast(cs.siteSignedOutToast(site.label), 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300 flex-shrink-0"
+                        >
+                          {cs.browserDisconnectBtn}
+                        </button>
+                      </div>
+                    );
+                  }
                   const loginUrl =
                     site.domain === 'youtube.com'
                       ? 'https://accounts.google.com/ServiceLogin?service=youtube'
@@ -777,8 +839,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={async () => {
                             setSigningInSiteDomain(site.domain);
                             try {
-                              const status = await PlatformService.signInSite(loginUrl, site.domain);
-                              setConnectedSites(status.sites);
+                              await PlatformService.signInSite(loginUrl, site.domain);
+                              await refreshConnectedSites();
                               onShowToast(cs.siteSignedInToast(site.label), 'success');
                             } catch (err) {
                               onShowToast(localizeAppError(err, language), 'error');
@@ -794,8 +856,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           type="button"
                           disabled={signingInSiteDomain !== null}
                           onClick={async () => {
-                            const status = await PlatformService.signOutSite(site.domain);
-                            setConnectedSites(status.sites);
+                            await PlatformService.signOutSite(site.domain);
+                            await refreshConnectedSites();
                             onShowToast(cs.siteSignedOutToast(site.label), 'success');
                           }}
                           className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300"
@@ -825,7 +887,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setLoginsCleared(false);
                 try {
                   await PlatformService.clearWebviewLogins();
-                  setConnectedSites([]);
+                  await refreshConnectedSites();
                   setLoginsCleared(true);
                   setTimeout(() => setLoginsCleared(false), 3000);
                 } finally {

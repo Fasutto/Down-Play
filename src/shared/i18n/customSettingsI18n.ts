@@ -24,6 +24,9 @@ export interface CustomSettingsCopy {
   signInToSiteBtn: (site: string) => string;
   siteSignedInToast: (site: string) => string;
   siteSignedOutToast: (site: string) => string;
+  browserCookiesSourceDesc: string;
+  fileCookiesSourceBadge: string;
+  browserDisconnectBtn: string;
 }
 
 export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
@@ -51,6 +54,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `Sign in to ${site}`,
     siteSignedInToast: (site) => `${site} cookies saved`,
     siteSignedOutToast: (site) => `Signed out of ${site}`,
+    browserCookiesSourceDesc: 'Browser cookies (YouTube & other sites)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: 'Disconnect',
   },
   es: {
     customThemeLabel: 'Personalizado',
@@ -76,6 +82,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `Iniciar sesión en ${site}`,
     siteSignedInToast: (site) => `Cookies de ${site} guardadas`,
     siteSignedOutToast: (site) => `Sesión cerrada en ${site}`,
+    browserCookiesSourceDesc: 'Cookies del navegador (YouTube y otros sitios)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: 'Desconectar',
   },
   pt: {
     customThemeLabel: 'Personalizado',
@@ -101,6 +110,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `Entrar no ${site}`,
     siteSignedInToast: (site) => `Cookies de ${site} salvos`,
     siteSignedOutToast: (site) => `Desconectado de ${site}`,
+    browserCookiesSourceDesc: 'Cookies do navegador (YouTube e outros sites)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: 'Desconectar',
   },
   fr: {
     customThemeLabel: 'Personnalisé',
@@ -126,6 +138,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `Se connecter à ${site}`,
     siteSignedInToast: (site) => `Cookies ${site} enregistrés`,
     siteSignedOutToast: (site) => `Déconnecté de ${site}`,
+    browserCookiesSourceDesc: 'Cookies du navigateur (YouTube et autres sites)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: 'Déconnecter',
   },
   ja: {
     customThemeLabel: 'カスタム',
@@ -151,6 +166,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `${site} にログイン`,
     siteSignedInToast: (site) => `${site} の Cookie を保存しました`,
     siteSignedOutToast: (site) => `${site} からログアウトしました`,
+    browserCookiesSourceDesc: 'ブラウザ Cookie（YouTube やその他のサイト）',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: '切断',
   },
   ko: {
     customThemeLabel: '사용자 지정',
@@ -176,6 +194,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `${site} 로그인`,
     siteSignedInToast: (site) => `${site} 쿠키가 저장되었습니다`,
     siteSignedOutToast: (site) => `${site}에서 로그아웃되었습니다`,
+    browserCookiesSourceDesc: '브라우저 쿠키 (YouTube 및 기타 사이트)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: '연결 해제',
   },
   zh: {
     customThemeLabel: '自定义',
@@ -201,6 +222,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `登录 ${site}`,
     siteSignedInToast: (site) => `已保存 ${site} Cookie`,
     siteSignedOutToast: (site) => `已退出 ${site}`,
+    browserCookiesSourceDesc: '浏览器 Cookie（YouTube 及其他网站）',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: '断开',
   },
   hi: {
     customThemeLabel: 'कस्टम',
@@ -226,6 +250,9 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `${site} में साइन इन करें`,
     siteSignedInToast: (site) => `${site} कुकीज़ सहेजी गईं`,
     siteSignedOutToast: (site) => `${site} से साइन आउट किया गया`,
+    browserCookiesSourceDesc: 'ब्राउज़र कुकीज़ (YouTube और अन्य साइटें)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: 'डिस्कनेक्ट करें',
   },
   ar: {
     customThemeLabel: 'مخصّص',
@@ -251,5 +278,8 @@ export const CUSTOM_SETTINGS_I18N: Record<Language, CustomSettingsCopy> = {
     signInToSiteBtn: (site) => `تسجيل الدخول إلى ${site}`,
     siteSignedInToast: (site) => `تم حفظ ملفات تعريف ${site}`,
     siteSignedOutToast: (site) => `تم تسجيل الخروج من ${site}`,
+    browserCookiesSourceDesc: 'ملفات تعريف المتصفح (YouTube والمواقع الأخرى)',
+    fileCookiesSourceBadge: 'cookies.txt',
+    browserDisconnectBtn: 'قطع الاتصال',
   },
 };

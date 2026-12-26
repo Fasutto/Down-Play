@@ -23,6 +23,7 @@ pub struct ConnectedSite {
     pub label: String,
     pub cookie_count: u32,
     pub updated_at_ms: u64,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -244,6 +245,10 @@ fn file_modified_ms(path: &Path) -> u64 {
 }
 
 pub fn list_connected_sites(path: &Path) -> ConnectedSitesStatus {
+    list_connected_sites_with_source(path, "app")
+}
+
+pub fn list_connected_sites_with_source(path: &Path, source: &str) -> ConnectedSitesStatus {
     let Ok(content) = std::fs::read_to_string(path) else {
         return ConnectedSitesStatus {
             cookies_file: None,
@@ -288,6 +293,7 @@ pub fn list_connected_sites(path: &Path) -> ConnectedSitesStatus {
     }
 
     let updated_at_ms = file_modified_ms(path);
+    let source_owned = source.to_string();
     let sites = order
         .into_iter()
         .map(|domain| ConnectedSite {
@@ -295,6 +301,7 @@ pub fn list_connected_sites(path: &Path) -> ConnectedSitesStatus {
             cookie_count: counts.get(&domain).copied().unwrap_or(0),
             updated_at_ms,
             domain,
+            source: source_owned.clone(),
         })
         .collect();
 

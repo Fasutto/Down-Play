@@ -29,6 +29,7 @@ export interface ConnectedSite {
   label: string;
   cookieCount: number;
   updatedAtMs: number;
+  source?: 'app' | 'file' | 'browser';
 }
 
 export interface ConnectedSitesStatus {
@@ -911,9 +912,20 @@ export class PlatformService {
     return await invoke<ConnectedSitesStatus>('sign_in_site', { loginUrl, domain });
   }
 
-  public static async getConnectedSites(): Promise<ConnectedSitesStatus> {
+  public static async getConnectedSites(options?: {
+    cookiesBrowser?: string;
+    cookiesFile?: string;
+  }): Promise<ConnectedSitesStatus> {
     if (!isTauri()) return { sites: [] };
-    return await invoke<ConnectedSitesStatus>('get_connected_sites').catch(() => ({ sites: [] }));
+    const cleanBrowser =
+      options?.cookiesBrowser && options.cookiesBrowser !== 'none'
+        ? options.cookiesBrowser
+        : undefined;
+    const cleanFile = options?.cookiesFile?.trim() ? options.cookiesFile.trim() : undefined;
+    return await invoke<ConnectedSitesStatus>('get_connected_sites', {
+      cookiesBrowser: cleanBrowser,
+      cookiesFile: cleanFile,
+    }).catch(() => ({ sites: [] }));
   }
 
   public static async signOutSite(domain: string): Promise<ConnectedSitesStatus> {
