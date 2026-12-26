@@ -150,14 +150,25 @@ pub fn parse_netscape_cookies(content: &str) -> Vec<CookieEntry> {
         if parts.len() < 7 {
             continue;
         }
-        let domain = parts[0].trim();
+        let raw_domain = parts[0].trim();
         let name = parts[5].trim();
-        if domain.is_empty() || name.is_empty() {
+        if raw_domain.is_empty() || name.is_empty() {
             continue;
         }
+        let is_broken_sub = raw_domain.starts_with(".www.") || raw_domain.starts_with(".m.");
+        let domain = if is_broken_sub {
+            raw_domain[1..].to_string()
+        } else {
+            raw_domain.to_string()
+        };
+        let include_subdomains = if is_broken_sub {
+            false
+        } else {
+            parts[1].trim().eq_ignore_ascii_case("TRUE")
+        };
         out.push(CookieEntry {
-            domain: domain.to_string(),
-            include_subdomains: parts[1].trim().eq_ignore_ascii_case("TRUE"),
+            domain,
+            include_subdomains,
             path: {
                 let p = parts[2].trim();
                 if p.is_empty() { "/".to_string() } else { p.to_string() }

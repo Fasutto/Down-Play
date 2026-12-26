@@ -1159,18 +1159,15 @@ fn extract_window_cookies_for_root(
             .unwrap_or(root_domain);
         for c in list {
             let domain_raw = c.domain().unwrap_or(fallback_host).trim();
-            let domain = if domain_raw.starts_with('.') {
-                domain_raw.to_string()
-            } else {
-                format!(".{domain_raw}")
-            };
+            let include_subdomains = domain_raw.starts_with('.');
+            let domain = domain_raw.to_string();
             let expires = c
                 .expires_datetime()
                 .map(|dt| dt.unix_timestamp())
                 .unwrap_or(default_exp);
             out.push(JarCookieEntry {
                 domain,
-                include_subdomains: true,
+                include_subdomains,
                 path: c.path().unwrap_or("/").to_string(),
                 secure: c.secure().unwrap_or(false),
                 expires_epoch_sec: expires.max(0),
