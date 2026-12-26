@@ -1,10 +1,11 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageJsonPath = resolve(rootDir, 'package.json');
 const cargoTomlPath = resolve(rootDir, 'src-tauri', 'Cargo.toml');
+const cargoLockPath = resolve(rootDir, 'src-tauri', 'Cargo.lock');
 const tauriConfPath = resolve(rootDir, 'src-tauri', 'tauri.conf.json');
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -56,6 +57,21 @@ function updateCargoToml(content, nextVersion) {
   }
   const bodyStart = packageSectionMatch.index + packageSectionMatch[0].length - sectionBody.length;
   return content.slice(0, bodyStart) + updatedBody + content.slice(bodyStart + sectionBody.length);
+}
+
+function updateCargoLock(content, nextVersion) {
+  let replaced = false;
+  const updated = content.replace(
+    /(\[\[package\]\]\r?\nname = "app"\r?\nversion = ")([^"]+)(")/,
+    (_, p1, _old, p3) => {
+      replaced = true;
+      return `${p1}${nextVersion}${p3}`;
+    }
+  );
+  if (!replaced) {
+    throw new Error('Could not find package "app" version in src-tauri/Cargo.lock');
+  }
+  return updated;
 }
 
 function updateTauriConf(content, nextVersion) {
@@ -114,6 +130,15 @@ function main() {
     { label: 'src-tauri/Cargo.toml', path: cargoTomlPath, content: nextCargo },
     { label: 'src-tauri/tauri.conf.json', path: tauriConfPath, content: nextTauriConf },
   ];
+
+  if (existsSync(cargoLockPath)) {
+    const cargoLockRaw = readFileSync(cargoLockPath, 'utf8');
+    targets.push({
+      label: 'src-tauri/Cargo.lock',
+      path: cargoLockPath,
+      content: updateCargoLock(cargoLockRaw, nextVersion),
+    });
+  }
 
   if (dryRun) {
     console.log(`[dry-run] ${currentVersion} -> ${nextVersion}`);
