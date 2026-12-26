@@ -1140,11 +1140,7 @@ fn resolve_effective_cookies_file(
         return (None, false);
     };
     if let Ok(raw) = std::fs::read_to_string(&jar_path) {
-        if raw.contains("\n.www.")
-            || raw.contains("\n.m.")
-            || raw.contains("#HttpOnly_.www.")
-            || raw.contains("#HttpOnly_.m.")
-        {
+        if crate::infrastructure::cookies::needs_cookie_jar_heal(&raw) {
             let parsed = crate::infrastructure::cookies::parse_netscape_cookies(&raw);
             let _ = std::fs::write(
                 &jar_path,
@@ -1186,11 +1182,12 @@ pub fn append_site_cookie_client_args(
     if crate::infrastructure::cookies::normalize_root_domain(host) == "youtube.com" {
         return;
     }
-    args.push("--user-agent".into());
-    args.push(crate::application::playlist_import::BROWSER_USER_AGENT.into());
     if include_impersonate {
         args.push("--impersonate".into());
         args.push("chrome".into());
+    } else {
+        args.push("--user-agent".into());
+        args.push(crate::application::playlist_import::BROWSER_USER_AGENT.into());
     }
 }
 
@@ -3139,9 +3136,19 @@ mod tests {
             true,
             true,
         );
-        assert!(tiktok_args.contains(&"--user-agent".to_string()));
+        assert!(!tiktok_args.contains(&"--user-agent".to_string()));
         assert!(tiktok_args.contains(&"--impersonate".to_string()));
         assert!(tiktok_args.contains(&"chrome".to_string()));
+
+        let mut no_imp_args = Vec::new();
+        append_site_cookie_client_args(
+            &mut no_imp_args,
+            "https://www.tiktok.com/@user/video/12345",
+            true,
+            false,
+        );
+        assert!(no_imp_args.contains(&"--user-agent".to_string()));
+        assert!(!no_imp_args.contains(&"--impersonate".to_string()));
 
         let mut yt_args = Vec::new();
         append_site_cookie_client_args(&mut yt_args, "https://youtu.be/eHHQaoEW30Q", true, true);

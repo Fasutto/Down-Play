@@ -1142,6 +1142,7 @@ fn extract_window_cookies_for_root(
 
     let mut out = Vec::new();
     let mut seen_urls = HashSet::new();
+    let mut apex_seen: HashSet<(String, String)> = HashSet::new();
     for raw in urls {
         if !seen_urls.insert(raw.clone()) {
             continue;
@@ -1158,9 +1159,28 @@ fn extract_window_cookies_for_root(
             .next()
             .unwrap_or(root_domain);
         for c in list {
-            let domain_raw = c.domain().unwrap_or(fallback_host).trim();
-            let include_subdomains = domain_raw.starts_with('.');
-            let domain = domain_raw.to_string();
+            let domain_clean = c
+                .domain()
+                .unwrap_or(fallback_host)
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            if domain_clean.is_empty() {
+                continue;
+            }
+            let is_apex = domain_clean == cookies::normalize_root_domain(&domain_clean);
+            let name = c.name().to_string();
+            let value = c.value().to_string();
+            if is_apex {
+                apex_seen.insert((name.clone(), value.clone()));
+            } else if apex_seen.contains(&(name.clone(), value.clone())) {
+                continue;
+            }
+            let (domain, include_subdomains) = if is_apex {
+                (format!(".{domain_clean}"), true)
+            } else {
+                (domain_clean, false)
+            };
             let expires = c
                 .expires_datetime()
                 .map(|dt| dt.unix_timestamp())
@@ -1171,8 +1191,8 @@ fn extract_window_cookies_for_root(
                 path: c.path().unwrap_or("/").to_string(),
                 secure: c.secure().unwrap_or(false),
                 expires_epoch_sec: expires.max(0),
-                name: c.name().to_string(),
-                value: c.value().to_string(),
+                name,
+                value,
                 http_only: c.http_only().unwrap_or(false),
             });
         }

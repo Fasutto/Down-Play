@@ -159,15 +159,18 @@ pub fn parse_netscape_cookies(content: &str) -> Vec<CookieEntry> {
             continue;
         }
         let is_broken_sub = raw_domain.starts_with(".www.") || raw_domain.starts_with(".m.");
-        let domain = if is_broken_sub {
-            raw_domain[1..].to_string()
+        let raw_include_sub = parts[1].trim().eq_ignore_ascii_case("TRUE");
+        let clean_dom = raw_domain.trim_start_matches('.').to_ascii_lowercase();
+        let is_broken_apex = !raw_domain.starts_with('.')
+            && !raw_include_sub
+            && !clean_dom.is_empty()
+            && clean_dom == normalize_root_domain(&clean_dom);
+        let (domain, include_subdomains) = if is_broken_sub {
+            (raw_domain[1..].to_string(), false)
+        } else if is_broken_apex {
+            (format!(".{clean_dom}"), true)
         } else {
-            raw_domain.to_string()
-        };
-        let include_subdomains = if is_broken_sub {
-            false
-        } else {
-            parts[1].trim().eq_ignore_ascii_case("TRUE")
+            (raw_domain.to_string(), raw_include_sub)
         };
         out.push(CookieEntry {
             domain,
@@ -184,6 +187,33 @@ pub fn parse_netscape_cookies(content: &str) -> Vec<CookieEntry> {
         });
     }
     out
+}
+
+pub fn needs_cookie_jar_heal(content: &str) -> bool {
+    for raw_line in content.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let body = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if body.is_empty() || body.starts_with('#') {
+            continue;
+        }
+        let mut parts = body.split('\t');
+        let Some(raw_domain) = parts.next().map(str::trim) else {
+            continue;
+        };
+        let Some(sub_flag) = parts.next().map(str::trim) else {
+            continue;
+        };
+        if raw_domain.starts_with(".www.") || raw_domain.starts_with(".m.") {
+            return true;
+        }
+        if !raw_domain.starts_with('.') && !sub_flag.eq_ignore_ascii_case("TRUE") {
+            let clean = raw_domain.to_ascii_lowercase();
+            if !clean.is_empty() && clean == normalize_root_domain(&clean) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn format_netscape_cookies(entries: &[CookieEntry]) -> String {
@@ -533,5 +563,27 @@ mod tests {
         assert_eq!(sites[0].source_label.as_deref(), Some("Firefox"));
         assert_eq!(sites[1].domain, "instagram.com");
         assert_eq!(sites[1].label, "Instagram");
+    }
+
+    #[test]
+    fn parse_netscape_cookies_heals_host_only_apex_domains() {
+        let content = "\
+# Netscape HTTP Cookie File
+tiktok.com\tFALSE\t/\tTRUE\t1900000000\tsessionid\tabc
+www.tiktok.com\tFALSE\t/\tTRUE\t1900000000\t_waftokenid\txyz
+.www.tiktok.com\tTRUE\t/\tTRUE\t1900000000\ttheme\tdark
+";
+        assert!(needs_cookie_jar_heal(content));
+        let parsed = parse_netscape_cookies(content);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].domain, ".tiktok.com");
+        assert!(parsed[0].include_subdomains);
+        assert_eq!(parsed[1].domain, "www.tiktok.com");
+        assert!(!parsed[1].include_subdomains);
+        assert_eq!(parsed[2].domain, "www.tiktok.com");
+        assert!(!parsed[2].include_subdomains);
+
+        let healed = format_netscape_cookies(&parsed);
+        assert!(!needs_cookie_jar_heal(&healed));
     }
 }
